@@ -1,0 +1,30 @@
+"""Paper-only signal lifecycle. Stop moves monotonically in the profitable direction."""
+import uuid
+
+def create_signal(symbol,timeframe,candle,score,features,tp_pct=.03,sl_pct=.015):
+    entry=candle["close"]
+    return {"id":str(uuid.uuid4()),"symbol":symbol,"timeframe":timeframe,"created_ts":candle["ts"],
+      "entry":entry,"tp":entry*(1+tp_pct),"sl":entry*(1-sl_pct),"initial_sl":entry*(1-sl_pct),
+      "status":"OPEN","score":float(score),"features":features.tolist(),"high_watermark":entry}
+
+def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,step=.05,step_lock=.05):
+    if sig["status"]!="OPEN":return None
+    entry,tp=sig["entry"],sig["tp"]; distance=tp-entry
+    high=max(sig.get("high_watermark",entry),candle["high"]); sig["high_watermark"]=high
+    progress=max(0.,min(1.,(high-entry)/max(distance,1e-12)))
+    if progress>=start:
+        steps=int((progress-start+1e-12)//step)
+        sig["sl"]=max(sig["sl"],entry+distance*(initial_lock+steps*step_lock))
+    reason=None; price=None
+    # Conservative OHLC ordering: if SL and TP are both touched in one candle, assume SL first.
+    if candle["low"]<=sig["sl"]:
+        reason="TRAILING_STOP" if sig["sl"]>sig["initial_sl"] else "STOP_LOSS"
+        price=sig["sl"]*(1-slippage)
+    elif candle["high"]>=tp:
+        reason="TAKE_PROFIT"; price=tp*(1-slippage)
+    if reason:
+        net=price/entry-1-2*fee
+        sig.update({"status":"CLOSED","exit_reason":reason,"exit_price":price,
+                    "closed_ts":candle["ts"],"net_return":net,"label":int(net>0)})
+        return {"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"]}
+    return None
