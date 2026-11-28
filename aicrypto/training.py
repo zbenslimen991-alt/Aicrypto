@@ -1,0 +1,184 @@
+"""Chronological GBM/NN/ensemble tournament with a strict out-of-sample acceptance gate."""
+import base64
+import pickle
+import numpy as np
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.metrics import roc_auc_score, brier_score_loss
+
+
+def _auc(y, p):
+    try:
+        return float(roc_auc_score(y, p)) if len(set(map(int, y))) == 2 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _pf(returns):
+    r = np.asarray(returns, dtype=float)
+    gains = float(r[r > 0].sum())
+    losses = float(-r[r < 0].sum())
+    if losses == 0:
+        return float("inf") if gains > 0 else 0.0
+    return gains / losses
+
+
+def _metrics(y, p, returns, threshold):
+    mask = np.asarray(p) >= threshold
+    selected = np.asarray(returns, dtype=float)[mask]
+    return {
+        "auc": _auc(y, p),
+        "brier": float(brier_score_loss(y, np.clip(p, 1e-6, 1-1e-6))),
+        "threshold": float(threshold),
+        "trades": int(mask.sum()),
+        "average_return": float(selected.mean()) if len(selected) else None,
+        "profit_factor": _pf(selected) if len(selected) else 0.0,
+        "win_rate": float((selected > 0).mean()) if len(selected) else None,
+    }
+
+
+def _best_threshold(y, p, returns):
+    best = None
+    for threshold in np.arange(.40, .801, .025):
+        m = _metrics(y, p, returns, float(threshold))
+        # Avoid selecting a threshold from a tiny number of tune trades.
+        if m["trades"] < max(5, int(len(y) * .05)):
+            continue
+        score = (m["average_return"] or -1.0) + min(m["profit_factor"], 3.0) * .001
+        if best is None or score > best[0]:
+            best = (score, float(threshold), m)
+    return best[1] if best else .50
+
+
+class ModelTournament:
+    """Fit on oldest data, select on tune, report once on untouched newest test."""
+    def __init__(self, input_size, layers=50, width=16, learning_rate=.0002):
+        self.input_size = int(input_size)
+        self.layers = int(layers)
+        self.width = int(width)
+        self.learning_rate = float(learning_rate)
+
+    def run(self, samples, previous=None):
+        from .model import DeepSignalModel
+        clean = []
+        for row in samples:
+            try:
+                x = np.asarray(row["x"], dtype=np.float32).reshape(-1)
+                y = int(row["label"])
+                ret = float(row["net_return"])
+                if len(x) != self.input_size or not np.isfinite(x).all():
+                    continue
+                if y not in (0, 1) or not np.isfinite(ret):
+                    continue
+                clean.append((x, y, ret))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+        n = len(clean)
+        if n < 100 or len({x[1] for x in clean}) < 2:
+            return {"accepted": False, "reason": "need_at_least_100_valid_closed_signals",
+                    "samples": n}, previous or {}
+
+        # Strict chronological 60/20/20; never shuffle before splitting.
+        a, b = int(n * .60), int(n * .80)
+        train, tune, test = clean[:a], clean[a:b], clean[b:]
+        if min(len(set(x[1] for x in part)) for part in (train, tune, test)) < 2:
+            return {"accepted": False, "reason": "each_time_split_needs_both_classes",
+                    "samples": n}, previous or {}
+        Xtr = np.stack([x[0] for x in train]); ytr = np.asarray([x[1] for x in train])
+        Xtu = np.stack([x[0] for x in tune]); ytu = np.asarray([x[1] for x in tune])
+        Xte = np.stack([x[0] for x in test]); yte = np.asarray([x[1] for x in test])
+        rtu = np.asarray([x[2] for x in tune]); rte = np.asarray([x[2] for x in test])
+
+        gbm = HistGradientBoostingClassifier(
+            max_iter=120, learning_rate=.06, max_leaf_nodes=15,
+            min_samples_leaf=max(10, min(30, len(train)//30)),
+            l2_regularization=2.0, max_bins=63, early_stopping=False,
+            random_state=17
+        )
+        gbm.fit(Xtr, ytr)
+        pg_tu = gbm.predict_proba(Xtu)[:, 1]
+        pg_te = gbm.predict_proba(Xte)[:, 1]
+
+        nn = DeepSignalModel(self.input_size, self.layers, self.width,
+                             learning_rate=self.learning_rate)
+        nn.train_closed_samples([{"x": x.tolist(), "label": int(y)}
+                                 for x, y, _ in train], epochs=2)
+        pn_tu = np.asarray([nn.predict(x) for x in Xtu])
+        pn_te = np.asarray([nn.predict(x) for x in Xte])
+
+        candidates = {"gbm": pg_tu, "nn": pn_tu}
+        best_name, best_threshold, best_score = None, .5, -float("inf")
+        best_tune_metrics = None
+        best_ensemble_weight = 0.0
+        for name, pred in candidates.items():
+            threshold = _best_threshold(ytu, pred, rtu)
+            m = _metrics(ytu, pred, rtu, threshold)
+            score = (m["average_return"] if m["average_return"] is not None else -1.0)
+            if m["trades"] >= 5 and score > best_score:
+                best_name, best_threshold, best_score = name, threshold, score
+                best_tune_metrics = m
+                best_ensemble_weight = 1.0 if name == "gbm" else 0.0
+        # Try blended probabilities on tune only; no test-driven weight selection.
+        for weight in (0.25, 0.50, 0.75):
+            pred = weight * pg_tu + (1-weight) * pn_tu
+            threshold = _best_threshold(ytu, pred, rtu)
+            m = _metrics(ytu, pred, rtu, threshold)
+            score = m["average_return"] if m["average_return"] is not None else -1.0
+            if m["trades"] >= 5 and score > best_score:
+                best_name, best_threshold, best_score = "ens", threshold, score
+                best_tune_metrics, best_ensemble_weight = m, weight
+
+        if best_name is None:
+            best_name, best_threshold, best_ensemble_weight = "gbm", .5, 1.0
+        test_pred = (pg_te if best_name == "gbm" else pn_te if best_name == "nn"
+                     else best_ensemble_weight * pg_te + (1-best_ensemble_weight) * pn_te)
+        test_metrics = _metrics(yte, test_pred, rte, best_threshold)
+        aucs = {"gbm": _auc(yte, pg_te), "nn": _auc(yte, pn_te),
+                "ens": _auc(yte, .5*pg_te + .5*pn_te)}
+        gate_auc = aucs.get(best_name) if best_name != "ens" else aucs["ens"]
+
+        # Accept only when the untouched test set has enough selected trades and
+        # demonstrates positive net expectancy and PF above 1 after fees/slippage.
+        accepted = (test_metrics["trades"] >= 10
+                    and test_metrics["average_return"] is not None
+                    and test_metrics["average_return"] > 0
+                    and test_metrics["profit_factor"] > 1.05
+                    and (test_metrics["auc"] or 0) > .52)
+        report = {
+            "samples": n, "train_samples": len(train), "tune_samples": len(tune),
+            "test_samples": len(test), "auc": aucs, "gate_auc": gate_auc,
+            "selected_model": best_name, "ensemble_gbm_weight": best_ensemble_weight,
+            "tune": best_tune_metrics, "test": test_metrics,
+            "class_balance": {
+                "train": float(ytr.mean()), "tune": float(ytu.mean()),
+                "test": float(yte.mean())
+            },
+            "accepted": accepted,
+            "decision": "accepted" if accepted else "candidate_rejected_champion_preserved",
+            "validation": "chronological_60_20_20"
+        }
+        if not accepted:
+            return report, previous or {}
+
+        artifact = {
+            "selected_model": best_name, "threshold": best_threshold,
+            "ensemble_gbm_weight": best_ensemble_weight,
+            "gbm_pickle": base64.b64encode(pickle.dumps(gbm, protocol=4)).decode("ascii"),
+            "nn_state": nn.state_dict(),
+            "input_size": self.input_size
+        }
+        return report, artifact
+
+    @staticmethod
+    def predict(artifact, x, nn_model):
+        name = artifact.get("selected_model", "nn")
+        weight = float(artifact.get("ensemble_gbm_weight", 0.0))
+        nn_p = nn_model.predict(x)
+        if name == "nn":
+            return nn_p
+        try:
+            raw = base64.b64decode(artifact["gbm_pickle"])
+            gbm = pickle.loads(raw)
+            gbm_p = float(gbm.predict_proba(np.asarray(x, dtype=np.float32).reshape(1, -1))[0, 1])
+            return gbm_p if name == "gbm" else weight * gbm_p + (1-weight) * nn_p
+        except Exception:
+            return nn_p
