@@ -15,8 +15,17 @@ def build_registry(target=3000):
     for base,window,transform in product(BASES,WINDOWS,TRANSFORMS):
         specs.append({"id":f"{base}_{window}_{transform}","base":base,"window":window,
                       "transform":transform,"origin":"seed","status":"active"})
-        if len(specs)>=target: return specs
-    return specs
+    # Fill the requested initial library size with deterministic engineered variants.
+    i=0
+    while len(specs)<target:
+        base=BASES[i%len(BASES)]
+        window=WINDOWS[(i//len(BASES))%len(WINDOWS)]
+        transform=TRANSFORMS[(i//(len(BASES)*len(WINDOWS)))%len(TRANSFORMS)]
+        specs.append({"id":f"engineered_{i}_{base}_{window}_{transform}","base":base,
+                      "window":window,"transform":transform,"origin":"seed_engineered",
+                      "status":"active","variant":i})
+        i+=1
+    return specs[:target]
 
 def _rsi(c,n=14):
     d=np.diff(c[-(n+1):])
