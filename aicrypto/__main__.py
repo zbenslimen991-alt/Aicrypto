@@ -1,8 +1,10 @@
 import logging
+from pathlib import Path
 from config import SETTINGS
 from .state import load_state,save_state
 from .database import initialize,persist_signals,get_signal_counts
 from .engine import run_cycle
+from .dashboard import export_dashboard
 
 logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
 
@@ -17,6 +19,8 @@ def main():
     counts=get_signal_counts(db_path)
     state.setdefault("stats",{}).update({"db_open_signals":counts.get("OPEN",0),"db_closed_signals":counts.get("CLOSED",0)})
     save_state(path,state)
+    dashboard=export_dashboard(db_path,Path("docs")/"data.json",state)
+    logging.info("Dashboard JSON updated: %s",dashboard.get("generated_at"))
     logging.info("SQLite signal counts: %s",counts)
 
 if __name__=="__main__":main()
