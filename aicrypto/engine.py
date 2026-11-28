@@ -8,7 +8,7 @@ from .features import build_registry,vectorize,mutate_candidates
 from .patterns import detect_patterns
 from .paper import create_signal,update_signal
 from .news import fetch_and_analyze,market_news_adjustment
-from .model import DeepSignalModel
+from .model import DeepSignalModel\nfrom .training import ModelTournament
 
 log=logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ def run_cycle(state):
             vector=np.concatenate((np.asarray(base_vector,dtype=np.float32),np.asarray(news_features,dtype=np.float32)))
             # News is deliberately a bounded adjustment; technical price structure remains dominant.
             technical_score=max(0.0,min(1.0,.5+.25*math.tanh(float(base_vector[0])*20)+news_adjustment))
-            model_probability=model.predict(vector) if model_connected else None
+            artifact=state.get("model_artifact", {})\n            model_probability=(ModelTournament.predict(artifact,vector,model)\n                               if model_connected and artifact else (model.predict(vector) if model_connected else None))
             score=(.80*technical_score+.20*model_probability) if model_probability is not None else technical_score
             key=(symbol,tf)
             active=sum(x["status"]=="OPEN" for x in state["signals"])
@@ -65,42 +65,35 @@ def run_cycle(state):
     state.setdefault("closed_samples",[]).extend(closed)
     state["closed_samples"]=state["closed_samples"][-10000:]
 
-    # Train each closed signal once. Replaying the rolling history every cycle would
-    # overweight old examples and corrupt the persistent feature-scaling statistics.
-    trained_ids = set(state.get("model_trained_signal_ids", []))
-    if model_connected and "model_trained_signal_ids" not in state:
-        # Existing checkpoints predate per-signal tracking; treat their current history
-        # as already consumed and learn only from subsequently closed signals.
-        just_closed_ids = {str(sample.get("signal_id")) for sample in closed if sample.get("signal_id")}
-        trained_ids.update(
-            str(sample.get("signal_id")) for sample in state["closed_samples"]
-            if sample.get("signal_id") and str(sample.get("signal_id")) not in just_closed_ids
+    # Run a chronological model tournament after new closed signals arrive.
+    # The newest 20% remains untouched until the final test report is produced.
+    if closed or not state.get("model_training"):
+        tournament = ModelTournament(
+            len(registry) + len(news_features), layers=cfg.model_layers,
+            width=cfg.model_width, learning_rate=cfg.learning_rate
         )
-    pending = [
-        sample for sample in state["closed_samples"]
-        if sample.get("signal_id") and str(sample["signal_id"]) not in trained_ids
-    ]
-    if not model_connected and len(state["closed_samples"]) >= cfg.min_train_samples:
-        # Bootstrap a fresh model from a bounded historical window exactly once.
-        pending = state["closed_samples"][-1000:]
-    if len(pending) >= 2:
-        training = model.train_closed_samples(pending, epochs=1)
-        if training.get("trained", 0):
-            trained_ids.update(
-                str(sample["signal_id"]) for sample in pending if sample.get("signal_id")
-            )
-            state["model_trained_signal_ids"] = sorted(trained_ids)[-10000:]
-            state["model_weights"] = model.state_dict()
+        report, artifact = tournament.run(
+            state["closed_samples"], previous=state.get("model_artifact", {})
+        )
+        state["model_training"] = {
+            **report,
+            "trained_at": datetime.now(timezone.utc).isoformat(),
+            "feature_count": len(registry) + len(news_features)
+        }
+        if report.get("accepted"):
+            state["model_artifact"] = artifact
+            if artifact.get("nn_state"):
+                model.load_state_dict(artifact["nn_state"])
+                state["model_weights"] = model.state_dict()
             state["model_connected"] = True
-            state["model_training"] = {
-                **training,
-                "trained_at": datetime.now(timezone.utc).isoformat(),
-                "feature_count": len(registry) + len(news_features),
-                "total_closed_samples": len(state["closed_samples"]),
-                "new_samples_this_cycle": len(pending),
+            state["model_champion"] = {
+                "selected_model": report["selected_model"],
+                "accepted_at": state["model_training"]["trained_at"],
+                "test": report.get("test", {})
             }
-    elif model_connected:
-        state["model_trained_signal_ids"] = sorted(trained_ids)[-10000:]
+        elif not state.get("model_artifact") and not model_connected:
+            state["model_connected"] = False
+
     state["mutation_candidates"]=mutate_candidates(registry,cfg.mutation_batch_size)
     state["stats"].update({"cycles":state["stats"].get("cycles",0)+1,"symbols_seen":len(symbols),
       "streams_seen":sum(len(v) for v in market.values()),"errors":len(errors),
