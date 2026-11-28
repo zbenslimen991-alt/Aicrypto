@@ -64,12 +64,42 @@ def run_cycle(state):
                     if sample:closed.append(sample)
     state.setdefault("closed_samples",[]).extend(closed)
     state["closed_samples"]=state["closed_samples"][-10000:]
-    if len(state["closed_samples"])>=cfg.min_train_samples:
-        training=model.train_closed_samples(state["closed_samples"][-1000:],epochs=1)
-        state["model_weights"]=model.state_dict()
-        state["model_connected"]=True
-        state["model_training"]={**training,"trained_at":datetime.now(timezone.utc).isoformat(),
-                                 "feature_count":len(registry)+len(news_features)}
+
+    # Train each closed signal once. Replaying the rolling history every cycle would
+    # overweight old examples and corrupt the persistent feature-scaling statistics.
+    trained_ids = set(state.get("model_trained_signal_ids", []))
+    if model_connected and "model_trained_signal_ids" not in state:
+        # Existing checkpoints predate per-signal tracking; treat their current history
+        # as already consumed and learn only from subsequently closed signals.
+        trained_ids.update(
+            str(sample.get("signal_id")) for sample in state["closed_samples"]
+            if sample.get("signal_id")
+        )
+    pending = [
+        sample for sample in state["closed_samples"]
+        if sample.get("signal_id") and str(sample["signal_id"]) not in trained_ids
+    ]
+    if not model_connected and len(state["closed_samples"]) >= cfg.min_train_samples:
+        # Bootstrap a fresh model from a bounded historical window exactly once.
+        pending = state["closed_samples"][-1000:]
+    if len(pending) >= 2:
+        training = model.train_closed_samples(pending, epochs=1)
+        if training.get("trained", 0):
+            trained_ids.update(
+                str(sample["signal_id"]) for sample in pending if sample.get("signal_id")
+            )
+            state["model_trained_signal_ids"] = sorted(trained_ids)[-10000:]
+            state["model_weights"] = model.state_dict()
+            state["model_connected"] = True
+            state["model_training"] = {
+                **training,
+                "trained_at": datetime.now(timezone.utc).isoformat(),
+                "feature_count": len(registry) + len(news_features),
+                "total_closed_samples": len(state["closed_samples"]),
+                "new_samples_this_cycle": len(pending),
+            }
+    elif model_connected:
+        state["model_trained_signal_ids"] = sorted(trained_ids)[-10000:]
     state["mutation_candidates"]=mutate_candidates(registry,cfg.mutation_batch_size)
     state["stats"].update({"cycles":state["stats"].get("cycles",0)+1,"symbols_seen":len(symbols),
       "streams_seen":sum(len(v) for v in market.values()),"errors":len(errors),
