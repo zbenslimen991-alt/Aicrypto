@@ -130,7 +130,7 @@ ECONOMIC_SOURCES = [
     ("Reserve Bank of Australia", "https://www.rba.gov.au/rss/rss-cb-media-releases.xml"),
     ("US Bureau of Labor Statistics", "https://www.bls.gov/feed/bls_latest.rss"),
     ("US Bureau of Economic Analysis", "https://www.bea.gov/news/current-releases?format=feed"),
-    ("Eurostat", "https://ec.europa.eu/eurostat/news/rss"),
+    ("Eurostat", "https://ec.europa.eu/eurostat/api/dissemination/catalogue/rss/en/statistics-update.rss"),
     ("International Monetary Fund", "https://www.imf.org/en/News/rss?language=eng"),
 ]
 
