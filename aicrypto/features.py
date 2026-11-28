@@ -15,15 +15,17 @@ def build_registry(target=3000):
     for base,window,transform in product(BASES,WINDOWS,TRANSFORMS):
         specs.append({"id":f"{base}_{window}_{transform}","base":base,"window":window,
                       "transform":transform,"origin":"seed","status":"active"})
-    # Fill the requested initial library size with deterministic engineered variants.
+    ops=("mul","difference","sum","ratio","signed_max")
     i=0
     while len(specs)<target:
-        base=BASES[i%len(BASES)]
+        left=BASES[i%len(BASES)]
+        right=BASES[(i*11+7)%len(BASES)]
         window=WINDOWS[(i//len(BASES))%len(WINDOWS)]
-        transform=TRANSFORMS[(i//(len(BASES)*len(WINDOWS)))%len(TRANSFORMS)]
-        specs.append({"id":f"engineered_{i}_{base}_{window}_{transform}","base":base,
-                      "window":window,"transform":transform,"origin":"seed_engineered",
-                      "status":"active","variant":i})
+        op=ops[(i//(len(BASES)*len(WINDOWS)))%len(ops)]
+        transform=TRANSFORMS[(i//(len(BASES)*len(WINDOWS)*len(ops)))%len(TRANSFORMS)]
+        specs.append({"id":f"interaction_{left}_{op}_{right}_{window}_{i}",
+                      "base":left,"other":right,"operation":op,"window":window,
+                      "transform":transform,"origin":"seed_interaction","status":"active"})
         i+=1
     return specs[:target]
 
@@ -63,21 +65,21 @@ def base_values(rows):
       "range_position":(p-l[-20:].min())/(h[-20:].max()-l[-20:].min()+1e-12)}
 
 def vectorize(rows,registry):
-    b=base_values(rows); out=[]
+    cache={}; out=[]
     for s in registry:
-        x=float(b.get(s["base"],0.)); t=s["transform"]
+        n=int(s["window"])
+        if n not in cache: cache[n]=base_values(rows[-n:])
+        b=cache[n]; x=float(b.get(s["base"],0.))
+        if s.get("other"):
+            y=float(b.get(s["other"],0.)); op=s["operation"]
+            if op=="mul": x=x*y
+            elif op=="difference": x=x-y
+            elif op=="sum": x=x+y
+            elif op=="ratio": x=x/(abs(y)+1e-8)
+            elif op=="signed_max": x=math.copysign(max(abs(x),abs(y)),x if abs(x)>=abs(y) else y)
+        t=s["transform"]
         if t=="abs": x=abs(x)
         elif t=="signed_log": x=math.copysign(math.log1p(abs(x)),x)
         elif t=="tanh": x=math.tanh(x)
         out.append(x if math.isfinite(x) else 0.)
     return np.asarray(out,dtype=np.float32)
-
-def mutate_candidates(registry,count=50):
-    existing={x["id"] for x in registry}; out=[]
-    for i in range(count):
-        a=BASES[i%len(BASES)]; b=BASES[(i*7+3)%len(BASES)]
-        spec={"id":f"mutation_{a}_{b}_{i}","base":a,"window":WINDOWS[i%len(WINDOWS)],
-              "transform":"tanh","origin":"genetic_mutation","status":"candidate",
-              "formula":f"tanh({a} * sign({b}))"}
-        if spec["id"] not in existing: out.append(spec)
-    return out
