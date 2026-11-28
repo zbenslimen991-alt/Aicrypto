@@ -12,16 +12,13 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
     if sig["status"]!="OPEN" or candle["ts"]<=sig.get("last_processed_ts",sig["created_ts"]):return None
     sig["last_processed_ts"]=candle["ts"]
     entry,tp=sig["entry"],sig["tp"]; distance=tp-entry
-    high=max(sig.get("high_watermark",entry),candle["high"]); sig["high_watermark"]=high
-    progress=max(0.,min(1.,(high-entry)/max(distance,1e-12)))
-    if progress>=start:
-        steps=int((progress-start+1e-12)//step)
-        sig["sl"]=max(sig["sl"],entry+distance*(initial_lock+steps*step_lock))
+    # First evaluate the stop that was active before this candle. A high in this
+    # candle cannot retroactively trigger a newly raised trailing stop.
+    old_sl=sig["sl"]
     reason=None; price=None
-    # Conservative OHLC ordering: if SL and TP are both touched, assume SL first.
-    if candle["low"]<=sig["sl"]:
-        reason="TRAILING_STOP" if sig["sl"]>sig["initial_sl"] else "STOP_LOSS"
-        price=sig["sl"]*(1-slippage)
+    if candle["low"]<=old_sl:
+        reason="TRAILING_STOP" if old_sl>sig["initial_sl"] else "STOP_LOSS"
+        price=old_sl*(1-slippage)
     elif candle["high"]>=tp:
         reason="TAKE_PROFIT"; price=tp*(1-slippage)
     if reason:
@@ -29,4 +26,9 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
         sig.update({"status":"CLOSED","exit_reason":reason,"exit_price":price,
                     "closed_ts":candle["ts"],"net_return":net,"label":int(net>0)})
         return {"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"]}
+    high=max(sig.get("high_watermark",entry),candle["high"]); sig["high_watermark"]=high
+    progress=max(0.,min(1.,(high-entry)/max(distance,1e-12)))
+    if progress>=start:
+        steps=int((progress-start+1e-12)//step)
+        sig["sl"]=max(old_sl,entry+distance*(initial_lock+steps*step_lock))
     return None
