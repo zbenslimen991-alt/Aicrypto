@@ -2,6 +2,7 @@
 import json
 import sqlite3
 from pathlib import Path
+from contextlib import contextmanager
 
 SCHEMA_VERSION = 1
 
@@ -15,8 +16,20 @@ def connect(path):
     con.execute("PRAGMA foreign_keys=ON")
     return con
 
+@contextmanager
+def db_session(path):
+    con = connect(path)
+    try:
+        yield con
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
 def initialize(path):
-    with connect(path) as con:
+    with db_session(path) as con:
         con.executescript("""
         CREATE TABLE IF NOT EXISTS schema_meta (
             key TEXT PRIMARY KEY, value TEXT NOT NULL
@@ -67,7 +80,7 @@ def initialize(path):
 
 def persist_signals(path, signals):
     initialize(path)
-    with connect(path) as con:
+    with db_session(path) as con:
         for sig in signals:
             sid = sig["id"]
             payload = json.dumps(sig, separators=(",",":"), ensure_ascii=False, allow_nan=False)
