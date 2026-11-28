@@ -48,22 +48,22 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Run one bounded paper cycle
         run: python -m aicrypto
-      - name: Upload SQL database and state snapshot
+      - name: Upload SQL database shards and state snapshot
         uses: actions/upload-artifact@v4
         with:
           name: aicrypto-data-${{ github.run_id }}
           path: |
             state/runtime.json
-            state/aicrypto.sqlite
+            state/aicrypto*.sqlite
             docs/data.json
           retention-days: 90
-      - name: Persist SQL database and state in repository
+      - name: Persist SQL database shards and state in repository
         if: github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state/runtime.json state/aicrypto.sqlite docs/data.json
-          git diff --cached --quiet || git commit -m "chore: persist Aicrypto SQL signal database"
+          git add state/runtime.json state/aicrypto*.sqlite docs/data.json
+          git diff --cached --quiet || git commit -m "chore: persist Aicrypto SQL database shards"
           # Code/config commits may land while the market scan is running.
           # Rebase the generated state snapshot onto the latest main before pushing.
           git fetch origin main
