@@ -28,7 +28,7 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
         return {"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"]}
     high=max(sig.get("high_watermark",entry),candle["high"]); sig["high_watermark"]=high
     progress=max(0.,min(1.,(high-entry)/max(distance,1e-12)))
-    if progress>=start:
+    if progress+1e-12>=start:
         steps=int((progress-start+1e-12)//step)
         sig["sl"]=max(old_sl,entry+distance*(initial_lock+steps*step_lock))
     return None
