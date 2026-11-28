@@ -1,14 +1,10 @@
 name: Deploy Aicrypto Dashboard to GitHub Pages
 
 on:
-  workflow_run:
-    workflows: ["Aicrypto Paper Scanner"]
-    types: [completed]
-    branches: [main]
   push:
     branches: [main]
     paths:
-      - "docs/**"
+      - "docs/index.html"
       - ".github/workflows/deploy-pages.yml"
   workflow_dispatch:
 
@@ -21,9 +17,6 @@ concurrency:
 
 jobs:
   deploy:
-    if: >-
-      github.event_name != 'workflow_run' ||
-      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
