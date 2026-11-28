@@ -46,7 +46,9 @@ def run_cycle(state):
             vector=np.concatenate((np.asarray(base_vector,dtype=np.float32),np.asarray(news_features,dtype=np.float32)))
             # News is deliberately a bounded adjustment; technical price structure remains dominant.
             technical_score=max(0.0,min(1.0,.5+.25*math.tanh(float(base_vector[0])*20)+news_adjustment))
-            artifact=state.get("model_artifact", {})\n            model_probability=(ModelTournament.predict(artifact,vector,model)\n                               if model_connected and artifact else (model.predict(vector) if model_connected else None))
+            artifact=state.get("model_artifact", {})
+            model_probability=(ModelTournament.predict(artifact,vector,model)
+                               if model_connected and artifact else (model.predict(vector) if model_connected else None))
             score=(.80*technical_score+.20*model_probability) if model_probability is not None else technical_score
             key=(symbol,tf)
             active=sum(x["status"]=="OPEN" for x in state["signals"])
