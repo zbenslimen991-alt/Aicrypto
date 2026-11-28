@@ -59,6 +59,23 @@ class ModelTournament:
 
     def run(self, samples, previous=None):
         from .model import DeepSignalModel
+        model_config = {
+            "input_features": self.input_size,
+            "validation": "chronological_60_20_20",
+            "split": {"train": 0.60, "tune": 0.20, "test": 0.20},
+            "gbm": {
+                "algorithm": "HistGradientBoostingClassifier",
+                "max_iter": 120, "learning_rate": 0.06,
+                "max_leaf_nodes": 15, "max_bins": 63,
+                "l2_regularization": 2.0, "early_stopping": False
+            },
+            "nn": {
+                "algorithm": "DeepSignalModel MLP",
+                "layers": self.layers, "width": self.width,
+                "learning_rate": self.learning_rate, "epochs": 2,
+                "training_data": "closed_signals_only"
+            }
+        }
         clean = []
         for row in samples:
             try:
@@ -75,14 +92,14 @@ class ModelTournament:
         n = len(clean)
         if n < 100 or len({x[1] for x in clean}) < 2:
             return {"accepted": False, "reason": "need_at_least_100_valid_closed_signals",
-                    "samples": n}, previous or {}
+                    "samples": n, "model_config": model_config}, previous or {}
 
         # Strict chronological 60/20/20; never shuffle before splitting.
         a, b = int(n * .60), int(n * .80)
         train, tune, test = clean[:a], clean[a:b], clean[b:]
         if min(len(set(x[1] for x in part)) for part in (train, tune, test)) < 2:
             return {"accepted": False, "reason": "each_time_split_needs_both_classes",
-                    "samples": n}, previous or {}
+                    "samples": n, "model_config": model_config}, previous or {}
         Xtr = np.stack([x[0] for x in train]); ytr = np.asarray([x[1] for x in train])
         Xtu = np.stack([x[0] for x in tune]); ytu = np.asarray([x[1] for x in tune])
         Xte = np.stack([x[0] for x in test]); yte = np.asarray([x[1] for x in test])
@@ -154,7 +171,9 @@ class ModelTournament:
             },
             "accepted": accepted,
             "decision": "accepted" if accepted else "candidate_rejected_champion_preserved",
-            "validation": "chronological_60_20_20"
+            "validation": "chronological_60_20_20",
+            "model_config": model_config,
+            "trained_at": None
         }
         if not accepted:
             return report, previous or {}
