@@ -73,21 +73,37 @@ $('samples').textContent=h.closed_learning_samples??0;$('features').textContent=
 $('healthBadge').textContent=h.training_ready?'Données suffisantes':'Apprentissage en collecte';
 $('healthDetails').innerHTML=[['Échantillons fermés',h.closed_learning_samples??0],['Seuil de préparation',h.min_samples_for_training??30],['Registre de fonctionnalités',h.feature_registry_size??0],['Motifs découverts',h.patterns_discovered??0],['Erreurs API',h.api_errors??0],['Réseau profond connecté',h.model_connected?'Oui':'Pas encore']].map(x=>'<div class="metric-row"><span class="muted">'+x[0]+'</span><strong>'+safe(x[1])+'</strong></div>').join('');
 const tr=h.model_training||{};
-const auc=tr.auc||{};
-const pctTraining=v=>v==null?'—':(Number(v)*100).toFixed(1)+'%';
-const num=v=>v==null?'—':Number(v).toFixed(3);
-const test=tr.test||{}, tune=tr.tune||{}, bal=tr.class_balance||{};
-$('trainingReport').innerHTML=tr.samples?[
-'<div class="metric-row"><span class="muted">Échantillons</span><strong>'+safe(tr.samples)+'</strong></div>',
-'<div class="metric-row"><span class="muted">AUC GBM / NN / ENS</span><strong>'+num(auc.gbm)+' / '+num(auc.nn)+' / '+num(auc.ens)+'</strong></div>',
-'<div class="metric-row"><span class="muted">Gate AUC</span><strong>'+num(tr.gate_auc)+'</strong></div>',
-'<div class="metric-row"><span class="muted">Modèle sélectionné sur Tune</span><strong>'+safe(tr.selected_model||'—')+'</strong></div>',
-'<div class="metric-row"><span class="muted">Moyenne Tune</span><strong>'+pctTraining(tune.average_return)+'</strong></div>',
-'<div class="metric-row"><span class="muted">Moyenne Test</span><strong>'+pctTraining(test.average_return)+'</strong></div>',
-'<div class="metric-row"><span class="muted">Trades Test / PF</span><strong>'+safe(test.trades??0)+' / '+num(test.profit_factor)+'</strong></div>',
-'<div class="metric-row"><span class="muted">Win rate Train / Tune / Test</span><strong>'+pctTraining(bal.train)+' / '+pctTraining(bal.tune)+' / '+pctTraining(bal.test)+'</strong></div>',
-'<div class="metric-row"><span class="muted">Décision</span><strong>'+safe(tr.decision||tr.reason||'En attente')+'</strong></div>'
-].join(''):'<div class="empty"><strong>Collecte des données avant entraînement</strong><div class="metric-row"><span class="muted">Signaux clôturés enregistrés</span><strong>'+safe(h.closed_learning_samples??0)+' / '+safe(h.min_samples_for_training??100)+'</strong></div><p class="muted">Le tournoi GBM / NN / ENS exige au moins 100 signaux clôturés valides, puis une validation chronologique Train / Tune / Test. Aucun modèle ne sera remplacé avant validation.</p></div>';
+  const auc=tr.auc||{}, test=tr.test||{}, tune=tr.tune||{}, bal=tr.class_balance||{};
+  const cfg=tr.model_config||{}, gbm=cfg.gbm||{}, nn=cfg.nn||{}, split=cfg.split||{};
+  const pctTraining=v=>v==null?'—':(Number(v)*100).toFixed(1)+'%';
+  const num=v=>v==null||!Number.isFinite(Number(v))?'—':Number(v).toFixed(3);
+  const modelRows=[
+    ['Réseau neuronal',safe(nn.algorithm||'DeepSignalModel MLP')],
+    ['Architecture NN',safe((nn.layers??50)+' couches × '+(nn.width??16)+' neurones')],
+    ['Taille des entrées',safe(cfg.input_features??tr.feature_count??'—')+' caractéristiques'],
+    ['GBM',safe(gbm.algorithm||'HistGradientBoostingClassifier')+' · '+safe(gbm.max_iter??120)+' itérations · LR '+safe(gbm.learning_rate??0.06)],
+    ['Paramètres GBM','Feuilles '+safe(gbm.max_leaf_nodes??15)+' · bins '+safe(gbm.max_bins??63)+' · L2 '+safe(gbm.l2_regularization??2)],
+    ['Apprentissage NN','LR '+safe(nn.learning_rate??0.0002)+' · '+safe(nn.epochs??2)+' époques · signaux clôturés uniquement'],
+    ['Validation chronologique','Train '+pctTraining(split.train??0.60)+' / Tune '+pctTraining(split.tune??0.20)+' / Test '+pctTraining(split.test??0.20)],
+    ['Échantillons réellement utilisés',safe(tr.train_samples??'—')+' / '+safe(tr.tune_samples??'—')+' / '+safe(tr.test_samples??'—')],
+    ['Meilleur candidat Tune',safe(tr.selected_model||'En attente')],
+    ['Statut du champion',tr.accepted?'Candidat accepté — nouveau champion':'Champion précédent conservé']
+  ];
+  const performanceRows=tr.samples?[
+    ['Échantillons valides',safe(tr.samples)],
+    ['AUC GBM / NN / ENS',num(auc.gbm)+' / '+num(auc.nn)+' / '+num(auc.ens)],
+    ['Gate AUC',num(tr.gate_auc)],
+    ['Seuil de décision',num(test.threshold)],
+    ['Brier Test',num(test.brier)],
+    ['Trades Test',safe(test.trades??0)],
+    ['Rendement moyen Test',pctTraining(test.average_return)],
+    ['Profit Factor Test',num(test.profit_factor)],
+    ['Win rate Test',pctTraining(test.win_rate)],
+    ['Poids GBM dans ENS',pctTraining(tr.ensemble_gbm_weight)],
+    ['Rendement moyen Tune',pctTraining(tune.average_return)],
+    ['Décision de validation',safe(tr.decision||tr.reason||'En attente')]
+  ]:[['Progression des données',safe(h.closed_learning_samples??0)+' / '+safe(h.min_samples_for_training??100)+' signaux clôturés valides'],['État',safe(tr.reason||'En attente du seuil minimal de 100 signaux valides')]];
+  $('trainingReport').innerHTML='<div class="item"><strong>Configuration technique du modèle</strong>'+modelRows.map(x=>'<div class="metric-row"><span class="muted">'+x[0]+'</span><strong>'+x[1]+'</strong></div>').join('')+'</div><div class="item" style="margin-top:10px"><strong>Résultats et validation</strong>'+performanceRows.map(x=>'<div class="metric-row"><span class="muted">'+x[0]+'</span><strong>'+x[1]+'</strong></div>').join('')+'</div>';
 
 $('patternList').innerHTML=(e.patterns||[]).slice(-30).reverse().map(x=>'<div class="item"><strong>'+safe(typeof x==='string'?x:x.name||JSON.stringify(x))+'</strong><small>Motif observé par le moteur</small></div>').join('')||'<div class="empty">Aucun motif répertorié.</div>';
 $('mutationList').innerHTML=(e.mutation_candidates||[]).slice(0,30).map(x=>'<div class="item"><strong>'+safe(x.id||x.name||'Mutation candidate')+'</strong><small>'+safe(x.status||'À valider')+'</small></div>').join('')||'<div class="empty">Aucune mutation candidate.</div>';
