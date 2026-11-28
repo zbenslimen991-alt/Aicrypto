@@ -71,9 +71,10 @@ def run_cycle(state):
     if model_connected and "model_trained_signal_ids" not in state:
         # Existing checkpoints predate per-signal tracking; treat their current history
         # as already consumed and learn only from subsequently closed signals.
+        just_closed_ids = {str(sample.get("signal_id")) for sample in closed if sample.get("signal_id")}
         trained_ids.update(
             str(sample.get("signal_id")) for sample in state["closed_samples"]
-            if sample.get("signal_id")
+            if sample.get("signal_id") and str(sample.get("signal_id")) not in just_closed_ids
         )
     pending = [
         sample for sample in state["closed_samples"]
