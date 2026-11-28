@@ -81,7 +81,8 @@ def export_dashboard(db_path, output_path, state):
         "economic_events_24h":len(_recent_rows(state.get("economic_events",[]))),
         "news_sources_configured":state.get("news_stats",{}).get("configured_sources",100),
         "economic_sources_configured":state.get("news_stats",{}).get("economic_sources",10),
-        "news_sources_successful":state.get("news_stats",{}).get("successful_sources",0)
+        "news_sources_successful":state.get("news_stats",{}).get("successful_sources",0),
+        "model_training":state.get("model_training",{})
       },
       "ai_evolution":{
         "cycles":stats.get("cycles",0),"closed_samples":samples,
@@ -90,9 +91,9 @@ def export_dashboard(db_path, output_path, state):
         "history":state.get("ai_history",[])[-100:]
       },
       "future_developments":state.get("future_developments",[
-        {"title":"Connexion effective du réseau profond 50 couches","status":"À développer"},
+        {"title":"Connexion effective du réseau profond 50 couches","status":"Connecté" if state.get("model_connected") else "En attente de 30 signaux clôturés"},
         {"title":"Validation Walk-Forward des mutations génétiques","status":"À développer"},
-        {"title":"Flux d’actualités et analyse du sentiment","status":"À intégrer"},
+        {"title":"100 sources d’actualités + 10 sources macro et analyse du sentiment","status":"Intégré"},
         {"title":"Évaluation statistique des nouveaux motifs","status":"À développer"},
         {"title":"Historique de performance par stratégie et timeframe","status":"À développer"}
       ]),
