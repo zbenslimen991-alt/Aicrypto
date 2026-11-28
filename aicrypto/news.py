@@ -221,17 +221,17 @@ def _fetch_one(source, url, category, now):
         response = requests.get(url, timeout=(4, 8), headers={"User-Agent": USER_AGENT},
                                 allow_redirects=True, stream=True)
         if response.status_code != 200:
-            return source, []
+            return source, [], False
         chunks=[]; size=0
         for chunk in response.iter_content(65536):
             size += len(chunk)
             if size > MAX_BYTES: break
             chunks.append(chunk)
-        if not chunks: return source, []
-        return source, _parse_feed(b"".join(chunks), source, category, now)
+        if not chunks: return source, [], False
+        return source, _parse_feed(b"".join(chunks), source, category, now), True
     except Exception as exc:
         log.debug("Feed unavailable %s: %s", source, exc)
-        return source, []
+        return source, [], False
 
 def fetch_and_analyze(now=None):
     """Fetch all configured publishers and return only items from the last 24h."""
@@ -242,8 +242,8 @@ def fetch_and_analyze(now=None):
         futures=[pool.submit(_fetch_one,n,u,c,now) for n,u,c in jobs]
         for future in as_completed(futures):
             try:
-                source, items=future.result()
-                if items: successful.add(source)
+                source, items, ok=future.result()
+                if ok: successful.add(source)
                 (events if any(source == x[0] for x in ECONOMIC_SOURCES) else articles).extend(items)
             except Exception:
                 continue
