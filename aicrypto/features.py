@@ -83,3 +83,25 @@ def vectorize(rows,registry):
         elif t=="tanh": x=math.tanh(x)
         out.append(x if math.isfinite(x) else 0.)
     return np.asarray(out,dtype=np.float32)
+
+def mutate_candidates(registry,batch_size=50):
+    """Create reproducible, unpromoted feature candidates; validation is a later gate."""
+    if not registry:
+        registry=build_registry()
+    transforms=("raw","abs","signed_log","tanh")
+    ops=("mul","difference","sum","ratio","signed_max")
+    candidates=[]
+    seed=len(registry)
+    for i in range(max(0,int(batch_size))):
+        left=BASES[(seed+i*7)%len(BASES)]
+        right=BASES[(seed+i*13+3)%len(BASES)]
+        window=WINDOWS[(seed+i*5)%len(WINDOWS)]
+        op=ops[(seed+i)%len(ops)]
+        transform=transforms[(seed+i//len(ops))%len(transforms)]
+        candidates.append({
+            "id":f"mutation_{seed+i}_{left}_{op}_{right}_{window}",
+            "base":left,"other":right,"operation":op,"window":window,
+            "transform":transform,"origin":"genetic_mutation",
+            "status":"candidate","requires_walk_forward_validation":True
+        })
+    return candidates
