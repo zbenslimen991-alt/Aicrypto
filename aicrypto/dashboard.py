@@ -11,6 +11,20 @@ def _safe_float(value, default=0.0):
     except (TypeError,ValueError):
         return default
 
+def _recent_rows(rows, now=None):
+    now=now or datetime.now(timezone.utc)
+    cutoff=now.timestamp()-86400
+    result=[]
+    for row in rows or []:
+        try:
+            value=row.get("published_at")
+            ts=datetime.fromisoformat(str(value).replace("Z","+00:00")).timestamp()
+            if cutoff <= ts <= now.timestamp()+600:
+                result.append(row)
+        except (TypeError,ValueError,OverflowError):
+            continue
+    return sorted(result,key=lambda x:x.get("published_at",""),reverse=True)
+
 def export_dashboard(db_path, output_path, state):
     with db_session(db_path) as con:
         counts={r["status"]:r["n"] for r in con.execute(
@@ -53,8 +67,8 @@ def export_dashboard(db_path, output_path, state):
       },
       "open_signals":opened,
       "closed_signals":closed,
-      "news":state.get("news",[])[:20],
-      "economic_events":state.get("economic_events",[]),
+      "news":_recent_rows(state.get("news",[]))[:20],
+      "economic_events":_recent_rows(state.get("economic_events",[])),
       "news_stats":state.get("news_stats",{}),
       "ai_health":{
         "model_layers":50,"model_connected":bool(state.get("model_connected",False)),
@@ -63,8 +77,8 @@ def export_dashboard(db_path, output_path, state):
         "feature_registry_size":len(features),"patterns_discovered":len(patterns),
         "mutation_candidates":len(state.get("mutation_candidates",[])),
         "api_errors":stats.get("errors",0),"last_cycle_utc":stats.get("last_cycle_utc"),
-        "news_items_24h":len(state.get("news",[])),
-        "economic_events_24h":len(state.get("economic_events",[])),
+        "news_items_24h":len(_recent_rows(state.get("news",[]))),
+        "economic_events_24h":len(_recent_rows(state.get("economic_events",[]))),
         "news_sources_configured":state.get("news_stats",{}).get("configured_sources",100),
         "economic_sources_configured":state.get("news_stats",{}).get("economic_sources",10),
         "news_sources_successful":state.get("news_stats",{}).get("successful_sources",0)
