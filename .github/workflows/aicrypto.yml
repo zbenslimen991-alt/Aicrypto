@@ -1,6 +1,14 @@
 name: Aicrypto Paper Scanner
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'aicrypto/**'
+      - 'config.py'
+      - 'requirements.txt'
+      - 'tests/**'
+      - '.github/workflows/aicrypto.yml'
   workflow_dispatch:
     inputs:
       chain:
