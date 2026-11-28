@@ -2,11 +2,23 @@ name: Aicrypto Paper Scanner
 
 on:
   workflow_dispatch:
+    inputs:
+      chain:
+        description: Start a bounded chain of follow-up scan workflows
+        type: boolean
+        required: false
+        default: true
+      remaining_cycles:
+        description: Maximum successor workflows in this chain (safety cap)
+        type: number
+        required: false
+        default: 24
   schedule:
     - cron: "*/15 * * * *"
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: aicrypto-paper-state
@@ -46,3 +58,12 @@ jobs:
           git add state/runtime.json
           git diff --cached --quiet || git commit -m "chore: persist paper trading state"
           git push
+      - name: Dispatch next bounded cycle
+        if: github.event_name == 'workflow_dispatch' && inputs.chain && fromJSON(inputs.remaining_cycles) > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REMAINING: ${{ inputs.remaining_cycles }}
+        run: |
+          NEXT=$((REMAINING - 1))
+          gh api --method POST repos/${{ github.repository }}/actions/workflows/aicrypto.yml/dispatches \
+            -f ref=main -f inputs[chain]=true -f inputs[remaining_cycles]=$NEXT
