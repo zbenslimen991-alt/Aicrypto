@@ -183,7 +183,7 @@ def _parse_feed(xml_bytes, source, category, now):
     cutoff = now - WINDOW
     for item in entries:
         title = _text(item, ["title", "{http://www.w3.org/2005/Atom}title"])
-        summary = (_text(item, ["description", "summary", "content:encoded",
+        summary = (_text(item, ["description", "summary", "{http://purl.org/rss/1.0/modules/content/}encoded",
                                 "{http://www.w3.org/2005/Atom}summary",
                                 "{http://www.w3.org/2005/Atom}content"]))[:1200]
         link = _text(item, ["link"])
