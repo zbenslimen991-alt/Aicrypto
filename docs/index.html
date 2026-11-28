@@ -99,29 +99,43 @@ $('newsList').innerHTML=(d.news||[]).slice(0,20).map(x=>'<div class="item"><stro
 $('futureList').innerHTML=(d.future_developments||[]).map(x=>'<div class="item"><strong>'+safe(x.title)+'</strong><small>'+safe(x.status||'Planifié')+'</small></div>').join('')||'<div class="empty">La feuille de route sera publiée ici.</div>';
 }
 async function load(){
- const candidates=[
-  new URL('data.json',window.location.href).href,
-  new URL('/Aicrypto/data.json',window.location.origin).href,
-  'https://raw.githubusercontent.com/zbenslimen991-alt/Aicrypto/main/docs/data.json'
- ];
- let lastError=null;
- for(const base of candidates){
-  try{
-   const url=base+(base.includes('?')?'&':'?')+'v='+Date.now();
-   const response=await fetch(url,{cache:'no-store'});
-   if(!response.ok)throw new Error('HTTP '+response.status+' — '+base);
-   const payload=await response.json();
-   if(!payload||typeof payload!=='object'||!payload.overview)throw new Error('JSON invalide — '+base);
-   render(payload);
-   $('connection').textContent='JSON synchronisé';
-   if(document.querySelector('.nav.active'))showTab(document.querySelector('.nav.active').dataset.tab);
-   return;
-  }catch(error){lastError=error;}
+ let payload=null;
+ try{
+  const candidates=[
+   new URL('data.json',window.location.href).href,
+   new URL('/Aicrypto/data.json',window.location.origin).href,
+   'https://raw.githubusercontent.com/zbenslimen991-alt/Aicrypto/main/docs/data.json'
+  ];
+  let lastFetchError=null;
+  for(const base of candidates){
+   try{
+    const url=base+(base.includes('?')?'&':'?')+'v='+Date.now();
+    const response=await fetch(url,{cache:'no-store'});
+    if(!response.ok)throw new Error('HTTP '+response.status+' — '+base);
+    payload=await response.json();
+    if(!payload||typeof payload!=='object'||!payload.overview)throw new Error('JSON invalide — '+base);
+    break;
+   }catch(error){lastFetchError=error;}
+  }
+  if(!payload)throw new Error('FETCH: '+String(lastFetchError?.message||lastFetchError||'échec inconnu'));
+ }catch(error){
+  $('connection').textContent='Erreur chargement JSON : '+String(error.message||error).slice(0,140);
+  if(!DATA){
+   $('openTable').innerHTML='<div class="empty">Échec du chargement des données : '+safe(error.message||error)+'</div>';
+   $('geneticMutationTable').innerHTML='<div class="empty">Échec du chargement des mutations : '+safe(error.message||error)+'</div>';
+  }
+  return;
  }
- $('connection').textContent='JSON indisponible : '+String(lastError?.message||lastError||'erreur inconnue').slice(0,110);
- if(!DATA){
-  $('openTable').innerHTML='<div class="empty">Impossible de charger data.json. Détail : '+safe(lastError?.message||lastError||'erreur inconnue')+'</div>';
-  $('geneticMutationTable').innerHTML='<div class="empty">Impossible de charger les mutations : '+safe(lastError?.message||lastError||'erreur inconnue')+'</div>';
+ try{
+  render(payload);
+  $('connection').textContent='JSON synchronisé';
+  if(document.querySelector('.nav.active'))showTab(document.querySelector('.nav.active').dataset.tab);
+ }catch(error){
+  console.error('AICRYPTO_RENDER_ERROR',error);
+  $('connection').textContent='JSON reçu — erreur affichage : '+String(error.message||error).slice(0,140);
+  const detail=safe(error.stack||error.message||error);
+  $('openTable').innerHTML='<div class="empty">Les données JSON sont chargées, mais le rendu du tableau a échoué.<pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+detail+'</pre></div>';
+  $('geneticMutationTable').innerHTML='<div class="empty">Erreur JavaScript pendant le rendu. Consultez le détail affiché dans le tableau principal.</div>';
  }
 }
 function showTab(tab){
