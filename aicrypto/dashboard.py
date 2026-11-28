@@ -54,13 +54,20 @@ def export_dashboard(db_path, output_path, state):
       "open_signals":opened,
       "closed_signals":closed,
       "news":state.get("news",[])[:20],
+      "economic_events":state.get("economic_events",[]),
+      "news_stats":state.get("news_stats",{}),
       "ai_health":{
         "model_layers":50,"model_connected":bool(state.get("model_connected",False)),
         "closed_learning_samples":samples,"min_samples_for_training":30,
         "training_ready":samples>=30,"active_features":active_features,
         "feature_registry_size":len(features),"patterns_discovered":len(patterns),
         "mutation_candidates":len(state.get("mutation_candidates",[])),
-        "api_errors":stats.get("errors",0),"last_cycle_utc":stats.get("last_cycle_utc")
+        "api_errors":stats.get("errors",0),"last_cycle_utc":stats.get("last_cycle_utc"),
+        "news_items_24h":len(state.get("news",[])),
+        "economic_events_24h":len(state.get("economic_events",[])),
+        "news_sources_configured":state.get("news_stats",{}).get("configured_sources",100),
+        "economic_sources_configured":state.get("news_stats",{}).get("economic_sources",10),
+        "news_sources_successful":state.get("news_stats",{}).get("successful_sources",0)
       },
       "ai_evolution":{
         "cycles":stats.get("cycles",0),"closed_samples":samples,
