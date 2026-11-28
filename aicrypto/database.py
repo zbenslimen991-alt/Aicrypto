@@ -1,12 +1,25 @@
-"""SQLite persistence for the paper signal lifecycle."""
+"""SQLite sharding: each database file is capped at approximately 90 MiB.
+
+Signals and their events/learning samples always stay in the same shard.
+The public API reads across every shard as one logical database.
+"""
 import json
 import sqlite3
 from pathlib import Path
 from contextlib import contextmanager
 
 SCHEMA_VERSION = 1
+MAX_DB_SIZE_BYTES = 90 * 1024 * 1024
 
-def connect(path):
+
+def _shard_paths(path):
+    p = Path(path)
+    paths = ([p] if p.exists() else [])
+    paths.extend(sorted(p.parent.glob(f"{p.stem}_*{p.suffix}")))
+    return paths
+
+
+def _connect(path):
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(p), timeout=30)
@@ -16,9 +29,16 @@ def connect(path):
     con.execute("PRAGMA foreign_keys=ON")
     return con
 
+
+def connect(path):
+    """Open the first shard (kept for backwards compatibility)."""
+    return _connect(path)
+
+
 @contextmanager
 def db_session(path):
-    con = connect(path)
+    """Session for the primary shard; use aggregate helpers for all-shard reads."""
+    con = _connect(path)
     try:
         yield con
         con.commit()
@@ -28,29 +48,18 @@ def db_session(path):
     finally:
         con.close()
 
-def initialize(path):
+
+def _initialize_one(path):
     with db_session(path) as con:
         con.executescript("""
-        CREATE TABLE IF NOT EXISTS schema_meta (
-            key TEXT PRIMARY KEY, value TEXT NOT NULL
-        );
+        CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS signals (
-            signal_id TEXT PRIMARY KEY,
-            symbol TEXT NOT NULL,
-            timeframe TEXT NOT NULL,
+            signal_id TEXT PRIMARY KEY, symbol TEXT NOT NULL, timeframe TEXT NOT NULL,
             status TEXT NOT NULL CHECK(status IN ('OPEN','CLOSED')),
-            created_ts INTEGER NOT NULL,
-            closed_ts INTEGER,
-            entry REAL NOT NULL,
-            take_profit REAL NOT NULL,
-            stop_loss REAL NOT NULL,
-            initial_stop_loss REAL NOT NULL,
-            exit_price REAL,
-            exit_reason TEXT,
-            score REAL NOT NULL,
-            net_return REAL,
-            label INTEGER,
-            payload_json TEXT NOT NULL,
+            created_ts INTEGER NOT NULL, closed_ts INTEGER, entry REAL NOT NULL,
+            take_profit REAL NOT NULL, stop_loss REAL NOT NULL, initial_stop_loss REAL NOT NULL,
+            exit_price REAL, exit_reason TEXT, score REAL NOT NULL, net_return REAL,
+            label INTEGER, payload_json TEXT NOT NULL,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE INDEX IF NOT EXISTS idx_signals_status ON signals(status);
@@ -59,73 +68,180 @@ def initialize(path):
         CREATE TABLE IF NOT EXISTS signal_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             signal_id TEXT NOT NULL REFERENCES signals(signal_id),
-            event_type TEXT NOT NULL,
-            event_key TEXT NOT NULL,
-            event_ts INTEGER NOT NULL,
-            details_json TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            event_type TEXT NOT NULL, event_key TEXT NOT NULL, event_ts INTEGER NOT NULL,
+            details_json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(signal_id,event_type,event_key)
         );
         CREATE INDEX IF NOT EXISTS idx_events_signal ON signal_events(signal_id,event_ts);
         CREATE TABLE IF NOT EXISTS learning_samples (
             signal_id TEXT PRIMARY KEY REFERENCES signals(signal_id),
-            features_json TEXT NOT NULL,
-            label INTEGER NOT NULL,
-            net_return REAL NOT NULL,
-            closed_ts INTEGER NOT NULL,
-            admitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            features_json TEXT NOT NULL, label INTEGER NOT NULL, net_return REAL NOT NULL,
+            closed_ts INTEGER NOT NULL, admitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         """)
-        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('version',?)", (str(SCHEMA_VERSION),))
+        con.execute("INSERT OR REPLACE INTO schema_meta(key,value) VALUES('version',?)",
+                    (str(SCHEMA_VERSION),))
+
+
+def initialize(path):
+    """Initialize the primary database; also recognize and initialize existing shards."""
+    paths = _shard_paths(path) or [Path(path)]
+    for shard in paths:
+        _initialize_one(shard)
+
+
+def _size_bytes(path):
+    p = Path(path)
+    con = _connect(p)
+    try:
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        pages = con.execute("PRAGMA page_count").fetchone()[0]
+        page_size = con.execute("PRAGMA page_size").fetchone()[0]
+        return max(p.stat().st_size if p.exists() else 0, pages * page_size)
+    finally:
+        con.close()
+
+
+def _next_shard(path, paths):
+    p = Path(path)
+    numbered = []
+    for item in paths:
+        if item == p:
+            numbered.append(1)
+        else:
+            try:
+                numbered.append(int(item.stem.rsplit("_", 1)[1]))
+            except (ValueError, IndexError):
+                continue
+    number = max(numbered or [0]) + 1
+    return p.with_name(f"{p.stem}_{number:04d}{p.suffix}")
+
+
+def _find_signal_shard(paths, signal_id):
+    for shard in paths:
+        if not shard.exists():
+            continue
+        con = _connect(shard)
+        try:
+            found = con.execute("SELECT 1 FROM signals WHERE signal_id=?", (signal_id,)).fetchone()
+            if found:
+                return shard
+        finally:
+            con.close()
+    return None
+
+
+def _persist_one(path, sig):
+    _initialize_one(path)
+    with db_session(path) as con:
+        sid = sig["id"]
+        payload = json.dumps(sig, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        old = con.execute("SELECT status,stop_loss FROM signals WHERE signal_id=?", (sid,)).fetchone()
+        con.execute("""
+            INSERT INTO signals(
+              signal_id,symbol,timeframe,status,created_ts,closed_ts,entry,take_profit,
+              stop_loss,initial_stop_loss,exit_price,exit_reason,score,net_return,label,payload_json,updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+            ON CONFLICT(signal_id) DO UPDATE SET
+              status=excluded.status,closed_ts=excluded.closed_ts,stop_loss=excluded.stop_loss,
+              exit_price=excluded.exit_price,exit_reason=excluded.exit_reason,
+              net_return=excluded.net_return,label=excluded.label,payload_json=excluded.payload_json,
+              updated_at=CURRENT_TIMESTAMP
+        """, (sid,sig["symbol"],sig["timeframe"],sig["status"],int(sig["created_ts"]),
+              sig.get("closed_ts"),float(sig["entry"]),float(sig["tp"]),float(sig["sl"]),
+              float(sig.get("initial_sl",sig["sl"])),sig.get("exit_price"),sig.get("exit_reason"),
+              float(sig["score"]),sig.get("net_return"),sig.get("label"),payload))
+        if old is None:
+            event_ts = int(sig["created_ts"])
+            details = {"entry":sig["entry"],"tp":sig["tp"],"sl":sig["sl"],"score":sig["score"]}
+            con.execute("INSERT OR IGNORE INTO signal_events(signal_id,event_type,event_key,event_ts,details_json) VALUES(?,?,?,?,?)",
+                        (sid,"OPENED","opened",event_ts,json.dumps(details,separators=(",",":"))))
+        elif float(old["stop_loss"]) != float(sig["sl"]):
+            event_ts = int(sig.get("last_processed_ts",sig["created_ts"]))
+            event_key = f"sl:{sig['sl']:.12g}:ts:{event_ts}"
+            details = {"old_sl":float(old["stop_loss"]),"new_sl":float(sig["sl"])}
+            con.execute("INSERT OR IGNORE INTO signal_events(signal_id,event_type,event_key,event_ts,details_json) VALUES(?,?,?,?,?)",
+                        (sid,"STOP_UPDATED",event_key,event_ts,json.dumps(details,separators=(",",":"))))
+        if sig["status"] == "CLOSED":
+            closed_ts = int(sig["closed_ts"])
+            con.execute("INSERT OR IGNORE INTO signal_events(signal_id,event_type,event_key,event_ts,details_json) VALUES(?,?,?,?,?)",
+                        (sid,"CLOSED",f"closed:{closed_ts}",closed_ts,
+                         json.dumps({"exit_price":sig.get("exit_price"),"reason":sig.get("exit_reason"),
+                                     "net_return":sig.get("net_return"),"label":sig.get("label")},
+                                    separators=(",",":"))))
+            con.execute("""
+                INSERT OR IGNORE INTO learning_samples(signal_id,features_json,label,net_return,closed_ts)
+                VALUES(?,?,?,?,?)
+            """, (sid,json.dumps(sig.get("features",[]),separators=(",",":")),
+                  int(sig.get("label",0)),float(sig.get("net_return",0.0)),closed_ts))
+
 
 def persist_signals(path, signals):
-    initialize(path)
-    with db_session(path) as con:
-        for sig in signals:
-            sid = sig["id"]
-            payload = json.dumps(sig, separators=(",",":"), ensure_ascii=False, allow_nan=False)
-            old = con.execute("SELECT status,stop_loss FROM signals WHERE signal_id=?", (sid,)).fetchone()
-            con.execute("""
-                INSERT INTO signals(
-                  signal_id,symbol,timeframe,status,created_ts,closed_ts,entry,take_profit,
-                  stop_loss,initial_stop_loss,exit_price,exit_reason,score,net_return,label,payload_json,updated_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
-                ON CONFLICT(signal_id) DO UPDATE SET
-                  status=excluded.status,closed_ts=excluded.closed_ts,stop_loss=excluded.stop_loss,
-                  exit_price=excluded.exit_price,exit_reason=excluded.exit_reason,
-                  net_return=excluded.net_return,label=excluded.label,payload_json=excluded.payload_json,
-                  updated_at=CURRENT_TIMESTAMP
-            """, (sid,sig["symbol"],sig["timeframe"],sig["status"],int(sig["created_ts"]),
-                  sig.get("closed_ts"),float(sig["entry"]),float(sig["tp"]),float(sig["sl"]),
-                  float(sig.get("initial_sl",sig["sl"])),sig.get("exit_price"),sig.get("exit_reason"),
-                  float(sig["score"]),sig.get("net_return"),sig.get("label"),payload))
-            if old is None:
-                event_type, event_ts = "OPENED", int(sig["created_ts"])
-                event_key = "opened"
-                details = {"entry":sig["entry"],"tp":sig["tp"],"sl":sig["sl"],"score":sig["score"]}
-                con.execute("INSERT OR IGNORE INTO signal_events(signal_id,event_type,event_key,event_ts,details_json) VALUES(?,?,?,?,?)",
-                            (sid,event_type,event_key,event_ts,json.dumps(details,separators=(",",":"))))
-            elif float(old["stop_loss"]) != float(sig["sl"]):
-                event_ts = int(sig.get("last_processed_ts",sig["created_ts"]))
-                event_key = f"sl:{sig['sl']:.12g}:ts:{event_ts}"
-                details = {"old_sl":float(old["stop_loss"]),"new_sl":float(sig["sl"])}
-                con.execute("INSERT OR IGNORE INTO signal_events(signal_id,event_type,event_key,event_ts,details_json) VALUES(?,?,?,?,?)",
-                            (sid,"STOP_UPDATED",event_key,event_ts,json.dumps(details,separators=(",",":"))))
-            if sig["status"] == "CLOSED":
-                closed_ts = int(sig["closed_ts"])
-                con.execute("INSERT OR IGNORE INTO signal_events(signal_id,event_type,event_key,event_ts,details_json) VALUES(?,?,?,?,?)",
-                            (sid,"CLOSED",f"closed:{closed_ts}",closed_ts,
-                             json.dumps({"exit_price":sig.get("exit_price"),"reason":sig.get("exit_reason"),
-                                         "net_return":sig.get("net_return"),"label":sig.get("label")},
-                                        separators=(",",":"))))
-                con.execute("""
-                    INSERT OR IGNORE INTO learning_samples(signal_id,features_json,label,net_return,closed_ts)
-                    VALUES(?,?,?,?,?)
-                """, (sid,json.dumps(sig.get("features",[]),separators=(",",":")),
-                      int(sig.get("label",0)),float(sig.get("net_return",0.0)),closed_ts))
+    """Write each signal to its existing shard or the newest shard, rotating at 90 MiB."""
+    base = Path(path)
+    base.parent.mkdir(parents=True, exist_ok=True)
+    for sig in signals:
+        paths = _shard_paths(base)
+        if not paths:
+            paths = [base]
+        target = _find_signal_shard(paths, sig["id"])
+        if target is None:
+            target = paths[-1]
+            if target.exists() and _size_bytes(target) >= MAX_DB_SIZE_BYTES:
+                target = _next_shard(base, paths)
+        _persist_one(target, sig)
+
+
+def _read_shard(path):
+    con = _connect(path)
+    try:
+        counts = {r["status"]: r["n"] for r in con.execute(
+            "SELECT status,COUNT(*) AS n FROM signals GROUP BY status").fetchall()}
+        opened = [dict(r) for r in con.execute(
+            "SELECT payload_json,created_ts FROM signals WHERE status='OPEN' ORDER BY created_ts DESC").fetchall()]
+        closed = [dict(r) for r in con.execute(
+            "SELECT payload_json,closed_ts FROM signals WHERE status='CLOSED' ORDER BY closed_ts DESC LIMIT 100").fetchall()]
+        total = con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
+        wins = con.execute("SELECT COUNT(*) FROM signals WHERE status='CLOSED' AND label=1").fetchone()[0]
+        avg = con.execute("SELECT AVG(net_return) FROM signals WHERE status='CLOSED'").fetchone()[0]
+        events = con.execute("SELECT COUNT(*) FROM signal_events").fetchone()[0]
+        samples = con.execute("SELECT COUNT(*) FROM learning_samples").fetchone()[0]
+        return counts, opened, closed, total, wins, avg, events, samples
+    finally:
+        con.close()
+
+
+def get_dashboard_snapshot(path):
+    """Return a combined view of all shards as one logical database."""
+    aggregate = {"counts": {}, "open_rows": [], "closed_rows": [],
+                 "total": 0, "wins": 0, "return_sum": 0.0, "return_count": 0,
+                 "events": 0, "samples": 0, "shards": 0}
+    paths = _shard_paths(path)
+    for shard in paths:
+        if not shard.exists():
+            continue
+        counts, opened, closed, total, wins, avg, events, samples = _read_shard(shard)
+        aggregate["shards"] += 1
+        for status, n in counts.items():
+            aggregate["counts"][status] = aggregate["counts"].get(status, 0) + n
+        aggregate["open_rows"].extend(opened)
+        aggregate["closed_rows"].extend(closed)
+        aggregate["total"] += total
+        aggregate["wins"] += wins
+        if avg is not None:
+            n_closed = counts.get("CLOSED", 0)
+            aggregate["return_sum"] += avg * n_closed
+            aggregate["return_count"] += n_closed
+        aggregate["events"] += events
+        aggregate["samples"] += samples
+    aggregate["open_rows"].sort(key=lambda r: r["created_ts"], reverse=True)
+    aggregate["closed_rows"].sort(key=lambda r: r["closed_ts"] or 0, reverse=True)
+    aggregate["closed_rows"] = aggregate["closed_rows"][:100]
+    aggregate["average_return"] = (
+        aggregate["return_sum"] / aggregate["return_count"] if aggregate["return_count"] else None
+    )
+    return aggregate
+
 
 def get_signal_counts(path):
-    initialize(path)
-    with connect(path) as con:
-        rows = con.execute("SELECT status,COUNT(*) AS n FROM signals GROUP BY status").fetchall()
-        return {row["status"]:row["n"] for row in rows}
+    return get_dashboard_snapshot(path)["counts"]
