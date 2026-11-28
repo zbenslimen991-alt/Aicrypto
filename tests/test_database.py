@@ -33,11 +33,14 @@ class DatabaseTests(unittest.TestCase):
                    "last_processed_ts":100,"entry":100.0,"tp":103.0,"sl":98.5,
                    "initial_sl":98.5,"status":"OPEN","score":0.8,"features":[0.1]}
             second={**first,"id":"sig-2","symbol":"ETH-USDT","created_ts":101}
-            with patch("aicrypto.database.MAX_DB_SIZE_BYTES",1):
+            # Control the size check deterministically: the primary shard fits
+            # the first signal, then crosses the threshold before the second.
+            with patch("aicrypto.database.MAX_DB_SIZE_BYTES",1), \
+                 patch("aicrypto.database._size_bytes",side_effect=[0,2]):
                 initialize(path)
                 persist_signals(path,[first,second])
                 shards=list(Path(tmp).glob("aicrypto*.sqlite"))
-                self.assertGreaterEqual(len(shards),2)
+                self.assertEqual(len(shards),2)
                 self.assertEqual(get_signal_counts(path),{"OPEN":2})
                 snapshot=get_dashboard_snapshot(path)
                 self.assertEqual(snapshot["total"],2)
