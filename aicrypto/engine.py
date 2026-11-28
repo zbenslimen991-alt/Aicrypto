@@ -1,16 +1,29 @@
 """One bounded market scan cycle."""
 import logging,math
+import numpy as np
 from datetime import datetime,timezone
 from config import SETTINGS
 from .okx import OKXClient
 from .features import build_registry,vectorize,mutate_candidates
 from .patterns import detect_patterns
 from .paper import create_signal,update_signal
+from .news import fetch_and_analyze,market_news_adjustment
 
 log=logging.getLogger(__name__)
 
 def run_cycle(state):
-    cfg=SETTINGS;client=OKXClient(cfg.base_url,cfg.timeout,cfg.workers)
+    cfg=SETTINGS
+    try:
+        news_data=fetch_and_analyze()
+        state["news"]=news_data["news"]
+        state["economic_events"]=news_data["economic_events"]
+        state["news_stats"]=news_data["news_stats"]
+    except Exception as exc:
+        log.exception("News ingestion failed: %s",exc)
+        state.setdefault("news",[]);state.setdefault("economic_events",[])
+        state.setdefault("news_stats",{})["last_error"]=str(exc)[:300]
+    news_adjustment,news_features=market_news_adjustment(state.get("news",[]),state.get("economic_events",[]))
+    client=OKXClient(cfg.base_url,cfg.timeout,cfg.workers)
     symbols=client.instruments();market,errors=client.snapshot(symbols,cfg.timeframes,cfg.candle_limit)
     registry=state.get("features") or build_registry(cfg.feature_count)
     if len(registry)<cfg.feature_count:registry=build_registry(cfg.feature_count)
@@ -22,13 +35,18 @@ def run_cycle(state):
             for pat in detect_patterns(candles,cfg.pattern_window):
                 key=f"{symbol}:{tf}:{pat['name']}"
                 if key not in state["patterns"]:state["patterns"].append(key)
-            vector=vectorize(candles,registry)
-            # Baseline warm-up scorer; learned model integration follows after enough closed labels.
-            score=.5+.25*math.tanh(float(vector[0])*20)
+            base_vector=vectorize(candles,registry)
+            # News/macro context is appended to the feature vector and stored with each signal.
+            vector=np.concatenate((np.asarray(base_vector,dtype=np.float32),np.asarray(news_features,dtype=np.float32)))
+            # News is deliberately a bounded adjustment; technical price structure remains dominant.
+            score=max(0.0,min(1.0,.5+.25*math.tanh(float(base_vector[0])*20)+news_adjustment))
             key=(symbol,tf)
             active=sum(x["status"]=="OPEN" for x in state["signals"])
             if key not in open_keys and score>=cfg.min_signal_score and active<cfg.max_open_signals:
-                state["signals"].append(create_signal(symbol,tf,candles[-1],score,vector))
+                signal=create_signal(symbol,tf,candles[-1],score,vector)
+                signal["news_context"]={"adjustment":round(news_adjustment,6),"features":news_features,
+                    "news_items_24h":len(state.get("news",[])),"economic_events_24h":len(state.get("economic_events",[]))}
+                state["signals"].append(signal)
                 open_keys.add(key)
             bar=candles[-1]
             for sig in state["signals"]:
@@ -41,6 +59,9 @@ def run_cycle(state):
     state["mutation_candidates"]=mutate_candidates(registry,cfg.mutation_batch_size)
     state["stats"].update({"cycles":state["stats"].get("cycles",0)+1,"symbols_seen":len(symbols),
       "streams_seen":sum(len(v) for v in market.values()),"errors":len(errors),
-      "new_closed_signals":len(closed),"last_cycle_utc":datetime.now(timezone.utc).isoformat()})
+      "new_closed_signals":len(closed),"news_items_24h":len(state.get("news",[])),
+      "economic_events_24h":len(state.get("economic_events",[])),
+      "news_sources_ok":state.get("news_stats",{}).get("successful_sources",0),
+      "last_cycle_utc":datetime.now(timezone.utc).isoformat()})
     log.info("Cycle stats: %s",state["stats"])
     return state
