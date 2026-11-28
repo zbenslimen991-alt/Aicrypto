@@ -8,7 +8,8 @@ from .features import build_registry,vectorize,mutate_candidates
 from .patterns import detect_patterns
 from .paper import create_signal,update_signal
 from .news import fetch_and_analyze,market_news_adjustment
-from .model import DeepSignalModel\nfrom .training import ModelTournament
+from .model import DeepSignalModel
+from .training import ModelTournament
 
 log=logging.getLogger(__name__)
 
