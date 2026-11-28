@@ -1,0 +1,27 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from aicrypto.database import initialize,persist_signals
+from aicrypto.dashboard import export_dashboard
+
+class DashboardTests(unittest.TestCase):
+    def test_export_contains_open_and_latest_closed_signals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); db=root/"signals.sqlite"; out=root/"docs"/"data.json"
+            initialize(db)
+            base={"symbol":"BTC-USDT","timeframe":"5m","created_ts":100,"last_processed_ts":200,
+                  "entry":100.0,"tp":103.0,"sl":98.0,"initial_sl":98.0,"score":0.8,"features":[0.1]}
+            opened={**base,"id":"open-1","status":"OPEN"}
+            closed={**base,"id":"closed-1","status":"CLOSED","closed_ts":200,
+                    "exit_price":102.0,"exit_reason":"TAKE_PROFIT","net_return":0.018,"label":1}
+            persist_signals(db,[opened,closed])
+            data=export_dashboard(db,out,{"stats":{"cycles":4},"features":[],"patterns":[]})
+            disk=json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(len(disk["open_signals"]),1)
+            self.assertEqual(len(disk["closed_signals"]),1)
+            self.assertEqual(disk["closed_signals"][0]["id"],"closed-1")
+            self.assertEqual(data["overview"]["signals_open"],1)
+            self.assertEqual(data["overview"]["signals_closed"],1)
+
+if __name__=="__main__":unittest.main()
