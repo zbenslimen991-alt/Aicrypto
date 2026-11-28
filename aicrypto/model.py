@@ -8,6 +8,8 @@ class DeepSignalModel:
         self.layers=int(layers)
         self.width=int(width)
         self.lr=learning_rate
+        self.mu=np.zeros((1,self.input_size),dtype=np.float32)
+        self.sd=np.ones((1,self.input_size),dtype=np.float32)
         rng=np.random.default_rng(seed)
         dims=[self.input_size]+[self.width]*self.layers+[1]
         self.w=[rng.normal(0,np.sqrt(2/max(dims[i],1)),(dims[i],dims[i+1])).astype(np.float32) for i in range(len(dims)-1)]
@@ -21,6 +23,7 @@ class DeepSignalModel:
 
     def predict(self,x):
         a=self._fit_vector(x)
+        a=np.clip((a-self.mu)/(self.sd+1e-5),-8,8)
         for w,b in zip(self.w[:-1],self.b[:-1]):
             a=np.tanh(a@w+b)
         z=a@self.w[-1]+self.b[-1]
@@ -29,7 +32,7 @@ class DeepSignalModel:
     def state_dict(self):
         return {
             "input_size":self.input_size,"layers":self.layers,"width":self.width,
-            "learning_rate":self.lr,
+            "learning_rate":self.lr,"mean":self.mu.tolist(),"scale":self.sd.tolist(),
             "weights":[w.tolist() for w in self.w],
             "biases":[b.tolist() for b in self.b],
         }
@@ -46,7 +49,11 @@ class DeepSignalModel:
                 return False
             if any(a.shape!=b.shape for a,b in zip(biases,self.b)):
                 return False
-            self.w=weights;self.b=biases
+            mu=np.asarray(state.get("mean",np.zeros((1,self.input_size))),dtype=np.float32)
+            sd=np.asarray(state.get("scale",np.ones((1,self.input_size))),dtype=np.float32)
+            if mu.shape!=(1,self.input_size) or sd.shape!=(1,self.input_size):
+                return False
+            self.w=weights;self.b=biases;self.mu=mu;self.sd=sd
             return True
         except (KeyError,TypeError,ValueError):
             return False
@@ -60,8 +67,10 @@ class DeepSignalModel:
             xs[i,:min(len(raw),self.input_size)]=raw[:self.input_size]
         ys=np.asarray([[float(s["label"])] for s in samples],np.float32)
         mu=xs.mean(0,keepdims=True)
-        sd=xs.std(0,keepdims=True)+1e-5
-        xs=np.clip((xs-mu)/sd,-8,8)
+        sd=xs.std(0,keepdims=True)
+        self.mu=mu.astype(np.float32)
+        self.sd=sd.astype(np.float32)
+        xs=np.clip((xs-self.mu)/(self.sd+1e-5),-8,8)
         trained=0
         for _ in range(max(1,int(epochs))):
             for i in range(len(xs)):
