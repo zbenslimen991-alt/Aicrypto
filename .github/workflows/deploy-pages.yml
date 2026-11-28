@@ -36,7 +36,7 @@ jobs:
       - name: Checkout website source
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          ref: main
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
