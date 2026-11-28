@@ -176,8 +176,11 @@ class ModelTournament:
         if name == "nn":
             return nn_p
         try:
-            raw = base64.b64decode(artifact["gbm_pickle"])
-            gbm = pickle.loads(raw)
+            encoded = artifact["gbm_pickle"]
+            gbm = _GBM_CACHE.get(encoded)
+            if gbm is None:
+                gbm = pickle.loads(base64.b64decode(encoded))
+                _GBM_CACHE[encoded] = gbm
             gbm_p = float(gbm.predict_proba(np.asarray(x, dtype=np.float32).reshape(1, -1))[0, 1])
             return gbm_p if name == "gbm" else weight * gbm_p + (1-weight) * nn_p
         except Exception:
