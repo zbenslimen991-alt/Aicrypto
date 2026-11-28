@@ -272,8 +272,20 @@ def fetch_and_analyze(now=None):
 
 def market_news_features(news, events):
     """Eight stable numeric context features appended to every new signal vector."""
-    rows=(news or [])[:500]
-    econ=(events or [])[:500]
+    now=datetime.now(timezone.utc)
+    cutoff=now-timedelta(hours=24)
+    def recent(rows):
+        kept=[]
+        for row in rows or []:
+            try:
+                published=_date(row.get("published_at"))
+                if published and cutoff <= published <= now+timedelta(minutes=10):
+                    kept.append(row)
+            except (AttributeError,TypeError):
+                continue
+        return kept[:500]
+    rows=recent(news)
+    econ=recent(events)
     scores=[float(x.get("sentiment_score",0)) for x in rows]
     avg=sum(scores)/len(scores) if scores else 0.0
     pos=sum(x>0 for x in scores); neg=sum(x<0 for x in scores)
