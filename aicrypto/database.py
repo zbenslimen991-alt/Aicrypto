@@ -137,14 +137,14 @@ def _persist_one(path, sig):
     with db_session(path) as con:
         sid = sig["id"]
         payload = json.dumps(sig, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-        old = con.execute("SELECT status,stop_loss FROM signals WHERE signal_id=?", (sid,)).fetchone()
+        old = con.execute("SELECT status,stop_loss,take_profit FROM signals WHERE signal_id=?", (sid,)).fetchone()
         con.execute("""
             INSERT INTO signals(
               signal_id,symbol,timeframe,status,created_ts,closed_ts,entry,take_profit,
               stop_loss,initial_stop_loss,exit_price,exit_reason,score,net_return,label,payload_json,updated_at
             ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
             ON CONFLICT(signal_id) DO UPDATE SET
-              status=excluded.status,closed_ts=excluded.closed_ts,stop_loss=excluded.stop_loss,
+              status=excluded.status,closed_ts=excluded.closed_ts,take_profit=excluded.take_profit,stop_loss=excluded.stop_loss,
               exit_price=excluded.exit_price,exit_reason=excluded.exit_reason,
               net_return=excluded.net_return,label=excluded.label,payload_json=excluded.payload_json,
               updated_at=CURRENT_TIMESTAMP
@@ -157,12 +157,18 @@ def _persist_one(path, sig):
             details = {"entry":sig["entry"],"tp":sig["tp"],"sl":sig["sl"],"score":sig["score"]}
             con.execute("INSERT OR IGNORE INTO signal_events(signal_id,event_type,event_key,event_ts,details_json) VALUES(?,?,?,?,?)",
                         (sid,"OPENED","opened",event_ts,json.dumps(details,separators=(",",":"))))
-        elif float(old["stop_loss"]) != float(sig["sl"]):
+        else:
             event_ts = int(sig.get("last_processed_ts",sig["created_ts"]))
-            event_key = f"sl:{sig['sl']:.12g}:ts:{event_ts}"
-            details = {"old_sl":float(old["stop_loss"]),"new_sl":float(sig["sl"])}
-            con.execute("INSERT OR IGNORE INTO signal_events(signal_id,event_type,event_key,event_ts,details_json) VALUES(?,?,?,?,?)",
-                        (sid,"STOP_UPDATED",event_key,event_ts,json.dumps(details,separators=(",",":"))))
+            if float(old["stop_loss"]) != float(sig["sl"]):
+                event_key = f"sl:{sig['sl']:.12g}:ts:{event_ts}"
+                details = {"old_sl":float(old["stop_loss"]),"new_sl":float(sig["sl"])}
+                con.execute("INSERT OR IGNORE INTO signal_events(signal_id,event_type,event_key,event_ts,details_json) VALUES(?,?,?,?,?)",
+                            (sid,"STOP_UPDATED",event_key,event_ts,json.dumps(details,separators=(",",":"))))
+            if float(old["take_profit"]) != float(sig["tp"]):
+                event_key = f"tp:{sig['tp']:.12g}:ts:{event_ts}"
+                details = {"old_tp":float(old["take_profit"]),"new_tp":float(sig["tp"])}
+                con.execute("INSERT OR IGNORE INTO signal_events(signal_id,event_type,event_key,event_ts,details_json) VALUES(?,?,?,?,?)",
+                            (sid,"TP_UPDATED",event_key,event_ts,json.dumps(details,separators=(",",":"))))
         if sig["status"] == "CLOSED":
             closed_ts = int(sig["closed_ts"])
             con.execute("INSERT OR IGNORE INTO signal_events(signal_id,event_type,event_key,event_ts,details_json) VALUES(?,?,?,?,?)",
