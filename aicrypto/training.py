@@ -8,6 +8,16 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score, brier_score_loss
 
 
+def _reason_detail(reason):
+    labels = {
+        'stale_feature_schema': 'لا توجد عينات متوافقة مع مخطط الخصائص الحالي؛ العينات القديمة محفوظة تاريخياً.',
+        'missing_reliable_entry_or_close_timestamps': 'تعذر إجراء تقسيم زمني موثوق لأن وقت الدخول أو الإغلاق مفقود.',
+        'training_partition_needs_both_classes': 'قسم Train بعد التنقية لا يحتوي على فئتي الربح والخسارة.',
+        'insufficient_purged_calibration_or_selection_partition': 'التقسيم الزمني والفواصل الوقائية تركت عينات غير كافية للمعايرة أو اختيار العتبة.',
+        'no_valid_model_or_threshold_selected_on_tune': 'لم ينجح أي نموذج في اختيار عتبة صالحة على قسم Tune.',
+    }
+    return labels.get(reason, reason or 'سبب الرفض غير متوفر')
+
 def _auc(y, p):
     try:
         return float(roc_auc_score(y, p)) if len(set(map(int, y))) == 2 else None
@@ -206,11 +216,11 @@ class ModelTournament:
                         "purged_calibration_samples": 0, "calibration_samples": 0,
                         "selection_samples": 0, "time_boundaries": {}}
         if expected_schema_hash is not None and not source_rows and incompatible_schema_samples:
-            return {"accepted": False, "reason": "stale_feature_schema",
+            return {"accepted": False, "reason": "stale_feature_schema", "reason_detail": _reason_detail("stale_feature_schema"),
                     "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
 
         if not has_entry_timestamps:
-            return {"accepted":False,"reason":"missing_reliable_entry_or_close_timestamps","samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
+            return {"accepted":False,"reason":"missing_reliable_entry_or_close_timestamps","reason_detail":_reason_detail("missing_reliable_entry_or_close_timestamps"),"samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
 
         # Chronological 60/20/20. Purge any trade whose outcome was not known
         # before the next partition's first entry, preventing overlapping-label leakage.
@@ -232,13 +242,13 @@ class ModelTournament:
             data_quality["time_boundaries"]={"train_start":train[0][3] if train else None,"train_end_close":max((r[4] for r in train),default=None),"tune_start":tune[0][3] if tune else None,"calibration_end_close":max((r[4] for r in calibration),default=None),"selection_start":selection[0][3] if selection else None,"selection_end_close":max((r[4] for r in selection),default=None),"test_start":test[0][3] if test else None,"test_end_close":max((r[4] for r in test),default=None)}
         data_quality["effective_train_samples"]=len(train);data_quality["effective_tune_samples"]=len(tune);data_quality["effective_test_samples"]=len(test)
         if len(train) < 2 or len(set(x[1] for x in train)) < 2:
-            return {"accepted": False, "reason": "training_partition_needs_both_classes",
+            return {"accepted": False, "reason": "training_partition_needs_both_classes", "reason_detail": _reason_detail("training_partition_needs_both_classes"),
                     "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
         # A candidate cannot be calibrated or validated when chronological
         # splitting/purging leaves either holdout partition empty. Keep the
         # previous Champion and let the baseline signal engine continue.
         if not tune or not test or len(calibration)<20 or len(selection)<5 or len(set(r[1] for r in calibration))<2:
-            return {"accepted":False,"reason":"insufficient_purged_calibration_or_selection_partition","samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
+            return {"accepted":False,"reason":"insufficient_purged_calibration_or_selection_partition","reason_detail":_reason_detail("insufficient_purged_calibration_or_selection_partition"),"samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
         Xtr = np.stack([x[0] for x in train]); ytr = np.asarray([x[1] for x in train])
         Xtu = np.stack([x[0] for x in tune]); ytu = np.asarray([x[1] for x in tune])
         Xte = np.stack([x[0] for x in test]); yte = np.asarray([x[1] for x in test])
@@ -302,7 +312,7 @@ class ModelTournament:
                 best_ensemble_weight = weight
 
         if best_name is None or best_test_prediction is None:
-            return {"accepted":False,"reason":"no_valid_model_or_threshold_selected_on_tune","samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
+            return {"accepted":False,"reason":"no_valid_model_or_threshold_selected_on_tune","reason_detail":_reason_detail("no_valid_model_or_threshold_selected_on_tune"),"samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
         test_pred=np.asarray(best_test_prediction,dtype=float)
         test_metrics = _metrics(yte, test_pred, rte, best_threshold)
 
@@ -368,6 +378,19 @@ class ModelTournament:
         previous_rank=((float(previous_metrics["average_return"] if previous_metrics["average_return"] is not None else -1e9),float(previous_metrics["profit_factor"] or 0.0),float(previous_metrics["auc"] or 0.0)) if comparison_available else None)
         has_incumbent=bool(incumbent.get("selected_model"));champion_improved=(not has_incumbent) or (comparison_available and candidate_rank>previous_rank)
         accepted=passes_quality_gates and champion_improved
+        rejection_reasons=[]
+        if test_metrics["trades"] < 10:
+            rejection_reasons.append({"code":"minimum_test_trades","message":"عدد الإشارات المختارة في Test أقل من 10: "+str(test_metrics["trades"])})
+        if test_metrics["average_return"] is None or test_metrics["average_return"] <= 0:
+            rejection_reasons.append({"code":"non_positive_average_return","message":"متوسط العائد الصافي في Test يجب أن يكون موجباً؛ الحالي: "+str(test_metrics["average_return"])})
+        if test_metrics["profit_factor"] <= 1.05:
+            rejection_reasons.append({"code":"profit_factor_below_minimum","message":"Profit Factor يجب أن يتجاوز 1.05؛ الحالي: "+str(round(test_metrics["profit_factor"],3))})
+        if test_metrics["auc"] is None or test_metrics["auc"] <= .52:
+            rejection_reasons.append({"code":"auc_below_minimum","message":"AUC يجب أن يتجاوز 0.52؛ الحالي: "+str(test_metrics["auc"])})
+        if has_incumbent and not comparison_available:
+            rejection_reasons.append({"code":"incumbent_not_evaluable","message":"تعذر تقييم Champion الحالي على نفس نافذة Test؛ لذلك لم يُسمح باستبداله."})
+        elif has_incumbent and not champion_improved:
+            rejection_reasons.append({"code":"candidate_not_better_than_champion","message":"المرشح لم يتفوق على Champion الحالي. ترتيب المرشح: "+str(candidate_rank)+"؛ الحالي: "+str(previous_rank)})
         report = {
             "samples": n, "data_quality": data_quality, "train_samples": len(train), "tune_samples": len(tune),
             "test_samples": len(test), "auc": aucs, "gate_auc": gate_auc,
@@ -379,6 +402,8 @@ class ModelTournament:
                 "test": float(yte.mean())
             },
             "accepted": accepted,
+            "reason_detail": "تم اعتماد النموذج." if accepted else "لم يتم اعتماد النموذج؛ راجع أسباب الرفض أدناه.",
+            "rejection_reasons": rejection_reasons,
             "passes_quality_gates": passes_quality_gates,
             "champion_comparison": {
                 "available": comparison_available,
