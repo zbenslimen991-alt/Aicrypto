@@ -335,9 +335,26 @@ def run_cycle(state):
         state["ai_history"]=history[-200:]
     raw_candidates=mutate_candidates(registry,cfg.mutation_batch_size,
         generation=state["stats"].get("cycles",0),parents=state.get("mutation_archive",[]))
+    # Genetic candidates must be tested only against the exact feature schema
+    # that produced the current registry. Historical incompatible rows remain stored.
+    all_mutation_samples=[row for row in state.get("closed_samples",[]) if isinstance(row,dict)]
+    compatible_mutation_samples=[
+        row for row in all_mutation_samples
+        if row.get("feature_schema_hash")==feature_schema_hash
+    ]
     state["mutation_candidates"]=validate_mutations(
-        registry,raw_candidates,state.get("closed_samples",[]),min_samples=150
+        registry,raw_candidates,all_mutation_samples,min_samples=150,
+        expected_schema_hash=feature_schema_hash
     )
+    mutation_validation=(state["mutation_candidates"][0].get("walk_forward",{}).get("validation",{})
+                         if state["mutation_candidates"] else {})
+    state["mutation_validation"]={
+        **mutation_validation,
+        "input_samples":len(all_mutation_samples),
+        "schema_compatible_samples":len(compatible_mutation_samples),
+        "schema_incompatible_samples":len(all_mutation_samples)-len(compatible_mutation_samples),
+        "required_samples":150
+    }
     # Keep an auditable archive of candidates that passed every walk-forward fold.
     archive={item.get("id"):item for item in state.get("mutation_archive",[]) if item.get("id")}
     for candidate in state["mutation_candidates"]:
