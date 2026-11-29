@@ -17,16 +17,18 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
     old_sl=sig["sl"]
     reason=None; price=None
     half_spread=max(0.0,float(sig.get("estimated_spread_pct",0.0)))/2.0
+    exit_cost=min(0.99,max(0.0,float(slippage))+half_spread)
+    entry_cost=min(0.99,max(0.0,float(slippage))+half_spread)
     if candle["low"]<=old_sl:
         reason="TRAILING_STOP" if old_sl>sig["initial_sl"] else "STOP_LOSS"
         # A stop-market order can fill worse than its stop after a gap down.
         stop_fill=min(float(old_sl),float(candle.get("open",old_sl)))
-        price=stop_fill*(1-slippage-half_spread)
+        price=stop_fill*(1-exit_cost)
     elif candle["high"]>=tp:
-        reason="TAKE_PROFIT"; price=tp*(1-slippage-half_spread)
+        reason="TAKE_PROFIT"; price=tp*(1-exit_cost)
     if reason:
         # Include estimated entry and exit slippage plus both trading fees.
-        entry_fill=entry*(1+slippage+half_spread)
+        entry_fill=entry*(1+entry_cost)
         net=price/entry_fill-1-2*fee
         sig.update({"status":"CLOSED","exit_reason":reason,"exit_price":price,
                     "entry_fill_estimate":entry_fill,"exit_slippage_rate":slippage,
