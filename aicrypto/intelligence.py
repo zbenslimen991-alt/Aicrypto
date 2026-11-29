@@ -248,7 +248,7 @@ def strategy_arena(samples):
                         "profit_factor": float(_profit_factor(arr))})
     results.sort(key=lambda item: (item["average_return"], item["profit_factor"]), reverse=True)
     return {"status": "observed", "attribution": "entry_pattern_cohorts",
-            "note": "Pattern cohorts at signal entry; not isolated strategy backtests.",
+            "note": "Overlapping pattern cohorts at signal entry; not isolated strategy backtests.",
             "strategies": results}
 
 
@@ -263,6 +263,7 @@ def build_ai_intelligence(samples, registry=None, training=None, mutations=None)
         "model_drift": drift,
         "strategy_arena": arena,
         "regime_performance": performance_by_regime(samples),
+        "timeframe_performance": performance_by_timeframe(samples),
         "genetic_evolution": {
             "status": "walk_forward_screening" if mutation_rows else "pending",
             "candidate_count": len(mutation_rows),
@@ -370,3 +371,20 @@ def performance_by_regime(samples):
                        "profit_factor": float(_profit_factor(arr))})
     result.sort(key=lambda row: (row["average_return"], row["profit_factor"]), reverse=True)
     return {"status": "observed" if result else "awaiting_regime_labels", "regimes": result}
+
+
+def performance_by_timeframe(samples):
+    groups = {}
+    for row in samples or []:
+        timeframe = row.get("timeframe")
+        if timeframe:
+            groups.setdefault(str(timeframe), []).append(_finite(row.get("net_return")))
+    result = []
+    for timeframe, values in groups.items():
+        arr = np.asarray(values, dtype=float)
+        result.append({"timeframe": timeframe, "trades": int(len(arr)),
+                       "win_rate": float((arr > 0).mean()),
+                       "average_return": float(arr.mean()),
+                       "profit_factor": float(_profit_factor(arr))})
+    result.sort(key=lambda row: (row["average_return"], row["profit_factor"]), reverse=True)
+    return {"status": "observed" if result else "awaiting_timeframe_labels", "timeframes": result}
