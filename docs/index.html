@@ -234,7 +234,10 @@ const tr=h.model_training||{};
   const decisionPolicy=(d.ai_intelligence||{}).decision_policy||{};
   const policyRows=[
     ['نماذج اختيار الاستراتيجية',safe(decisionPolicy.strategy_heads??0)],
-    ['إشارات مغلقة مستخدمة',safe(decisionPolicy.trained_samples??0)],
+    ['كل الإشارات المغلقة المحمّلة',safe(decisionPolicy.input_samples??0)],
+    ['إشارات متوافقة مع الخصائص الحالية',safe(decisionPolicy.trained_samples??0)],
+    ['سجلات مكررة تم تجاوزها',safe(decisionPolicy.duplicate_samples??0)],
+    ['سجلات بإصدار خصائص قديم',safe(decisionPolicy.schema_incompatible_samples??0)],
     ['عينات تعلم مستويات الدخول وSL/TP',safe(decisionPolicy.level_model_samples??0)],
     ['حالة التعلم',decisionPolicy.status==='supervised'?'تعلم إشرافي متاح':'يجمع بيانات الإشارات المغلقة'],
     ['آخر تدريب',decisionPolicy.trained_at?date(decisionPolicy.trained_at):'لم يبدأ بعد']
@@ -247,6 +250,10 @@ const tr=h.model_training||{};
   }).join('');
   $('trainingReport').innerHTML+='<div class="item" style="margin-top:10px"><strong>التعلم التكيفي ومراقبة تراجع الاستراتيجيات</strong>'+
     '<div class="metric-row"><span class="muted">الحالة</span><strong>'+safe(adaptive.status||'insufficient_history')+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">كل الإشارات المغلقة المستلمة</span><strong>'+safe(adaptive.input_samples??0)+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">عينات صالحة وفريدة</span><strong>'+safe(adaptive.valid_unique_samples??0)+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">مكررات تم تجاوزها</span><strong>'+safe(adaptive.duplicate_samples??0)+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">سجلات غير صالحة</span><strong>'+safe(adaptive.invalid_samples??0)+'</strong></div>'+
     '<div class="metric-row"><span class="muted">المجموعات المراقبة</span><strong>'+safe(adaptive.cohorts??0)+'</strong></div>'+
     '<div class="metric-row"><span class="muted">مجموعات متراجعة</span><strong>'+safe(adaptive.degraded_cohorts??0)+'</strong></div>'+
     '<div class="metric-row"><span class="muted">مجموعات متحسنة</span><strong>'+safe(adaptive.improved_cohorts??0)+'</strong></div>'+
