@@ -96,7 +96,14 @@ def run_cycle(state):
 
     # Run a chronological model tournament after new closed signals arrive.
     # The newest 20% remains untouched until the final test report is produced.
-    if closed or not state.get("model_training"):
+    prior_training=state.get("model_training") or {}
+    prior_quality=prior_training.get("data_quality") or {}
+    needs_training_report_refresh=(
+        not prior_training
+        or "invalid_samples_by_reason" not in prior_quality
+        or not prior_quality.get("dataset_fingerprint")
+    )
+    if closed or needs_training_report_refresh:
         tournament = ModelTournament(
             len(registry) + len(news_features), layers=cfg.model_layers,
             width=cfg.model_width, learning_rate=cfg.learning_rate,
