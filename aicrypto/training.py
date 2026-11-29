@@ -152,7 +152,8 @@ class ModelTournament:
         duplicate_ids = 0
         clean = []
         invalid_reasons = {"feature_length": 0, "non_finite_features": 0,
-                           "invalid_label": 0, "invalid_return": 0, "malformed_row": 0}
+                           "invalid_label": 0, "invalid_return": 0,
+                           "invalid_time_interval": 0, "malformed_row": 0}
         for row in source_rows:
             sid = row.get("signal_id") if isinstance(row, dict) else None
             if sid is not None:
@@ -178,6 +179,9 @@ class ModelTournament:
                     continue
                 entry_ts = int(row.get("entry_ts") or 0) if has_entry_timestamps else 0
                 closed_ts = int(row.get("closed_ts") or 0) if has_entry_timestamps else 0
+                if has_entry_timestamps and closed_ts <= entry_ts:
+                    invalid_reasons["invalid_time_interval"] += 1
+                    continue
                 clean.append((x, y, ret, entry_ts, closed_ts))
             except (KeyError, TypeError, ValueError, OverflowError):
                 invalid_reasons["malformed_row"] += 1
