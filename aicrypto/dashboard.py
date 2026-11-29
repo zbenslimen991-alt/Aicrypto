@@ -48,7 +48,7 @@ def _compact_public(value, array_limit=30, string_limit=500, depth=0, max_depth=
         return result
     if isinstance(value,(list,tuple)):
         rows=list(value)
-        limit=None if key_hint=="closed_signals" else 20 if key_hint=="news" else array_limit
+        limit=None if key_hint in ("closed_signals","closed_performance") else 20 if key_hint=="news" else array_limit
         if limit is not None and len(rows)>limit:
             rows=rows[-limit:] if key_hint in ("history","mutation_history","patterns","mutation_archive") else rows[:limit]
         return [_compact_public(x,array_limit,string_limit,depth+1,max_depth) for x in rows]
@@ -144,7 +144,8 @@ def export_dashboard(db_path, output_path, state):
         "last_cycle_utc":stats.get("last_cycle_utc"),"api_errors":stats.get("errors",0)
       },
       "open_signals":[_signal_summary(x) for x in opened],
-      "closed_signals":[_signal_summary(x,closed=True) for x in closed],
+      "closed_signals":[_signal_summary(x,closed=True) for x in closed[:100]],
+      "closed_performance":[{"net_return":_safe_float(x.get("net_return")),"closed_ts":x.get("closed_ts")} for x in closed if x.get("net_return") is not None],
       "news":news_rows[:20],
       "news_overview":news_overview,
       "economic_events":_recent_rows(state.get("economic_events",[])),
@@ -194,7 +195,7 @@ def export_dashboard(db_path, output_path, state):
                   "events":snapshot["events"],"learning_samples":samples,"public_endpoint":"data.json"}
     }
     # The HTML shell is small; this JSON snapshot is the actual page-load payload.
-    # Bound diagnostics/news while retaining every closed signal summary for chart ranges.
+    # Bound diagnostics/news while retaining a lightweight result point for every closed signal.
     # Keep a safety margin below the requested 1 MiB cap.
     payload=_compact_public(payload,array_limit=30,string_limit=500)
     encoded=json.dumps(_json_safe(payload),ensure_ascii=False,separators=(",",":"),allow_nan=False)
