@@ -95,6 +95,7 @@ class IntelligenceTests(unittest.TestCase):
         self.assertIn("strategy_arena", report)
         self.assertIn("genetic_evolution", report)
         self.assertIn("model_diagnostics", report)
+        self.assertIn("regime_performance", report)
 
 
 if __name__ == "__main__":
