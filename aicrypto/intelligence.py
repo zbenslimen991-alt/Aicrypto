@@ -554,7 +554,7 @@ def signal_quality(candles, fee_rate=0.001, slippage_rate=0.0005,
             "estimated_net_risk_pct": net_risk,
             "estimated_net_reward_risk": net_rr,
             "quality_flags": flags,
-            "limitations": ["No order-book spread/depth data", "Slippage is a configured estimate"]
+            "limitations": ["Top-of-book only; no order-book depth, queue position or partial-fill model", "Slippage is a configured estimate", "Latency is not simulated"]
         }
     except (KeyError, TypeError, ValueError, OverflowError):
         return {"status": "invalid_market_data"}
