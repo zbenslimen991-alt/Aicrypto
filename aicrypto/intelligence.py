@@ -278,3 +278,38 @@ def build_ai_intelligence(samples, registry=None, training=None, mutations=None)
             "data_quality": (training or {}).get("data_quality", {})
         }
     }
+
+
+def market_correlations(market, timeframe="1H", lookback=60, max_symbols=50):
+    """Measure current candle-return correlations; informational, not an entry gate."""
+    candidates = []
+    for symbol, frames in (market or {}).items():
+        candles = (frames or {}).get(timeframe, [])
+        if len(candles) < lookback + 1:
+            continue
+        try:
+            closes = np.asarray([float(row["close"]) for row in candles[-(lookback + 1):]], dtype=float)
+            if not np.isfinite(closes).all() or np.any(closes <= 0):
+                continue
+            returns = np.diff(closes) / closes[:-1]
+            volume = sum(_finite(row.get("volume")) for row in candles[-24:])
+            candidates.append((str(symbol), returns, volume))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    candidates.sort(key=lambda item: item[2], reverse=True)
+    candidates = candidates[:max_symbols]
+    pairs = []
+    for left in range(len(candidates)):
+        for right in range(left + 1, len(candidates)):
+            a, b = candidates[left], candidates[right]
+            if np.std(a[1]) <= 1e-12 or np.std(b[1]) <= 1e-12:
+                continue
+            corr = float(np.corrcoef(a[1], b[1])[0, 1])
+            if math.isfinite(corr) and abs(corr) >= 0.70:
+                pairs.append({"symbol_a": a[0], "symbol_b": b[0],
+                              "correlation": corr, "observations": int(lookback)})
+    pairs.sort(key=lambda row: abs(row["correlation"]), reverse=True)
+    return {"status": "observed" if candidates else "insufficient_market_data",
+            "timeframe": timeframe, "lookback": int(lookback),
+            "symbols_checked": len(candidates), "high_correlation_pairs": pairs[:15],
+            "note": "Market-price correlation monitor only; it does not block or resize paper signals."}
