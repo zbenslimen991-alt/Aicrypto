@@ -1,6 +1,7 @@
 import unittest
 from aicrypto.paper import create_signal,update_signal
 
+
 class PaperTests(unittest.TestCase):
     def test_trailing_stop_rule_and_monotonicity(self):
         first={"ts":1,"open":100,"high":103,"low":100,"close":102}
@@ -20,6 +21,9 @@ class PaperTests(unittest.TestCase):
         self.assertLess(sig["exit_price"],sig["sl"])
         self.assertLess(sample["net_return"],-.05)
         self.assertGreater(sig["entry_fill_estimate"],sig["entry"])
+        self.assertAlmostEqual(sig["net_return"],
+            (sig["exit_price"]*(1-sig["fee_rate"])) /
+            (sig["entry_fill_estimate"]*(1+sig["fee_rate"])) - 1.0)
 
     def test_observed_spread_is_charged_on_both_sides(self):
         no_spread=create_signal("BTC-USDT","5m",{"ts":1,"close":100},.8,[1.])
@@ -29,12 +33,33 @@ class PaperTests(unittest.TestCase):
         a=update_signal(no_spread,bar)
         b=update_signal(with_spread,bar)
         self.assertLess(b["net_return"],a["net_return"])
+        self.assertGreater(with_spread["spread_cost_pct"],0.0)
+
+    def test_take_profit_can_be_gross_positive_but_net_negative(self):
+        sig=create_signal("ALT-USDT","5m",{"ts":1,"close":100},.8,[1.],
+                          tp_pct=.001,spread_pct=.001)
+        sample=update_signal(sig,{"ts":2,"open":100,"high":100.2,"low":99.9,"close":100.1},
+                             fee=.001,slippage=.0005)
+        self.assertEqual(sig["exit_reason"],"TAKE_PROFIT")
+        self.assertGreater(sig["gross_return"],0.0)
+        self.assertLess(sig["net_return"],0.0)
+        self.assertEqual(sample["label"],0)
+        self.assertGreater(sig["total_cost_pct"],sig["gross_return"])
+        self.assertGreater(sig["fee_cost_pct"],0.0)
+        self.assertGreater(sig["execution_cost_pct"],0.0)
+
+    def test_profitable_take_profit_reports_gross_and_net(self):
+        sig=create_signal("BTC-USDT","5m",{"ts":1,"close":100},.8,[1.],tp_pct=.03)
+        update_signal(sig,{"ts":2,"open":100,"high":104,"low":100,"close":103})
+        self.assertGreater(sig["gross_return"],sig["net_return"])
+        self.assertGreater(sig["net_return"],0.0)
+        self.assertAlmostEqual(sig["total_cost_pct"],
+                               sig["gross_return"]-sig["net_return"])
 
     def test_extreme_spread_never_creates_negative_execution_price(self):
         sig=create_signal("ALT-USDT","5m",{"ts":1,"close":100},.8,[1.],
                           spread_pct=3.0)
-        bar={"ts":2,"open":103,"high":104,"low":102.5,"close":103.5}
-        sample=update_signal(sig,bar)
+        sample=update_signal(sig,{"ts":2,"open":103,"high":104,"low":102.5,"close":103.5})
         self.assertGreaterEqual(sig["exit_price"],0.0)
         self.assertGreaterEqual(sig["entry_fill_estimate"],sig["entry"])
         self.assertTrue(abs(sample["net_return"])<10)
@@ -47,4 +72,6 @@ class PaperTests(unittest.TestCase):
         update_signal(sig,bar)
         self.assertEqual(sig["sl"],old)
 
-if __name__=="__main__":unittest.main()
+
+if __name__=="__main__":
+    unittest.main()
