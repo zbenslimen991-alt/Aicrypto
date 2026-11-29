@@ -240,6 +240,19 @@ const tr=h.model_training||{};
     ['آخر تدريب',decisionPolicy.trained_at?date(decisionPolicy.trained_at):'لم يبدأ بعد']
   ];
   $('trainingReport').innerHTML+='<div class="item" style="margin-top:10px"><strong>تعلم الاستراتيجية وخطة الإشارة</strong>'+policyRows.map(x=>'<div class="metric-row"><span class="muted">'+x[0]+'</span><strong>'+x[1]+'</strong></div>').join('')+'</div>';
+  const discovery=(e.pattern_discovery||{});
+  const discovered=[...(discovery.winning_patterns||[]),...(discovery.loss_patterns||[])].slice(0,12);
+  const patternHtml=discovered.map(p=>{
+    const condition=(p.condition||[]).map(c=>safe(c.feature)+' '+safe(c.bin)).join(' + ');
+    return '<div class="metric-row"><span class="muted">'+(p.type==='winning'?'نمط داعم':'نمط خطر')+' · '+condition+'</span><strong>'+fmt((p.average_return||0)*100,2)+'% · '+safe(p.samples)+' عينة</strong></div>';
+  }).join('');
+  $('trainingReport').innerHTML+='<div class="item" style="margin-top:10px"><strong>اكتشاف الأنماط العميقة</strong>'+
+    '<div class="metric-row"><span class="muted">الحالة</span><strong>'+safe(discovery.status||'insufficient_history')+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">الخصائص المفحوصة</span><strong>'+safe(discovery.features_examined??0)+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">التركيبات المختبرة</span><strong>'+safe(discovery.candidate_patterns??0)+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">الأنماط المجتازة للاختبار</span><strong>'+safe((discovery.validated_patterns||[]).length)+'</strong></div>'+
+    (patternHtml||'<small>تحتاج المنظومة إلى عينات مغلقة أكثر لاكتشاف أنماط ثابتة.</small>')+
+    '<small>اختبار زمني 60/20/20 مع فصل زمني؛ الأنماط تفسيرية ولا تمنع إصدار الإشارات.</small></div>';
 
 $('patternList').innerHTML=(e.patterns||[]).slice(-30).reverse().map(x=>'<div class="item"><strong>'+safe(typeof x==='string'?x:x.name||JSON.stringify(x))+'</strong><small>Motif observé par le moteur</small></div>').join('')||'<div class="empty">Aucun motif répertorié.</div>';
 $('mutationList').innerHTML=(e.mutation_candidates||[]).slice(0,30).map(x=>'<div class="item"><strong>'+safe(x.id||x.name||'Mutation candidate')+'</strong><small>'+safe(x.status||'À valider')+'</small></div>').join('')||'<div class="empty">Aucune mutation candidate.</div>';
