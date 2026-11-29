@@ -23,6 +23,10 @@ def _insert_rows(con, table, rows):
     if not rows:
         return
     columns = list(rows[0])
+    # Event IDs are shard-local AUTOINCREMENT keys and may collide when
+    # historical shards are merged; the natural event key remains unchanged.
+    if table == "signal_events" and "id" in columns:
+        columns.remove("id")
     names = ",".join('"' + c.replace('"', '""') + '"' for c in columns)
     marks = ",".join("?" for _ in columns)
     con.executemany(
