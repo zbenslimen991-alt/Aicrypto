@@ -323,6 +323,9 @@ def get_learning_samples(path, limit=None):
                             or not math.isfinite(net_return)):
                         continue
                     payload = json.loads(row["payload_json"] or "{}")
+                    if not payload.get("closed_ts_is_close_time"):
+                        monitor_tf=payload.get("monitor_timeframe","5m")
+                        closed_ts += {"1m":60000,"3m":180000,"5m":300000,"15m":900000,"30m":1800000,"1H":3600000,"2H":7200000,"4H":14400000,"6H":21600000,"12H":43200000,"1D":86400000,"1W":604800000}.get(monitor_tf,300000)
                     rows.append({"signal_id": row["signal_id"], "x": features,
                                  "label": label, "net_return": net_return,
                                  "closed_ts": closed_ts,
