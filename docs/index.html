@@ -240,6 +240,18 @@ const tr=h.model_training||{};
     ['آخر تدريب',decisionPolicy.trained_at?date(decisionPolicy.trained_at):'لم يبدأ بعد']
   ];
   $('trainingReport').innerHTML+='<div class="item" style="margin-top:10px"><strong>تعلم الاستراتيجية وخطة الإشارة</strong>'+policyRows.map(x=>'<div class="metric-row"><span class="muted">'+x[0]+'</span><strong>'+x[1]+'</strong></div>').join('')+'</div>';
+  const adaptive=(e.adaptive_learning||{});
+  const adaptiveRows=(adaptive.cohort_results||[]).slice(0,12).map(c=>{
+    const recent=c.recent||{};
+    return '<div class="metric-row"><span class="muted">'+safe(c.strategy)+' · '+safe(c.timeframe)+' · '+safe(c.market_regime)+'</span><strong>'+safe(c.status)+' · ×'+fmt(c.advisory_weight,2)+' · '+fmt((recent.average_return||0)*100,2)+'%</strong></div>';
+  }).join('');
+  $('trainingReport').innerHTML+='<div class="item" style="margin-top:10px"><strong>التعلم التكيفي ومراقبة تراجع الاستراتيجيات</strong>'+
+    '<div class="metric-row"><span class="muted">الحالة</span><strong>'+safe(adaptive.status||'insufficient_history')+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">المجموعات المراقبة</span><strong>'+safe(adaptive.cohorts??0)+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">مجموعات متراجعة</span><strong>'+safe(adaptive.degraded_cohorts??0)+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">مجموعات متحسنة</span><strong>'+safe(adaptive.improved_cohorts??0)+'</strong></div>'+
+    (adaptiveRows||'<small>تحتاج كل مجموعة استراتيجية إلى 30 عينة سابقة و20 عينة حديثة على الأقل.</small>')+
+    '<small>الأوزان المقترحة استشارية فقط؛ لا تمنع الإشارات ولا تتجاوز قرار Champion.</small></div>';
   const discovery=(e.pattern_discovery||{});
   const discovered=[...(discovery.winning_patterns||[]),...(discovery.loss_patterns||[])].slice(0,12);
   const patternHtml=discovered.map(p=>{
