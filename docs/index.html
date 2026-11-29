@@ -94,6 +94,8 @@ main{min-width:0}.section{display:none;min-width:0;visibility:visible;animation:
 <div class="grid kpis">
 <div class="card"><div class="kpi-label">Signaux ouverts</div><div class="kpi-value" id="kOpen">—</div><div class="kpi-foot">Positions paper en cours</div></div>
 <div class="card"><div class="kpi-label">Signaux fermés</div><div class="kpi-value" id="kClosed">—</div><div class="kpi-foot">Historique total SQL</div></div>
+<div class="card"><div class="kpi-label">Signaux gagnants</div><div class="kpi-value good" id="kWins">—</div><div class="kpi-foot">Résultat net positif</div></div>
+<div class="card"><div class="kpi-label">Signaux perdants</div><div class="kpi-value bad" id="kLosses">—</div><div class="kpi-foot">Résultat net nul ou négatif</div></div>
 <div class="card"><div class="kpi-label">Taux de réussite</div><div class="kpi-value" id="kWin">—</div><div class="kpi-foot">Sur les signaux fermés</div></div>
 <div class="card"><div class="kpi-label">Rendement moyen</div><div class="kpi-value" id="kReturn">—</div><div class="kpi-foot">Net estimé par signal fermé</div></div>
 <div class="card"><div class="kpi-label">Résultat total</div><div class="kpi-value" id="kTotalReturn">—</div><div class="kpi-foot">Somme de tous les signaux fermés · toutes les bases SQL</div></div></div>
@@ -192,7 +194,7 @@ function countdownText(ms){
 }
 function visibleClosedSignals(){return (DATA?.closed_signals||[]).slice(0,100);}
 function render(d){DATA=d;const o=d.overview||{},h=d.ai_health||{},e=d.ai_evolution||{};
-$('connection').textContent='JSON synchronisé';$('lastUpdate').textContent='Mis à jour : '+date(d.generated_at);$('kOpen').textContent=o.signals_open??0;$('kClosed').textContent=o.signals_closed??0;$('kWin').textContent=pct(o.win_rate);$('kReturn').textContent=pct(o.average_return);const totalReturn=$('kTotalReturn');totalReturn.textContent=pct(o.total_return);totalReturn.className='kpi-value '+(Number(o.total_return)>0?'good':Number(o.total_return)<0?'bad':'');
+$('connection').textContent='JSON synchronisé';$('lastUpdate').textContent='Mis à jour : '+date(d.generated_at);$('kOpen').textContent=o.signals_open??0;$('kClosed').textContent=o.signals_closed??0;$('kWins').textContent=o.winning_signals??0;$('kLosses').textContent=o.losing_signals??0;$('kWin').textContent=pct(o.win_rate);$('kReturn').textContent=pct(o.average_return);const totalReturn=$('kTotalReturn');totalReturn.textContent=pct(o.total_return);totalReturn.className='kpi-value '+(Number(o.total_return)>0?'good':Number(o.total_return)<0?'bad':'');
 $('cycles').textContent=o.cycles??0;$('symbols').textContent=o.symbols_seen??0;$('streams').textContent=o.streams_seen??0;$('errors').textContent=o.api_errors??0;
 $('openCount').textContent=o.signals_open??0;$('closedCount').textContent=o.signals_closed??0;$('openBadge').textContent=(o.signals_open??0)+' actif(s)';
 const total=Math.max(1,(o.signals_open||0)+(o.signals_closed||0));$('openBar').style.width=((o.signals_open||0)/total*100)+'%';$('closedBar').style.width=((o.signals_closed||0)/total*100)+'%';
