@@ -68,6 +68,17 @@ def _model_entry_tier(probability, artifact, quality, cfg):
     # The Champion's validated threshold is the only probability gate.
     return "STANDARD" if probability >= threshold else None
 
+def _baseline_entry_tier(probability, cfg):
+    """Use the technical-analysis score until a validated Champion is available."""
+    try:
+        probability = float(probability)
+        threshold = float(cfg.min_signal_score)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(probability) or not math.isfinite(threshold):
+        return None
+    return "STANDARD" if probability >= threshold else None
+
 
 def _build_model_trade_plan(candles, timeframe, candidate_strategies, closed_samples, regime, features=None, policy=None):
     """Select a strategy from realized historical outcomes and derive volatility-aware levels."""
@@ -181,29 +192,39 @@ def run_cycle(state):
             base_vector=vectorize(candles,registry)
             # News/macro context is appended to the feature vector and stored with each signal.
             vector=np.concatenate((np.asarray(base_vector,dtype=np.float32),np.asarray(news_features,dtype=np.float32)))
-            # News is deliberately a bounded adjustment; technical price structure remains dominant.
-            technical_score=max(0.0,min(1.0,.5+.25*math.tanh(float(base_vector[0])*20)+news_adjustment))
             artifact=state.get("model_artifact", {})
+            champion_ready=bool(model_connected and isinstance(artifact,dict) and artifact)
             model_probability=(ModelTournament.predict(artifact,vector,model)
-                               if model_connected and artifact else (model.predict(vector) if model_connected else None))
-            # The validated champion model is the sole predictive authority for opening.
-            # Technical score is retained for diagnostics only; it cannot open a signal.
-            score=float(model_probability) if model_probability is not None else 0.0
+                               if champion_ready else None)
             key=(symbol,tf)
             quality=signal_quality(candles,cfg.fee_rate,cfg.slippage_rate,ticker=tickers.get(symbol),
                 higher_timeframes=frames,timeframe=tf,
                 min_quality_score=cfg.signal_quality_min_score,
                 min_quote_volume_24h=cfg.min_quote_volume_24h,
                 max_spread_pct=cfg.max_signal_spread_pct)
-            raw_score=float(score)
+            # Before the first Champion, use the technical-analysis composite as
+            # the signal score. It evaluates trend, momentum, volume, candle shape,
+            # volatility and timeframe context; liquidity/spread remain diagnostics,
+            # not independent hard execution gates.
+            technical_score=max(0.0,min(1.0,
+                float(quality.get("quality_score",0.0))/100.0 + news_adjustment))
+            decision_probability=(float(model_probability) if model_probability is not None
+                                  else technical_score)
+            decision_source=("validated_champion_model" if champion_ready
+                             else "baseline_technical_analysis")
+            raw_score=decision_probability
             score=raw_score*(.75+.25*float(quality.get("quality_score",0.0))/100.0)
-            entry_tier=_model_entry_tier(model_probability,artifact,quality,cfg)
+            entry_tier=(_model_entry_tier(model_probability,artifact,quality,cfg)
+                        if champion_ready else _baseline_entry_tier(technical_score,cfg))
+            model_threshold=(artifact.get("threshold",cfg.min_signal_score)
+                             if champion_ready else cfg.min_signal_score)
             quality_watchlist.append({"symbol":symbol,"timeframe":tf,"raw_score":raw_score,
                                       "score":float(score),"model_probability":model_probability,
-                                      "model_threshold":(artifact.get("threshold") if model_connected and artifact else None),
-                                      "decision":quality.get("decision","reject"),
-                                      "decision_source":"validated_champion_model",
-                                      "entry_eligibility":entry_tier or ("MODEL_NOT_READY" if not model_connected or not artifact else "BLOCKED"),
+                                      "baseline_score":technical_score,
+                                      "model_threshold":model_threshold,
+                                      "decision":quality.get("decision","unrated"),
+                                      "decision_source":decision_source,
+                                      "entry_eligibility":entry_tier or ("BELOW_BASELINE_THRESHOLD" if not champion_ready else "BLOCKED"),
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
@@ -249,9 +270,11 @@ def run_cycle(state):
                 signal["strategy_selection_source"]=trade_plan["strategy_source"]
                 signal["strategy_selection_stats"]=trade_plan["strategy_stats"]
                 signal["entry_tier"]=entry_tier
-                signal["decision_source"]="validated_champion_model"
-                signal["model_probability"]=float(model_probability)
-                signal["model_threshold"]=float(artifact.get("threshold",cfg.min_signal_score))
+                signal["decision_source"]=decision_source
+                signal["decision_probability"]=float(decision_probability)
+                signal["model_probability"]=(float(model_probability) if model_probability is not None else None)
+                signal["baseline_technical_score"]=float(technical_score)
+                signal["model_threshold"]=float(model_threshold)
                 signal["technical_score_diagnostic"]=float(technical_score)
                 signal["quality_decision"]=quality.get("decision","reject")
                 signal["quality_warnings"]=list(quality.get("quality_flags") or [])
