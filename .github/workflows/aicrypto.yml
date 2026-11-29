@@ -38,6 +38,36 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Restore latest state from the failed oversized-shard run (one time)
+        if: github.ref == 'refs/heads/main'
+        uses: actions/download-artifact@v4
+        with:
+          name: aicrypto-data-46299491905
+          run-id: 46299491905
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: recovery
+      - name: Install recovered state before migration
+        if: github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          MARKER="state/.recovered-run-46299491905"
+          if [ -f "$MARKER" ]; then
+            echo "Recovery marker already exists; keeping current repository state."
+            exit 0
+          fi
+          mkdir -p state docs
+          if [ -d recovery/state ]; then
+            cp -a recovery/state/. state/
+          else
+            find recovery -type f \( -name 'runtime.json' -o -name 'runtime.json.*.part*' -o -name 'aicrypto*.sqlite' \) -exec cp -a {} state/ \;
+          fi
+          if [ -f recovery/docs/data.json ]; then
+            cp -a recovery/docs/data.json docs/data.json
+          else
+            find recovery -type f -name data.json -exec cp -a {} docs/data.json \;
+          fi
+          test -f state/runtime.json
+          touch "$MARKER"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -80,6 +110,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           SNAPSHOT="$(mktemp -d)"
           cp -a state/runtime.json state/aicrypto*.sqlite docs/data.json "$SNAPSHOT/"
+          if [ -f state/.recovered-run-46299491905 ]; then cp -a state/.recovered-run-46299491905 "$SNAPSHOT/"; fi
           for part in state/runtime.json.*.part*; do
             [ -e "$part" ] && cp -a "$part" "$SNAPSHOT/"
           done
@@ -95,6 +126,7 @@ jobs:
               [ -e "$part" ] && cp -a "$part" state/
             done
             cp -a "$SNAPSHOT"/aicrypto*.sqlite state/
+            if [ -f "$SNAPSHOT/.recovered-run-46299491905" ]; then cp -a "$SNAPSHOT/.recovered-run-46299491905" state/; fi
             cp -a "$SNAPSHOT/data.json" docs/data.json
             git add -A state/ docs/data.json
             if git diff --cached --quiet; then
