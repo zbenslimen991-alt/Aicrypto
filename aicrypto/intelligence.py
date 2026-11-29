@@ -5,6 +5,7 @@ This module is observational: it never opens, closes, sizes or modifies paper si
 import math
 from datetime import datetime, timezone
 import numpy as np
+from itertools import combinations
 from sklearn.metrics import roc_auc_score
 
 
@@ -253,8 +254,14 @@ def strategy_arena(samples):
         name = row.get("strategy") or row.get("strategy_id")
         if name:
             tags = list(tags) + [name]
-        for tag in sorted({str(item) for item in tags if item}):
+        clean_tags = sorted({str(item) for item in tags if item})
+        for tag in clean_tags:
             groups.setdefault(tag, []).append(_finite(row.get("net_return")))
+        # Record observed pairs as discovery cohorts; they remain descriptive,
+        # because historical signals were not independently backtested per pair.
+        for pair in combinations(clean_tags[:6], 2):
+            combo = " + ".join(pair)
+            groups.setdefault(combo, []).append(_finite(row.get("net_return")))
     if not groups:
         return {"status": "awaiting_strategy_labels", "strategies": [],
                 "note": "Closed-signal records do not yet contain strategy attribution."}
@@ -267,7 +274,7 @@ def strategy_arena(samples):
                         "profit_factor": float(_profit_factor(arr))})
     results.sort(key=lambda item: (item["average_return"], item["profit_factor"]), reverse=True)
     return {"status": "observed", "attribution": "entry_pattern_cohorts",
-            "note": "Overlapping pattern cohorts at signal entry; not isolated strategy backtests.",
+            "note": "Overlapping single-pattern and observed pair cohorts; not isolated strategy backtests.",
             "strategies": results}
 
 
