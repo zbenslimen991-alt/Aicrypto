@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aicrypto.database import _initialize_one, db_session, get_learning_samples
+from aicrypto.database import _initialize_one, database_health, db_session, get_learning_samples
 from aicrypto.training import _pf
 
 
@@ -38,6 +38,17 @@ class LearningDataTests(unittest.TestCase):
                              ["early", "middle", "late"])
             self.assertEqual([row["closed_ts"] for row in samples], [100, 200, 300])
             self.assertEqual(samples[1]["strategy_tags"], ["hammer_candidate"])
+
+    def test_database_health_checks_all_shards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "aicrypto.sqlite"
+            shard = Path(tmp) / "aicrypto_0002.sqlite"
+            _initialize_one(base)
+            _initialize_one(shard)
+            result = database_health(base)
+            self.assertEqual(result["status"], "healthy")
+            self.assertEqual(result["shards_checked"], 2)
+            self.assertTrue(all(row["integrity"] == "ok" for row in result["shards"]))
 
     def test_profit_factor_is_always_json_finite(self):
         self.assertEqual(_pf([0.01, 0.02]), 999.0)
