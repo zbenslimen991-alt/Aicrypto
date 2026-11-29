@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 
-from aicrypto.training import ModelTournament, _platt_calibrate
+from aicrypto.training import ModelTournament, _platt_calibrate, _split_calibration_selection
 
 
 class TournamentTests(unittest.TestCase):
@@ -65,6 +65,25 @@ class TournamentTests(unittest.TestCase):
         self.assertLess(b["calibration_end_close"],b["selection_start"])
         self.assertLess(b["selection_end_close"],b["test_start"])
         self.assertTrue(report["data_quality"]["dataset_fingerprint"])
+
+
+    def test_tune_split_adapts_to_overlap_purging_without_leakage(self):
+        # The old fixed midpoint leaves too few calibration rows after purge.
+        rows = []
+        for i in range(60):
+            entry = (i + 1) * 1000
+            label = i % 2
+            # The first 25 rows have short outcomes; the rest overlap the
+            # earliest selection entries and must be purged from calibration.
+            close = entry + (100 if i < 25 else 50000)
+            rows.append(([float(i)], label, .01 if label else -.01, entry, close))
+        raw, calibration, selection, indices, report = _split_calibration_selection(rows)
+        self.assertGreaterEqual(len(calibration), 20)
+        self.assertGreaterEqual(len(selection), 5)
+        self.assertEqual(len(indices), len(calibration))
+        self.assertLess(max(r[4] for r in calibration), min(r[3] for r in selection))
+        self.assertEqual(report["calibration_samples"], len(calibration))
+        self.assertEqual(report["selection_samples"], len(selection))
 
     def test_feature_schema_mismatch_is_rejected(self):
         rows = [{"x": [float(i), 1.0], "label": i % 2,
