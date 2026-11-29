@@ -24,6 +24,7 @@ class Settings:
     fee_rate: float = 0.001
     slippage_rate: float = 0.0005
     initial_equity: float = 1000.0
+    min_net_tp_pct: float = 0.04
     trailing_start_progress: float = 0.30
     trailing_initial_lock: float = 0.01
     trailing_step_progress: float = 0.05
