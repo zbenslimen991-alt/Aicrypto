@@ -32,6 +32,14 @@ class IntelligenceTests(unittest.TestCase):
         self.assertGreater(result["profit_factor"], 1.0)
         self.assertTrue(np.isfinite(result["max_drawdown"]))
 
+    def test_risk_monitor_warns_on_negative_expectancy(self):
+        rows = [{"closed_ts": i + 1, "net_return": -.01, "label": 0}
+                for i in range(20)]
+        result = risk_monitor(rows)
+        self.assertEqual(result["performance_status"], "warning")
+        self.assertIn("negative_expectancy", result["warnings"])
+        self.assertIn("profit_factor_below_1", result["warnings"])
+
     def test_drift_detector_flags_shifted_feature(self):
         rows = []
         for i in range(300):
