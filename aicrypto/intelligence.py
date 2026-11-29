@@ -3,6 +3,7 @@
 This module is observational: it never opens, closes, sizes or modifies paper signals.
 """
 import math
+from datetime import datetime, timezone
 import numpy as np
 from sklearn.metrics import roc_auc_score
 
@@ -28,6 +29,8 @@ def risk_monitor(samples):
     """Summarize realized closed-signal returns; no live risk controls are changed."""
     rows = [row for row in (samples or []) if isinstance(row, dict)
             and math.isfinite(_finite(row.get("net_return"), float("nan")))]
+    if rows and all(row.get("closed_ts") is not None for row in rows):
+        rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
     returns = np.asarray([_finite(row.get("net_return")) for row in rows], dtype=float)
     if not len(returns):
         return {"status": "insufficient_data", "closed_samples": 0}
@@ -40,6 +43,17 @@ def risk_monitor(samples):
         best_streak = max(best_streak, streak)
     gains = returns[returns > 0]
     losses = returns[returns < 0]
+    daily = {}
+    for row in rows:
+        try:
+            stamp = int(row["closed_ts"])
+            seconds = stamp / 1000.0 if stamp > 100000000000 else float(stamp)
+            day = datetime.fromtimestamp(seconds, tz=timezone.utc).date().isoformat()
+            daily.setdefault(day, []).append(_finite(row.get("net_return")))
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
+    daily_returns = {day: float(np.sum(values)) for day, values in daily.items()}
+    latest_day = max(daily_returns) if daily_returns else None
     return {
         "status": "observed",
         "closed_samples": int(len(returns)),
@@ -52,7 +66,11 @@ def risk_monitor(samples):
         "best_return": float(returns.max()),
         "worst_return": float(returns.min()),
         "gross_profit": float(gains.sum()) if len(gains) else 0.0,
-        "gross_loss": float(-losses.sum()) if len(losses) else 0.0
+        "gross_loss": float(-losses.sum()) if len(losses) else 0.0,
+        "daily_net_return": daily_returns.get(latest_day) if latest_day else None,
+        "worst_daily_return": min(daily_returns.values()) if daily_returns else None,
+        "days_observed": len(daily_returns),
+        "return_volatility": float(returns.std())
     }
 
 
