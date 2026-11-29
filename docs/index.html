@@ -231,6 +231,15 @@ const tr=h.model_training||{};
     ['Décision de validation',safe(tr.decision||tr.reason||'En attente')]
   ]:[['Progression des données',safe(h.closed_learning_samples??0)+' / '+safe(h.min_samples_for_training??100)+' signaux clôturés valides'],['État',safe(tr.reason||'En attente du seuil minimal de 100 signaux valides')]];
   $('trainingReport').innerHTML='<div class="item"><strong>Configuration technique du modèle</strong>'+modelRows.map(x=>'<div class="metric-row"><span class="muted">'+x[0]+'</span><strong>'+x[1]+'</strong></div>').join('')+'</div><div class="item" style="margin-top:10px"><strong>Résultats et validation</strong>'+performanceRows.map(x=>'<div class="metric-row"><span class="muted">'+x[0]+'</span><strong>'+x[1]+'</strong></div>').join('')+'</div>';
+  const decisionPolicy=(d.ai_intelligence||{}).decision_policy||{};
+  const policyRows=[
+    ['نماذج اختيار الاستراتيجية',safe(decisionPolicy.strategy_heads??0)],
+    ['إشارات مغلقة مستخدمة',safe(decisionPolicy.trained_samples??0)],
+    ['عينات تعلم مستويات الدخول وSL/TP',safe(decisionPolicy.level_model_samples??0)],
+    ['حالة التعلم',decisionPolicy.status==='supervised'?'تعلم إشرافي متاح':'يجمع بيانات الإشارات المغلقة'],
+    ['آخر تدريب',decisionPolicy.trained_at?date(decisionPolicy.trained_at):'لم يبدأ بعد']
+  ];
+  $('trainingReport').innerHTML+='<div class="item" style="margin-top:10px"><strong>تعلم الاستراتيجية وخطة الإشارة</strong>'+policyRows.map(x=>'<div class="metric-row"><span class="muted">'+x[0]+'</span><strong>'+x[1]+'</strong></div>').join('')+'</div>';
 
 $('patternList').innerHTML=(e.patterns||[]).slice(-30).reverse().map(x=>'<div class="item"><strong>'+safe(typeof x==='string'?x:x.name||JSON.stringify(x))+'</strong><small>Motif observé par le moteur</small></div>').join('')||'<div class="empty">Aucun motif répertorié.</div>';
 $('mutationList').innerHTML=(e.mutation_candidates||[]).slice(0,30).map(x=>'<div class="item"><strong>'+safe(x.id||x.name||'Mutation candidate')+'</strong><small>'+safe(x.status||'À valider')+'</small></div>').join('')||'<div class="empty">Aucune mutation candidate.</div>';
