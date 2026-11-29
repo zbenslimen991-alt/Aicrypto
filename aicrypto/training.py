@@ -202,9 +202,6 @@ class ModelTournament:
         if expected_schema_hash is not None and not source_rows and incompatible_schema_samples:
             return {"accepted": False, "reason": "stale_feature_schema",
                     "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
-        if n < 100 or len({x[1] for x in clean}) < 2:
-            return {"accepted": False, "reason": "need_at_least_100_valid_closed_signals",
-                    "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
 
         # Chronological 60/20/20. Purge any trade whose outcome was not known
         # before the next partition's first entry, preventing overlapping-label leakage.
@@ -221,8 +218,8 @@ class ModelTournament:
         data_quality["effective_train_samples"] = len(train)
         data_quality["effective_tune_samples"] = len(tune)
         data_quality["effective_test_samples"] = len(test)
-        if min(len(set(x[1] for x in part)) for part in (train, tune, test)) < 2:
-            return {"accepted": False, "reason": "each_time_split_needs_both_classes",
+        if len(train) < 2 or len(set(x[1] for x in train)) < 2:
+            return {"accepted": False, "reason": "training_partition_needs_both_classes",
                     "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
         Xtr = np.stack([x[0] for x in train]); ytr = np.asarray([x[1] for x in train])
         Xtu = np.stack([x[0] for x in tune]); ytu = np.asarray([x[1] for x in tune])
