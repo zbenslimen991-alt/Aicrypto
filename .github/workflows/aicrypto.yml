@@ -57,7 +57,7 @@ jobs:
           scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.S)
           if not scripts:
               raise SystemExit("No inline dashboard script found")
-          Path("/tmp/aicrypto-dashboard.js").write_text("\\n".join(scripts), encoding="utf-8")
+          Path("/tmp/aicrypto-dashboard.js").write_text("\n".join(scripts), encoding="utf-8")
           PY
           node --check /tmp/aicrypto-dashboard.js
       - name: Run one bounded paper cycle
