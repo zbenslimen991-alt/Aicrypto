@@ -277,6 +277,7 @@ def get_learning_samples(path, limit=10000):
                     rows.append({"signal_id": row["signal_id"], "x": features,
                                  "label": label, "net_return": net_return,
                                  "closed_ts": closed_ts,
+                                 "entry_ts": int(payload.get("created_ts", 0) or 0),
                                  "strategy_tags": payload.get("strategy_tags", []),
                                  "market_regime": payload.get("market_regime"),
                                  "timeframe": row["timeframe"]})
