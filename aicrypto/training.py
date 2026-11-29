@@ -139,6 +139,8 @@ class ModelTournament:
         seen_ids = set()
         duplicate_ids = 0
         clean = []
+        invalid_reasons = {"feature_length": 0, "non_finite_features": 0,
+                           "invalid_label": 0, "invalid_return": 0, "malformed_row": 0}
         for row in source_rows:
             sid = row.get("signal_id") if isinstance(row, dict) else None
             if sid is not None:
@@ -150,14 +152,23 @@ class ModelTournament:
                 x = np.asarray(row["x"], dtype=np.float32).reshape(-1)
                 y = int(row["label"])
                 ret = float(row["net_return"])
-                if len(x) != self.input_size or not np.isfinite(x).all():
+                if len(x) != self.input_size:
+                    invalid_reasons["feature_length"] += 1
                     continue
-                if y not in (0, 1) or not np.isfinite(ret):
+                if not np.isfinite(x).all():
+                    invalid_reasons["non_finite_features"] += 1
+                    continue
+                if y not in (0, 1):
+                    invalid_reasons["invalid_label"] += 1
+                    continue
+                if not np.isfinite(ret):
+                    invalid_reasons["invalid_return"] += 1
                     continue
                 entry_ts = int(row.get("entry_ts") or 0) if has_entry_timestamps else 0
                 closed_ts = int(row.get("closed_ts") or 0) if has_entry_timestamps else 0
                 clean.append((x, y, ret, entry_ts, closed_ts))
             except (KeyError, TypeError, ValueError, OverflowError):
+                invalid_reasons["malformed_row"] += 1
                 continue
         n = len(clean)
         sample_ids = [str(row.get("signal_id", "")) for row in source_rows if isinstance(row, dict)]
@@ -168,6 +179,7 @@ class ModelTournament:
                                 if self.feature_names else None)
         data_quality = {"input_samples": len(source_rows), "valid_samples": n,
                         "duplicate_signal_ids": duplicate_ids,
+                        "invalid_samples_by_reason": invalid_reasons,
                         "chronological_order": "entry_ts_ascending" if has_entry_timestamps else ("closed_ts_ascending" if has_timestamps else "legacy_input_order"),
                         "dataset_fingerprint": dataset_fingerprint,
                         "feature_schema_hashes": schema_hashes,
