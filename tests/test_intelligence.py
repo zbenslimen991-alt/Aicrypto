@@ -144,6 +144,7 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(result["status"], "estimated")
         self.assertIsNotNone(result["top_of_book_spread_pct"])
         self.assertEqual(result["quote_volume_24h_usdt"], 100000)
+        self.assertAlmostEqual(result["estimated_round_trip_friction_pct"], .005, places=6)
         self.assertIn("no order-book depth", result["limitations"][0])
 
     def test_portfolio_risk_is_explicitly_unweighted(self):
