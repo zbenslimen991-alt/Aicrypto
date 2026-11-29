@@ -74,7 +74,8 @@ def run_cycle(state):
                 signal["market_regime"]=current_regime.get("regime","unknown")
                 signal["feature_schema_hash"]=feature_schema_hash
                 signal["signal_quality"]=quality
-                signal["market_memory"]=market_memory(vector,state.get("closed_samples",[]),\n                    market_regime=current_regime.get("regime"),timeframe=tf)
+                signal["market_memory"]=market_memory(vector,state.get("closed_samples",[]),
+                    market_regime=current_regime.get("regime"),timeframe=tf)
                 signal["news_context"]={"adjustment":round(news_adjustment,6),"features":news_features,
                     "model_probability":model_probability,
                     "news_items_24h":len(state.get("news",[])),"economic_events_24h":len(state.get("economic_events",[]))}
