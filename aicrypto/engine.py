@@ -104,6 +104,26 @@ def run_cycle(state):
     state["mutation_candidates"]=validate_mutations(
         registry,raw_candidates,state.get("closed_samples",[]),min_samples=150
     )
+    # Keep an auditable archive of candidates that passed every walk-forward fold.
+    archive={item.get("id"):item for item in state.get("mutation_archive",[]) if item.get("id")}
+    for candidate in state["mutation_candidates"]:
+        if candidate.get("status")=="validated_candidate":
+            archive[candidate["id"]]={**candidate,"generation":state["stats"].get("cycles",0)+1,
+                "recorded_at":datetime.now(timezone.utc).isoformat()}
+    state["mutation_archive"]=sorted(
+        archive.values(),
+        key=lambda item:((item.get("walk_forward") or {}).get("auc") or 0.0,
+                         (item.get("walk_forward") or {}).get("average_return") or 0.0),
+        reverse=True
+    )[:100]
+    state.setdefault("mutation_history",[]).append({
+        "generation":state["stats"].get("cycles",0)+1,
+        "tested":len(state["mutation_candidates"]),
+        "validated":sum(1 for item in state["mutation_candidates"] if item.get("status")=="validated_candidate"),
+        "rejected":sum(1 for item in state["mutation_candidates"] if item.get("status")=="rejected"),
+        "pending":sum(1 for item in state["mutation_candidates"] if item.get("status")=="pending_data")
+    })
+    state["mutation_history"]=state["mutation_history"][-200:]
     state["ai_intelligence"]=build_ai_intelligence(
         state.get("closed_samples",[]),registry,state.get("model_training",{}),
         state.get("mutation_candidates",[])
