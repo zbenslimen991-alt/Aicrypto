@@ -252,7 +252,7 @@ def run_cycle(state):
     # Separate supervised heads: expected strategy return + future price excursions.
     policy_input_size=len(registry)+len(news_features)
     current_policy=state.get("decision_policy") or {}
-    if closed or not current_policy or current_policy.get("input_size") != policy_input_size:
+    if (closed or not current_policy or current_policy.get("input_size") != policy_input_size\n            or current_policy.get("feature_schema_hash") != feature_schema_hash):
         state["decision_policy"]=train_decision_policy(
             state["closed_samples"], expected_features=policy_input_size
         )
