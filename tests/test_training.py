@@ -60,6 +60,17 @@ class TournamentTests(unittest.TestCase):
         self.assertGreater(report["data_quality"]["purged_tune_samples"], 0)
         self.assertTrue(report["data_quality"]["dataset_fingerprint"])
 
+    def test_feature_schema_mismatch_is_rejected(self):
+        rows = [{"x": [float(i), 1.0], "label": i % 2,
+                 "net_return": .01 if i % 2 else -.01,
+                 "signal_id": str(i), "feature_schema_hash": "old-schema"}
+                for i in range(150)]
+        report, artifact = ModelTournament(2, layers=2, width=3,
+                                           feature_names=["new_a", "new_b"]).run(rows)
+        self.assertFalse(report["accepted"])
+        self.assertEqual(report["reason"], "stale_feature_schema")
+        self.assertEqual(artifact, {})
+
     def test_small_dataset_is_not_accepted(self):
         rows = [{"x": [float(i), 1.0], "label": i % 2, "net_return": .01}
                 for i in range(40)]
