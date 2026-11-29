@@ -69,7 +69,8 @@ def run_cycle(state):
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
             if key not in open_keys and score>=cfg.min_signal_score and active<cfg.max_open_signals:
-                signal=create_signal(symbol,tf,candles[-1],score,vector,\n                    spread_pct=quality.get("top_of_book_spread_pct") or 0.0)
+                signal=create_signal(symbol,tf,candles[-1],score,vector,
+                    spread_pct=quality.get("top_of_book_spread_pct") or 0.0)
                 signal["strategy_tags"]=sorted({str(pat.get("name")) for pat in pattern_hits if pat.get("name")}) or ["NO_PATTERN"]
                 signal["market_regime"]=current_regime.get("regime","unknown")
                 signal["feature_schema_hash"]=feature_schema_hash
