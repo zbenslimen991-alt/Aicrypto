@@ -203,10 +203,12 @@ def _read_shard(path):
             "SELECT payload_json,closed_ts FROM signals WHERE status='CLOSED' ORDER BY closed_ts DESC LIMIT 100").fetchall()]
         total = con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
         wins = con.execute("SELECT COUNT(*) FROM signals WHERE status='CLOSED' AND label=1").fetchone()[0]
-        avg = con.execute("SELECT AVG(net_return) FROM signals WHERE status='CLOSED'").fetchone()[0]
+        avg, return_sum, return_count = con.execute(
+            "SELECT AVG(net_return),COALESCE(SUM(net_return),0.0),COUNT(net_return) "
+            "FROM signals WHERE status='CLOSED'").fetchone()
         events = con.execute("SELECT COUNT(*) FROM signal_events").fetchone()[0]
         samples = con.execute("SELECT COUNT(*) FROM learning_samples").fetchone()[0]
-        return counts, opened, closed, total, wins, avg, events, samples
+        return counts, opened, closed, total, wins, avg, return_sum, return_count, events, samples
     finally:
         con.close()
 
@@ -220,7 +222,7 @@ def get_dashboard_snapshot(path):
     for shard in paths:
         if not shard.exists():
             continue
-        counts, opened, closed, total, wins, avg, events, samples = _read_shard(shard)
+        counts, opened, closed, total, wins, avg, return_sum, return_count, events, samples = _read_shard(shard)
         aggregate["shards"] += 1
         for status, n in counts.items():
             aggregate["counts"][status] = aggregate["counts"].get(status, 0) + n
@@ -228,10 +230,8 @@ def get_dashboard_snapshot(path):
         aggregate["closed_rows"].extend(closed)
         aggregate["total"] += total
         aggregate["wins"] += wins
-        if avg is not None:
-            n_closed = counts.get("CLOSED", 0)
-            aggregate["return_sum"] += avg * n_closed
-            aggregate["return_count"] += n_closed
+        aggregate["return_sum"] += return_sum
+        aggregate["return_count"] += return_count
         aggregate["events"] += events
         aggregate["samples"] += samples
     aggregate["open_rows"].sort(key=lambda r: r["created_ts"], reverse=True)
