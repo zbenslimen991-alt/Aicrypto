@@ -6,7 +6,7 @@ from config import SETTINGS
 from .okx import OKXClient,summarize_api_errors
 from .features import build_registry,vectorize,mutate_candidates
 from .patterns import detect_patterns,detect_entry_patterns
-from .paper import create_signal,update_signal
+from .paper import create_signal,update_signal,refresh_open_signal_levels
 from .news import fetch_and_analyze,market_news_adjustment
 from .model import DeepSignalModel
 from .training import ModelTournament
@@ -168,6 +168,13 @@ def _advance_signals_on_5m(signals, market, cfg):
     for sig in signals:
         if sig.get("status") != "OPEN":
             continue
+        # Existing signals were created under older TP/trailing rules. Refresh
+        # their target and trailing stop before processing the next 5m candle.
+        refresh_open_signal_levels(
+            sig, cfg.fee_rate, cfg.slippage_rate, cfg.min_net_tp_pct,
+            cfg.trailing_start_progress, cfg.trailing_initial_lock,
+            cfg.trailing_step_progress, cfg.trailing_step_lock
+        )
         candles = (market.get(sig.get("symbol")) or {}).get("5m") or []
         for bar in candles:
             if sig.get("status") != "OPEN":
