@@ -277,7 +277,8 @@ def get_learning_samples(path, limit=10000):
                     rows.append({"signal_id": row["signal_id"], "x": features,
                                  "label": label, "net_return": net_return,
                                  "closed_ts": closed_ts,
-                                 "strategy_tags": payload.get("strategy_tags", [])})
+                                 "strategy_tags": payload.get("strategy_tags", []),
+                                 "market_regime": payload.get("market_regime")})
                 except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
                     continue
         finally:
