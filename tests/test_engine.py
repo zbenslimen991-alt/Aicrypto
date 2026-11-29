@@ -129,8 +129,14 @@ class ModelTradePlanTests(unittest.TestCase):
         self.assertLess(plan["stop_loss"],plan["entry"])
         self.assertGreater(plan["take_profit"],plan["entry"])
 
-    def test_plan_rejects_insufficient_or_invalid_market_data(self):
-        self.assertIsNone(_build_model_trade_plan(self.make_candles(10),"1H",[],[],"unknown"))
+    def test_plan_accepts_short_valid_history_and_rejects_invalid_market_data(self):
+        plan = _build_model_trade_plan(self.make_candles(10), "1H", [], [], "unknown")
+        self.assertIsNotNone(plan)
+        self.assertGreater(plan["entry"], 0)
+        self.assertIsNone(_build_model_trade_plan([], "1H", [], [], "unknown"))
+        invalid = self.make_candles(10)
+        invalid[-1]["close"] = 0
+        self.assertIsNone(_build_model_trade_plan(invalid, "1H", [], [], "unknown"))
 
 
 class FiveMinuteMonitoringTests(unittest.TestCase):
