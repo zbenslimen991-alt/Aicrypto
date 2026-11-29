@@ -163,7 +163,9 @@ def run_cycle(state):
                           learning_rate=cfg.learning_rate)
     model_connected=model.load_state_dict(state.get("model_weights",{})) and bool(state.get("model_connected",False))
     state["model_connected"]=model_connected
-    closed=[];quality_watchlist=[];open_keys={(s["symbol"],s["timeframe"]) for s in state["signals"] if s["status"]=="OPEN"}
+    closed=[];quality_watchlist=[]
+    # Enforce one active signal per asset, regardless of timeframe.
+    open_symbols={s["symbol"] for s in state["signals"] if s["status"]=="OPEN"}
     for symbol,frames in market.items():
         for tf,candles in frames.items():
             if len(candles)<30:continue
@@ -200,7 +202,7 @@ def run_cycle(state):
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
-            if key not in open_keys and entry_tier is not None:
+            if symbol not in open_symbols and entry_tier is not None:
                 entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
                 candidate_strategies=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")})
                 trade_plan=_build_model_trade_plan(
@@ -210,7 +212,20 @@ def run_cycle(state):
                 )
                 if not trade_plan:
                     continue
-                signal=create_signal(symbol,tf,candles[-1],score,vector,
+                # Use the current market price and the exact decision time,
+                # rather than the timestamp/close of the previous completed candle.
+                ticker=tickers.get(symbol) or {}
+                try:
+                    live_price=float(ticker.get("last") or 0.0)
+                    if not math.isfinite(live_price) or live_price<=0:
+                        bid=float(ticker.get("bid") or 0.0)
+                        ask=float(ticker.get("ask") or 0.0)
+                        live_price=(bid+ask)/2.0 if bid>0 and ask>0 else float(candles[-1]["close"])
+                except (TypeError,ValueError,OverflowError):
+                    live_price=float(candles[-1]["close"])
+                entry_ts=int(datetime.now(timezone.utc).timestamp()*1000)
+                entry_snapshot={"ts":entry_ts,"close":live_price}
+                signal=create_signal(symbol,tf,entry_snapshot,score,vector,
                     tp_pct=(trade_plan["take_profit"]/trade_plan["entry"])-1.0,
                     sl_pct=1.0-(trade_plan["stop_loss"]/trade_plan["entry"]),
                     spread_pct=quality.get("top_of_book_spread_pct") or 0.0)
@@ -247,7 +262,7 @@ def run_cycle(state):
                     "model_probability":model_probability,
                     "news_items_24h":len(state.get("news",[])),"economic_events_24h":len(state.get("economic_events",[]))}
                 state["signals"].append(signal)
-                open_keys.add(key)
+                open_symbols.add(symbol)
     # Manage every signal timeframe using all newly confirmed 5m candles.
     # Processing the full unprocessed sequence prevents missed bars after delayed runs.
     closed.extend(_advance_signals_on_5m(state["signals"], market, cfg))
