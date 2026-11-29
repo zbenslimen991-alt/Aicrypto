@@ -207,7 +207,7 @@ def _read_shard(path):
         opened = [dict(r) for r in con.execute(
             "SELECT payload_json,created_ts FROM signals WHERE status='OPEN' ORDER BY created_ts DESC").fetchall()]
         closed = [dict(r) for r in con.execute(
-            "SELECT payload_json,closed_ts FROM signals WHERE status='CLOSED' ORDER BY closed_ts DESC LIMIT 100").fetchall()]
+            "SELECT payload_json,closed_ts FROM signals WHERE status='CLOSED' ORDER BY closed_ts DESC").fetchall()]
         total = con.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
         wins = con.execute("SELECT COUNT(*) FROM signals WHERE status='CLOSED' AND label=1").fetchone()[0]
         avg, return_sum, return_count = con.execute(
@@ -243,7 +243,6 @@ def get_dashboard_snapshot(path):
         aggregate["samples"] += samples
     aggregate["open_rows"].sort(key=lambda r: r["created_ts"], reverse=True)
     aggregate["closed_rows"].sort(key=lambda r: r["closed_ts"] or 0, reverse=True)
-    aggregate["closed_rows"] = aggregate["closed_rows"][:100]
     aggregate["average_return"] = (
         aggregate["return_sum"] / aggregate["return_count"] if aggregate["return_count"] else None
     )
