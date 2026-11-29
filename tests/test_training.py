@@ -28,6 +28,22 @@ class TournamentTests(unittest.TestCase):
         if not report["accepted"]:
             self.assertEqual(artifact, {})
 
+    def test_overlapping_trade_labels_are_purged(self):
+        rng = np.random.default_rng(21)
+        rows = []
+        for i in range(200):
+            x = rng.normal(size=6).astype(float)
+            label = i % 2
+            rows.append({"x": x.tolist(), "label": label,
+                         "net_return": .01 if label else -.008,
+                         "signal_id": str(i), "entry_ts": i * 1000,
+                         "closed_ts": i * 1000 + 2500})
+        report, _ = ModelTournament(6, layers=2, width=4).run(rows)
+        self.assertEqual(report["data_quality"]["purging"], "entry_close_overlap_purge")
+        self.assertGreater(report["data_quality"]["purged_train_samples"], 0)
+        self.assertGreater(report["data_quality"]["purged_tune_samples"], 0)
+        self.assertTrue(report["data_quality"]["dataset_fingerprint"])
+
     def test_small_dataset_is_not_accepted(self):
         rows = [{"x": [float(i), 1.0], "label": i % 2, "net_return": .01}
                 for i in range(40)]
