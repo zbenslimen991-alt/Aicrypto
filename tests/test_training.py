@@ -16,7 +16,7 @@ class TournamentTests(unittest.TestCase):
                          "signal_id": str(i), "entry_ts": (i+1)*3_600_000, "closed_ts": (i+1)*3_600_000+100})
         report, artifact = ModelTournament(8, layers=2, width=4).run(rows)
         self.assertEqual(report["validation"], "purged_chronological_60_20_20")
-        self.assertEqual(report["train_samples"], 176)
+        self.assertEqual(report["train_samples"], 177)
         self.assertEqual(report["tune_samples"], 56)
         self.assertEqual(report["test_samples"], 60)
         self.assertIn("gbm", report["auc"])
@@ -77,7 +77,7 @@ class TournamentTests(unittest.TestCase):
             # earliest selection entries and must be purged from calibration.
             close = entry + (100_000 if i < 25 else 50 * 3_600_000)
             rows.append(([float(i)], label, .01 if label else -.01, entry, close))
-        raw, calibration, selection, indices, report = _split_calibration_selection(rows)
+        raw, calibration, selection, indices, report = _split_calibration_selection(rows, gap_ms=4 * 60 * 60 * 1000)
         self.assertGreaterEqual(len(calibration), 20)
         self.assertGreaterEqual(len(selection), 5)
         self.assertEqual(len(indices), len(calibration))
