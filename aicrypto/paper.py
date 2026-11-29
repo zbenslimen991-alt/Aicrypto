@@ -18,12 +18,17 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
     reason=None; price=None
     if candle["low"]<=old_sl:
         reason="TRAILING_STOP" if old_sl>sig["initial_sl"] else "STOP_LOSS"
-        price=old_sl*(1-slippage)
+        # A stop-market order can fill worse than its stop after a gap down.
+        stop_fill=min(float(old_sl),float(candle.get("open",old_sl)))
+        price=stop_fill*(1-slippage)
     elif candle["high"]>=tp:
         reason="TAKE_PROFIT"; price=tp*(1-slippage)
     if reason:
-        net=price/entry-1-2*fee
+        # Include estimated entry and exit slippage plus both trading fees.
+        entry_fill=entry*(1+slippage)
+        net=price/entry_fill-1-2*fee
         sig.update({"status":"CLOSED","exit_reason":reason,"exit_price":price,
+                    "entry_fill_estimate":entry_fill,"exit_slippage_rate":slippage,
                     "closed_ts":candle["ts"],"net_return":net,"label":int(net>0)})
         return {"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"],"closed_ts":int(candle["ts"]),"entry_ts":int(sig.get("created_ts",0)),"strategy_tags":sig.get("strategy_tags",[]),"market_regime":sig.get("market_regime"),"timeframe":sig.get("timeframe")}
     high=max(sig.get("high_watermark",entry),candle["high"]); sig["high_watermark"]=high
