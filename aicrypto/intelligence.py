@@ -71,7 +71,10 @@ def risk_monitor(samples):
         "daily_net_return": daily_returns.get(latest_day) if latest_day else None,
         "worst_daily_return": min(daily_returns.values()) if daily_returns else None,
         "days_observed": len(daily_returns),
-        "return_volatility": float(returns.std())
+        "return_volatility": float(returns.std()),
+        "limitations": ["Signal returns are not weighted by position notional or account equity",
+                        "Daily totals are sums of trade percentage returns in UTC",
+                        "No automatic daily-loss or drawdown trading block is active"]
     }
 
 
