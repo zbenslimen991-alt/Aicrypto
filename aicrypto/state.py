@@ -17,8 +17,8 @@ def _default_state(initial_equity):
             "features": [], "patterns": [], "stats": {"cycles": 0}}
 
 
-def _chunk_path(path, index):
-    return path.with_name(f"{path.name}.part{index:04d}")
+def _chunk_path(path, index, generation):
+    return path.with_name(f"{path.name}.{generation}.part{index:04d}")
 
 
 def _read_state_bytes(path):
@@ -75,7 +75,7 @@ def save_state(path, state):
     p.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(state, separators=(",", ":"), ensure_ascii=False,
                          allow_nan=False).encode("utf-8")
-    old_parts = list(p.parent.glob(f"{p.name}.part[0-9][0-9][0-9][0-9]"))
+    old_parts = list(p.parent.glob(f"{p.name}.*.part[0-9][0-9][0-9][0-9]"))
 
     if len(payload) < MAX_STATE_FILE_BYTES:
         tmp = p.with_suffix(p.suffix + ".tmp")
@@ -85,10 +85,11 @@ def save_state(path, state):
             part.unlink(missing_ok=True)
         return
 
+    generation = hashlib.sha256(payload).hexdigest()[:16]
     part_names = []
     new_parts = []
     for index, start in enumerate(range(0, len(payload), MAX_STATE_FILE_BYTES), 1):
-        part = _chunk_path(p, index)
+        part = _chunk_path(p, index, generation)
         tmp_part = part.with_suffix(part.suffix + ".tmp")
         tmp_part.write_bytes(payload[start:start + MAX_STATE_FILE_BYTES])
         os.replace(tmp_part, part)
