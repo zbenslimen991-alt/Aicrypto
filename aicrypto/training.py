@@ -101,7 +101,7 @@ class ModelTournament:
         from .model import DeepSignalModel
         model_config = {
             "input_features": self.input_size,
-            "validation": "chronological_60_20_20",
+            "validation": model_config["validation"],
             "split": {"train": 0.60, "tune": 0.20, "test": 0.20},
             "gbm": {
                 "algorithm": "HistGradientBoostingClassifier",
@@ -132,6 +132,7 @@ class ModelTournament:
             and _valid_ts(row.get("closed_ts")) for row in source_rows
         )
         if has_entry_timestamps:
+            model_config["validation"] = "purged_chronological_60_20_20"
             source_rows.sort(key=lambda row: (int(row["entry_ts"]), str(row.get("signal_id", ""))))
         elif has_timestamps:
             source_rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
