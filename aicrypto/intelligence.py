@@ -164,8 +164,8 @@ def validate_mutations(registry, candidates, samples, min_samples=150):
         stable_sign = True
         fold_details = []
         n = len(rows)
-        for train_end in (int(n * .50), int(n * .60), int(n * .70)):
-            test_end = min(n, train_end + max(10, int(n * .10)))
+        for train_end in (int(n * .50), int(n * .65), int(n * .80)):
+            test_end = min(n, train_end + max(10, int(n * .15)))
             if test_end - train_end < 10 or len(np.unique(labels[:train_end])) < 2:
                 continue
             train_x = values[:train_end]
