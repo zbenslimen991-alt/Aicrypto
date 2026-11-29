@@ -77,11 +77,15 @@ class ModelAuthorityTests(unittest.TestCase):
         self.assertIsNone(_model_entry_tier(None, {}, self.quality, self.cfg))
         self.assertIsNone(_model_entry_tier(0.99, None, self.quality, self.cfg))
 
-    def test_model_cannot_override_spread_or_liquidity_safety(self):
+    def test_model_approved_signal_is_not_blocked_by_market_quality_gates(self):
         artifact = {"threshold": 0.60}
-        bad_quality = {**self.quality, "decision": "watch",
-                       "top_of_book_spread_pct": 0.02}
-        self.assertIsNone(_model_entry_tier(0.95, artifact, bad_quality, self.cfg))
+        bad_quality = {"decision": "reject", "quality_score": 0,
+                       "top_of_book_spread_pct": 0.20,
+                       "quote_volume_24h_usdt": 0,
+                       "trend": {"status": "bearish"},
+                       "higher_timeframe": {"status": "bearish"},
+                       "realized_volatility_20": 0.90}
+        self.assertEqual(_model_entry_tier(0.95, artifact, bad_quality, self.cfg), "STANDARD")
 
 
 class ModelTradePlanTests(unittest.TestCase):
