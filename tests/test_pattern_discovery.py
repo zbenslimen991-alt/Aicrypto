@@ -3,7 +3,7 @@ from aicrypto.pattern_discovery import discover_feature_interactions
 
 
 class DeepPatternDiscoveryTests(unittest.TestCase):
-    def make_samples(self, count=240):
+    def make_samples(self, count=600):
         rows = []
         for i in range(count):
             a = float((i % 30) / 30.0)
@@ -24,7 +24,8 @@ class DeepPatternDiscoveryTests(unittest.TestCase):
         self.assertEqual(report["validation"], "chronological_60_20_20_purged")
         self.assertGreaterEqual(report["train_samples"], 20)
         self.assertGreaterEqual(report["test_samples"], 12)
-        self.assertIn(report["status"], ("validated", "no_robust_patterns_yet"))
+        self.assertEqual(report["status"], "validated")
+        self.assertGreaterEqual(len(report["winning_patterns"]), 1)
         for pattern in report["validated_patterns"]:
             self.assertEqual(pattern["status"], "validated_out_of_sample")
             self.assertGreaterEqual(pattern["samples"], 12)
