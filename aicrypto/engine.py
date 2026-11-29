@@ -41,6 +41,41 @@ def _quality_entry_tier(quality, score, cfg):
         return None
     return "CAUTIOUS"
 
+
+def _model_entry_tier(probability, artifact, quality, cfg):
+    """Let the validated champion model decide; quality checks remain safety gates."""
+    if probability is None or not isinstance(artifact, dict) or not artifact:
+        return None
+    try:
+        probability = float(probability)
+        threshold = float(artifact.get("threshold", 1.0))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(probability) or not math.isfinite(threshold):
+        return None
+    threshold = max(float(cfg.min_signal_score), threshold)
+    decision = quality.get("decision")
+    if decision == "pass" and probability >= threshold:
+        return "STANDARD"
+    if decision != "watch" or probability < max(float(cfg.watch_min_signal_score), threshold):
+        return None
+    if float(quality.get("quality_score", 0.0)) < cfg.watch_min_quality_score:
+        return None
+    spread = quality.get("top_of_book_spread_pct")
+    quote_volume = quality.get("quote_volume_24h_usdt")
+    if spread is None or float(spread) > cfg.max_signal_spread_pct:
+        return None
+    if quote_volume is None or float(quote_volume) < cfg.min_quote_volume_24h:
+        return None
+    if (quality.get("trend") or {}).get("status") == "bearish":
+        return None
+    if (quality.get("higher_timeframe") or {}).get("status") == "bearish":
+        return None
+    volatility = quality.get("realized_volatility_20")
+    if volatility is None or float(volatility) >= 0.05:
+        return None
+    return "CAUTIOUS"
+
 def _advance_signals_on_5m(signals, market, cfg):
     """Advance every open signal with each confirmed 5m candle after its entry."""
     closed = []
@@ -113,7 +148,9 @@ def run_cycle(state):
             artifact=state.get("model_artifact", {})
             model_probability=(ModelTournament.predict(artifact,vector,model)
                                if model_connected and artifact else (model.predict(vector) if model_connected else None))
-            score=(.80*technical_score+.20*model_probability) if model_probability is not None else technical_score
+            # The validated champion model is the sole predictive authority for opening.
+            # Technical score is retained for diagnostics only; it cannot open a signal.
+            score=float(model_probability) if model_probability is not None else 0.0
             key=(symbol,tf)
             quality=signal_quality(candles,cfg.fee_rate,cfg.slippage_rate,ticker=tickers.get(symbol),
                 higher_timeframes=frames,timeframe=tf,
@@ -122,10 +159,13 @@ def run_cycle(state):
                 max_spread_pct=cfg.max_signal_spread_pct)
             raw_score=float(score)
             score=raw_score*(.75+.25*float(quality.get("quality_score",0.0))/100.0)
-            entry_tier=_quality_entry_tier(quality,float(score),cfg)
+            entry_tier=_model_entry_tier(model_probability,artifact,quality,cfg)
             quality_watchlist.append({"symbol":symbol,"timeframe":tf,"raw_score":raw_score,
-                                      "score":float(score),"decision":quality.get("decision","reject"),
-                                      "entry_eligibility":entry_tier or "BLOCKED",
+                                      "score":float(score),"model_probability":model_probability,
+                                      "model_threshold":(artifact.get("threshold") if model_connected and artifact else None),
+                                      "decision":quality.get("decision","reject"),
+                                      "decision_source":"validated_champion_model",
+                                      "entry_eligibility":entry_tier or ("MODEL_NOT_READY" if not model_connected or not artifact else "BLOCKED"),
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
@@ -135,6 +175,10 @@ def run_cycle(state):
                     spread_pct=quality.get("top_of_book_spread_pct") or 0.0)
                 signal["monitor_timeframe"]="5m"
                 signal["entry_tier"]=entry_tier
+                signal["decision_source"]="validated_champion_model"
+                signal["model_probability"]=float(model_probability)
+                signal["model_threshold"]=float(artifact.get("threshold",cfg.min_signal_score))
+                signal["technical_score_diagnostic"]=float(technical_score)
                 signal["quality_decision"]=quality.get("decision","reject")
                 signal["quality_warnings"]=list(quality.get("quality_flags") or [])
                 entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
