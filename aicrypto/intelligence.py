@@ -193,84 +193,150 @@ def _mutation_values(candidate, registry, samples):
     return np.asarray(values, dtype=float)
 
 
-def validate_mutations(registry, candidates, samples, min_samples=150):
-    """Run three chronological, expanding-window tests; candidates are never auto-promoted."""
-    rows = [row for row in (samples or []) if isinstance(row, dict)]
-    has_entry_timestamps = bool(rows) and all(row.get("entry_ts") and row.get("closed_ts") for row in rows)
-    if has_entry_timestamps:
-        rows.sort(key=lambda row: (int(row["entry_ts"]), str(row.get("signal_id", ""))))
-    elif all(row.get("closed_ts") is not None for row in rows):
-        rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
-    if len(rows) < min_samples:
-        return [{**candidate, "status": "pending_data",
-                 "walk_forward": {"status": "insufficient_data", "samples": len(rows),
-                                  "required": min_samples}}
-                for candidate in (candidates or [])]
-    labels = np.asarray([int(row.get("label", 0)) for row in rows], dtype=int)
-    returns = np.asarray([_finite(row.get("net_return")) for row in rows], dtype=float)
-    output = []
-    for candidate in candidates or []:
-        values = _mutation_values(candidate, registry, rows)
-        if values is None or not np.isfinite(values).all():
-            output.append({**candidate, "status": "rejected",
-                           "walk_forward": {"status": "missing_source_features"}})
+def validate_mutations(registry, candidates, samples, min_samples=150, expected_schema_hash=None):
+    """Validate unique, finite, schema-compatible outcomes using three purged chronological folds."""
+    input_rows=[row for row in (samples or []) if isinstance(row,dict)]
+    schema_rows=[]
+    schema_incompatible=0
+    for row in input_rows:
+        if expected_schema_hash is not None and row.get("feature_schema_hash")!=expected_schema_hash:
+            schema_incompatible+=1
             continue
-        fold_returns, fold_scores, fold_labels = [], [], []
-        stable_sign = True
-        fold_details = []
-        n = len(rows)
-        for train_ratio, test_ratio in ((.50, .65), (.65, .80), (.80, 1.0)):
-            train_end = int(n * train_ratio)
-            test_end = min(n, max(train_end + 10, int(n * test_ratio)))
-            if test_end - train_end < 10 or len(np.unique(labels[:train_end])) < 2:
+        schema_rows.append(row)
+
+    rows=[]
+    seen=set()
+    duplicate_samples=0
+    invalid_samples=0
+    for row in schema_rows:
+        signal_id=row.get("signal_id")
+        if signal_id is not None:
+            key=str(signal_id)
+            if key in seen:
+                duplicate_samples+=1
                 continue
-            train_indices = np.arange(train_end)
-            test_indices = np.arange(train_end, test_end)
-            if has_entry_timestamps and len(test_indices):
-                first_test_entry = min(int(rows[index]["entry_ts"]) for index in test_indices)
-                train_indices = np.asarray([
-                    index for index in train_indices
-                    if int(rows[index]["closed_ts"]) < first_test_entry
-                ], dtype=int)
-            train_x = values[train_indices]
-            train_y = labels[train_indices]
-            if len(train_x) < 20 or len(np.unique(train_y)) < 2:
-                stable_sign = False
-                continue
-            corr = float(np.corrcoef(train_x, train_y)[0, 1]) if np.std(train_x) > 1e-12 else 0.0
-            if not math.isfinite(corr) or abs(corr) < 1e-8:
-                stable_sign = False
-                continue
-            direction = 1.0 if corr > 0 else -1.0
-            threshold = float(np.median(direction * train_x))
-            test_x = direction * values[test_indices]
-            test_y = labels[test_indices]
-            test_r = returns[test_indices]
-            test_corr = float(np.corrcoef(test_x, test_y)[0, 1]) if np.std(test_x) > 1e-12 else 0.0
-            if not math.isfinite(test_corr) or test_corr <= 0:
-                stable_sign = False
-            selected = test_x >= threshold
-            fold_returns.extend(test_r[selected].tolist())
-            fold_scores.extend(test_x.tolist())
-            fold_labels.extend(test_y.tolist())
-            fold_details.append({"train_samples": int(len(train_x)),
-                                 "purged_train_samples": int(train_end - len(train_x)),
-                                 "test_samples": int(len(test_x)),
-                                 "selected": int(selected.sum()), "train_correlation": corr,
-                                 "test_correlation": test_corr})
-        pf = _profit_factor(fold_returns) if fold_returns else 0.0
-        avg = float(np.mean(fold_returns)) if fold_returns else None
+            seen.add(key)
         try:
-            auc = float(roc_auc_score(fold_labels, fold_scores)) if len(set(fold_labels)) == 2 else None
-        except ValueError:
-            auc = None
-        accepted = (len(fold_details) == 3 and stable_sign and len(fold_returns) >= 10
-                    and avg is not None and avg > 0 and pf > 1.05 and auc is not None and auc > .52)
-        output.append({**candidate, "status": "validated_candidate" if accepted else "rejected",
-                       "walk_forward": {"status": "passed" if accepted else "failed",
-                                        "folds": fold_details, "trades": len(fold_returns),
-                                        "average_return": avg, "profit_factor": pf, "auc": auc,
-                                        "promotion": "manual_champion_comparison_required"}})
+            label_value=row.get("label")
+            if label_value not in (0,1,False,True):
+                raise ValueError("invalid_label")
+            label=int(label_value)
+            net_return=float(row.get("net_return"))
+            x=row.get("x")
+            if not isinstance(x,(list,tuple)) or not x:
+                raise ValueError("invalid_features")
+            feature_values=np.asarray(x,dtype=float)
+            if not np.isfinite(feature_values).all() or not math.isfinite(net_return):
+                raise ValueError("non_finite")
+            closed_ts=int(row.get("closed_ts"))
+            if closed_ts<=0:
+                raise ValueError("invalid_closed_ts")
+            entry_ts=row.get("entry_ts")
+            if entry_ts is not None:
+                entry_ts=int(entry_ts)
+                if entry_ts<=0:
+                    raise ValueError("invalid_entry_ts")
+            clean={**row,"label":label,"net_return":net_return,"x":feature_values.tolist(),
+                   "closed_ts":closed_ts}
+            if entry_ts is not None:
+                clean["entry_ts"]=entry_ts
+            rows.append(clean)
+        except (TypeError,ValueError,OverflowError):
+            invalid_samples+=1
+    has_entry_timestamps=bool(rows) and all(row.get("entry_ts") is not None for row in rows)
+    if has_entry_timestamps:
+        rows.sort(key=lambda row:(row["entry_ts"],str(row.get("signal_id",""))))
+    else:
+        rows.sort(key=lambda row:(row["closed_ts"],str(row.get("signal_id",""))))
+
+    validation={
+        "input_samples":len(input_rows),
+        "schema_compatible_samples":len(schema_rows),
+        "schema_incompatible_samples":schema_incompatible,
+        "valid_unique_samples":len(rows),
+        "duplicate_samples":duplicate_samples,
+        "invalid_samples":invalid_samples,
+        "required_samples":int(min_samples)
+    }
+    labels=np.asarray([row["label"] for row in rows],dtype=int)
+    returns=np.asarray([row["net_return"] for row in rows],dtype=float)
+    output=[]
+    for candidate in candidates or []:
+        base_meta={"validation":validation}
+        if len(rows)<min_samples:
+            output.append({**candidate,"status":"pending_data",
+                "walk_forward":{"status":"insufficient_data","samples":len(rows),
+                                "required":min_samples,**base_meta}})
+            continue
+        values=_mutation_values(candidate,registry,rows)
+        if values is None or not np.isfinite(values).all():
+            output.append({**candidate,"status":"rejected",
+                "walk_forward":{"status":"missing_source_features",**base_meta}})
+            continue
+        fold_returns=[]
+        fold_auc=[]
+        stable_sign=True
+        fold_details=[]
+        n=len(rows)
+        for train_ratio,test_ratio in ((.50,.65),(.65,.80),(.80,1.0)):
+            train_end=int(n*train_ratio)
+            test_end=min(n,max(train_end+10,int(n*test_ratio)))
+            if test_end-train_end<10 or len(np.unique(labels[:train_end]))<2:
+                continue
+            train_indices=np.arange(train_end)
+            test_indices=np.arange(train_end,test_end)
+            if has_entry_timestamps and len(test_indices):
+                first_test_entry=min(rows[index]["entry_ts"] for index in test_indices)
+                train_indices=np.asarray([
+                    index for index in train_indices
+                    if rows[index]["closed_ts"]<first_test_entry
+                ],dtype=int)
+            train_x=values[train_indices]
+            train_y=labels[train_indices]
+            if len(train_x)<20 or len(np.unique(train_y))<2:
+                stable_sign=False
+                continue
+            corr=float(np.corrcoef(train_x,train_y)[0,1]) if np.std(train_x)>1e-12 else 0.0
+            if not math.isfinite(corr) or abs(corr)<1e-8:
+                stable_sign=False
+                continue
+            direction=1.0 if corr>0 else -1.0
+            threshold=float(np.median(direction*train_x))
+            test_x=direction*values[test_indices]
+            test_y=labels[test_indices]
+            test_r=returns[test_indices]
+            test_corr=float(np.corrcoef(test_x,test_y)[0,1]) if np.std(test_x)>1e-12 else 0.0
+            if not math.isfinite(test_corr) or test_corr<=0:
+                stable_sign=False
+            selected=test_x>=threshold
+            fold_returns.extend(test_r[selected].tolist())
+            try:
+                fold_auc_value=float(roc_auc_score(test_y,test_x)) if len(np.unique(test_y))==2 else None
+            except ValueError:
+                fold_auc_value=None
+            if fold_auc_value is not None:
+                fold_auc.append(fold_auc_value)
+            fold_details.append({
+                "train_samples":int(len(train_x)),
+                "purged_train_samples":int(train_end-len(train_x)),
+                "test_samples":int(len(test_x)),
+                "selected":int(selected.sum()),
+                "train_correlation":corr,
+                "test_correlation":test_corr,
+                "auc":fold_auc_value
+            })
+        pf=_profit_factor(fold_returns) if fold_returns else 0.0
+        avg=float(np.mean(fold_returns)) if fold_returns else None
+        auc=float(np.mean(fold_auc)) if len(fold_auc)==3 else None
+        accepted=(len(fold_details)==3 and len(fold_auc)==3 and stable_sign
+                  and len(fold_returns)>=10 and avg is not None and avg>0
+                  and pf>1.05 and auc is not None and auc>.52)
+        output.append({**candidate,"status":"validated_candidate" if accepted else "rejected",
+            "walk_forward":{"status":"passed" if accepted else "failed",
+                "folds":fold_details,"trades":len(fold_returns),
+                "average_return":avg,"profit_factor":pf,"auc":auc,
+                "validation":validation,
+                "promotion":"manual_champion_comparison_required"}})
     return output
 
 
@@ -324,6 +390,8 @@ def build_ai_intelligence(samples, registry=None, training=None, mutations=None,
         "timeframe_performance": performance_by_timeframe(samples),
         "genetic_evolution": {
             "status": "walk_forward_screening" if mutation_rows else "pending",
+            "validation": ((mutation_rows[0].get("walk_forward") or {}).get("validation", {})
+                           if mutation_rows else {}),
             "candidate_count": len(mutation_rows),
             "validated_candidates": validated,
             "rejected_candidates": sum(1 for item in mutation_rows if item.get("status") == "rejected"),
