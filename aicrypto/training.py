@@ -163,15 +163,21 @@ class ModelTournament:
         schema_hashes = sorted({str(row.get("feature_schema_hash")) for row in source_rows
                                 if isinstance(row, dict) and row.get("feature_schema_hash")})
         dataset_fingerprint = hashlib.sha256(("|".join(sample_ids) + ":" + "|".join(schema_hashes)).encode("utf-8")).hexdigest()[:20]
+        expected_schema_hash = (hashlib.sha256("|".join(self.feature_names).encode("utf-8")).hexdigest()[:20]
+                                if self.feature_names else None)
         data_quality = {"input_samples": len(source_rows), "valid_samples": n,
                         "duplicate_signal_ids": duplicate_ids,
                         "chronological_order": "entry_ts_ascending" if has_entry_timestamps else ("closed_ts_ascending" if has_timestamps else "legacy_input_order"),
                         "dataset_fingerprint": dataset_fingerprint,
                         "feature_schema_hashes": schema_hashes,
+                        "expected_feature_schema_hash": expected_schema_hash,
                         "purging": "entry_close_overlap_purge" if has_entry_timestamps else "unavailable_legacy_timestamps",
                         "purged_train_samples": 0, "purged_tune_samples": 0}
         if len(schema_hashes) > 1:
             return {"accepted": False, "reason": "mixed_feature_schema_versions",
+                    "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
+        if schema_hashes and expected_schema_hash and schema_hashes[0] != expected_schema_hash:
+            return {"accepted": False, "reason": "stale_feature_schema",
                     "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
         if n < 100 or len({x[1] for x in clean}) < 2:
             return {"accepted": False, "reason": "need_at_least_100_valid_closed_signals",
