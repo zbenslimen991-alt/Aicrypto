@@ -54,8 +54,10 @@ class IntelligenceTests(unittest.TestCase):
     def test_strategy_arena_does_not_invent_missing_labels(self):
         result = strategy_arena(self.samples)
         self.assertEqual(result["status"], "awaiting_strategy_labels")
-        attributed = [{**self.samples[0], "strategy": "TREND"}]
-        self.assertEqual(strategy_arena(attributed)["strategies"][0]["strategy"], "TREND")
+        attributed = [{**self.samples[0], "strategy": "TREND"},
+                      {**self.samples[1], "strategy_tags": ["HAMMER"]}]
+        names = {row["strategy"] for row in strategy_arena(attributed)["strategies"]}
+        self.assertEqual(names, {"TREND", "HAMMER"})
 
     def test_ai_report_contains_all_diagnostic_tracks(self):
         report = build_ai_intelligence(self.samples, self.registry, {}, [])
