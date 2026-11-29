@@ -59,7 +59,7 @@ def load_state(path, initial_equity=1000.):
         return _default_state(initial_equity)
     try:
         return json.loads(_read_state_bytes(p).decode("utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+    except (json.JSONDecodeError, UnicodeDecodeError):
         # Never silently replace a valid chunk manifest when one of its parts
         # is unavailable; _read_state_bytes raises ValueError/FileNotFoundError
         # for that case and the scanner must stop rather than lose history.
