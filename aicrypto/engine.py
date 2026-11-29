@@ -171,9 +171,12 @@ def _advance_signals_on_5m(signals, market, cfg):
         # Existing signals were created under older TP/trailing rules. Refresh
         # their target and trailing stop before processing the next 5m candle.
         refresh_open_signal_levels(
-            sig, cfg.fee_rate, cfg.slippage_rate, cfg.min_net_tp_pct,
-            cfg.trailing_start_progress, cfg.trailing_initial_lock,
-            cfg.trailing_step_progress, cfg.trailing_step_lock
+            sig, cfg.fee_rate, cfg.slippage_rate,
+            getattr(cfg, "min_net_tp_pct", 0.04),
+            getattr(cfg, "trailing_start_progress", 0.30),
+            getattr(cfg, "trailing_initial_lock", 0.01),
+            getattr(cfg, "trailing_step_progress", 0.05),
+            getattr(cfg, "trailing_step_lock", 0.05)
         )
         candles = (market.get(sig.get("symbol")) or {}).get("5m") or []
         for bar in candles:
