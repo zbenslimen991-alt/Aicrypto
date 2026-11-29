@@ -245,3 +245,43 @@ def get_dashboard_snapshot(path):
 
 def get_signal_counts(path):
     return get_dashboard_snapshot(path)["counts"]
+
+
+def get_learning_samples(path, limit=10000):
+    """Read the newest closed-signal samples across every shard in true close-time order."""
+    rows = []
+    for shard in _shard_paths(path):
+        if not shard.exists():
+            continue
+        con = _connect(shard)
+        try:
+            found = con.execute(
+                "SELECT signal_id,features_json,label,net_return,closed_ts "
+                "FROM learning_samples ORDER BY closed_ts DESC,signal_id DESC LIMIT ?",
+                (max(1, int(limit)),)
+            ).fetchall()
+            for row in found:
+                try:
+                    features = json.loads(row["features_json"])
+                    label = int(row["label"])
+                    net_return = float(row["net_return"])
+                    closed_ts = int(row["closed_ts"])
+                    if (not isinstance(features, list) or label not in (0, 1)
+                            or not all(isinstance(v, (int, float)) and __import__("math").isfinite(v)
+                                       for v in features)
+                            or not __import__("math").isfinite(net_return)):
+                        continue
+                    rows.append({"signal_id": row["signal_id"], "x": features,
+                                 "label": label, "net_return": net_return,
+                                 "closed_ts": closed_ts})
+                except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
+                    continue
+        finally:
+            con.close()
+    rows.sort(key=lambda item: (item["closed_ts"], item["signal_id"]))
+    # A signal belongs to exactly one shard, but guard against accidental duplicate IDs.
+    unique = {}
+    for row in rows:
+        unique[row["signal_id"]] = row
+    ordered = sorted(unique.values(), key=lambda item: (item["closed_ts"], item["signal_id"]))
+    return ordered[-max(1, int(limit)):]
