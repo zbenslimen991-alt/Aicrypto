@@ -4,7 +4,7 @@ from email.utils import format_datetime
 
 from aicrypto.news import (
     NEWS_SOURCES, ECONOMIC_SOURCES, _parse_feed,
-    analyze_sentiment, market_news_features,
+    analyze_sentiment, market_news_features, _parse_upcoming_calendar,
 )
 
 
@@ -30,6 +30,23 @@ class NewsPipelineTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["url"], "https://example.com/recent")
         self.assertEqual(rows[0]["sentiment"], "positive")
+
+    def test_upcoming_calendar_keeps_only_future_events_in_next_24_hours(self):
+        now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+        xml = b"""<weeklyevents>
+          <event><title>Manufacturing PMI</title><country>USD</country>
+            <date>11-29-2026</date><time>9:00AM</time><impact>High</impact>
+            <forecast>51.2</forecast><previous>50.8</previous></event>
+          <event><title>Already released</title><country>EUR</country>
+            <date>11-29-2026</date><time>6:00AM</time><impact>Medium</impact></event>
+          <event><title>Outside window</title><country>JPY</country>
+            <date>12-01-2026</date><time>9:00AM</time><impact>Low</impact></event>
+        </weeklyevents>"""
+        rows = _parse_upcoming_calendar(xml, now)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["title"], "Manufacturing PMI")
+        self.assertEqual(rows[0]["impact"], "high")
+        self.assertTrue(rows[0]["event_at"].endswith("+00:00"))
 
     def test_sentiment_and_model_context_vector_are_bounded(self):
         label, score = analyze_sentiment("Bitcoin adoption surge and ETF inflow")
