@@ -80,6 +80,45 @@ def _baseline_entry_tier(probability, cfg):
     return "STANDARD" if probability >= threshold else None
 
 
+def _training_schedule(prior_training, closed_count, has_champion=False, needs_report_refresh=False):
+    """Make the first Champion attempt observable and retry rejected candidates every 10 closes."""
+    prior_training = prior_training if isinstance(prior_training, dict) else {}
+    try:
+        last_count = int(prior_training.get("closed_samples_seen", prior_training.get("samples", 0)) or 0)
+    except (TypeError, ValueError, OverflowError):
+        last_count = 0
+    delta = max(0, int(closed_count) - last_count)
+    first_attempt_missing = (
+        int(closed_count) > 0 and not has_champion
+        and not bool(prior_training.get("first_champion_attempted", False))
+    )
+    if needs_report_refresh:
+        reason = "training_report_refresh"
+    elif first_attempt_missing:
+        reason = "first_champion_attempt"
+    elif delta >= 10:
+        reason = "ten_new_closed_signals"
+    else:
+        reason = "waiting_for_new_closed_signals"
+    due = bool(needs_report_refresh or first_attempt_missing or delta >= 10)
+    if int(closed_count) <= 0 and not has_champion:
+        status = "waiting_for_first_closed_signal"
+    elif due:
+        status = "training_due"
+    elif has_champion:
+        status = "champion_active_waiting_for_batch"
+    else:
+        status = "waiting_for_10_new_closed_signals"
+    return {
+        "training_due": due, "status": status, "reason": reason,
+        "closed_samples_seen": int(closed_count),
+        "last_training_closed_count": last_count,
+        "new_closed_since_last_training": delta,
+        "new_signals_until_retry": max(0, 10 - delta),
+        "has_champion": bool(has_champion),
+    }
+
+
 def _build_model_trade_plan(candles, timeframe, candidate_strategies, closed_samples, regime, features=None, policy=None):
     """Select a strategy from realized historical outcomes and derive volatility-aware levels."""
     if not candles:
@@ -337,24 +376,51 @@ def run_cycle(state):
     closed_samples_seen = len(state.get("closed_samples", []))
     last_training_closed_count = int(prior_training.get(
         "closed_samples_seen", prior_training.get("samples", 0)) or 0)
-    training_due = (
-        needs_training_report_refresh
-        or closed_samples_seen - last_training_closed_count >= 10
+    training_schedule = _training_schedule(
+        prior_training, closed_samples_seen,
+        has_champion=bool(state.get("model_artifact") and model_connected),
+        needs_report_refresh=needs_training_report_refresh
     )
-    if training_due:
+    state["model_training_status"] = {
+        **training_schedule,
+        "last_attempt_at": prior_training.get("trained_at"),
+        "last_reason": prior_training.get("reason"),
+        "last_reason_detail": prior_training.get("reason_detail")
+    }
+    if training_schedule["training_due"]:
+        log.info(
+            "MODEL_TRAINING_START status=%s reason=%s closed=%s previous=%s new_closed=%s",
+            training_schedule["status"], training_schedule["reason"],
+            closed_samples_seen, training_schedule["last_training_closed_count"],
+            training_schedule["new_closed_since_last_training"]
+        )
         tournament = ModelTournament(
             len(registry) + len(news_features), layers=cfg.model_layers,
             width=cfg.model_width, learning_rate=cfg.learning_rate,
             feature_names=feature_names
         )
-        report, artifact = tournament.run(
-            state["closed_samples"], previous=state.get("model_artifact", {})
-        )
+        try:
+            report, artifact = tournament.run(
+                state["closed_samples"], previous=state.get("model_artifact", {})
+            )
+        except Exception as exc:
+            log.exception("MODEL_TRAINING_FAILED: %s", exc)
+            report, artifact = {
+                "accepted": False, "reason": "training_exception",
+                "reason_detail": "تعذر إكمال التدريب بسبب خطأ تقني: " + str(exc)[:500],
+                "rejection_reasons": [{"code": "training_exception", "message": str(exc)[:500]}],
+                "samples": 0, "data_quality": {}
+            }, {}
+        training_stamp = datetime.now(timezone.utc).isoformat()
         state["model_training"] = {
-            **report,
-            "trained_at": datetime.now(timezone.utc).isoformat(),
+            **report, "trained_at": training_stamp,
             "feature_count": len(registry) + len(news_features),
-            "closed_samples_seen": closed_samples_seen
+            "closed_samples_seen": closed_samples_seen,
+            "first_champion_attempted": bool(
+                prior_training.get("first_champion_attempted", False)
+                or not training_schedule["has_champion"]
+            ),
+            "attempt_status": "accepted" if report.get("accepted") else "rejected"
         }
         if report.get("accepted"):
             state["model_artifact"] = artifact
@@ -369,6 +435,23 @@ def run_cycle(state):
             }
         elif not state.get("model_artifact") and not model_connected:
             state["model_connected"] = False
+        state["model_training_status"] = {
+            **training_schedule,
+            "status": "champion_accepted" if report.get("accepted") else "candidate_rejected",
+            "last_attempt_at": training_stamp,
+            "last_reason": report.get("reason"),
+            "last_reason_detail": report.get("reason_detail"),
+            "new_signals_until_retry": 10
+        }
+        log.info(
+            "MODEL_TRAINING_RESULT accepted=%s selected=%s samples=%s train=%s tune=%s test=%s auc=%s avg_return=%s profit_factor=%s reason=%s detail=%s",
+            bool(report.get("accepted")), report.get("selected_model"),
+            report.get("samples"), report.get("train_samples"),
+            report.get("tune_samples"), report.get("test_samples"),
+            report.get("auc"), (report.get("test") or {}).get("average_return"),
+            (report.get("test") or {}).get("profit_factor"),
+            report.get("reason"), report.get("reason_detail")
+        )
 
     training_record=state.get("model_training",{})
     trained_at=training_record.get("trained_at")
