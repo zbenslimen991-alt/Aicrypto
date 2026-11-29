@@ -5,7 +5,7 @@ from datetime import datetime,timezone
 from config import SETTINGS
 from .okx import OKXClient
 from .features import build_registry,vectorize,mutate_candidates
-from .patterns import detect_patterns
+from .patterns import detect_patterns,detect_entry_patterns
 from .paper import create_signal,update_signal
 from .news import fetch_and_analyze,market_news_adjustment
 from .model import DeepSignalModel
@@ -71,7 +71,8 @@ def run_cycle(state):
             if key not in open_keys and score>=cfg.min_signal_score and active<cfg.max_open_signals:
                 signal=create_signal(symbol,tf,candles[-1],score,vector,
                     spread_pct=quality.get("top_of_book_spread_pct") or 0.0)
-                signal["strategy_tags"]=sorted({str(pat.get("name")) for pat in pattern_hits if pat.get("name")}) or ["NO_PATTERN"]
+                entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
+                signal["strategy_tags"]=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")}) or ["NO_PATTERN"]
                 signal["market_regime"]=current_regime.get("regime","unknown")
                 signal["feature_schema_hash"]=feature_schema_hash
                 signal["signal_quality"]=quality
