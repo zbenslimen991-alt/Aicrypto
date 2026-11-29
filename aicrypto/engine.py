@@ -10,6 +10,7 @@ from .paper import create_signal,update_signal
 from .news import fetch_and_analyze,market_news_adjustment
 from .model import DeepSignalModel
 from .training import ModelTournament
+from .decision_policy import train_decision_policy,select_strategy,predict_levels
 from .strategy_lab import backtest_pattern_strategies
 from .intelligence import (validate_mutations,build_ai_intelligence,market_correlations,market_regime,
                             market_memory,signal_quality,portfolio_risk_monitor)
@@ -61,7 +62,7 @@ def _model_entry_tier(probability, artifact, quality, cfg):
     return "STANDARD" if probability >= threshold else None
 
 
-def _build_model_trade_plan(candles, timeframe, candidate_strategies, closed_samples, regime):
+def _build_model_trade_plan(candles, timeframe, candidate_strategies, closed_samples, regime, features=None, policy=None):
     """Select a strategy from realized historical outcomes and derive volatility-aware levels."""
     if len(candles) < 20:
         return None
@@ -80,42 +81,25 @@ def _build_model_trade_plan(candles, timeframe, candidate_strategies, closed_sam
     if not candidates:
         candidates = (["TREND_FOLLOW", "PULLBACK"] if regime in ("bullish_trend", "uptrend")
                       else ["BREAKOUT", "RANGE_BOUNCE"])
-    stats = {}
-    for name in candidates:
-        rows = [x for x in (closed_samples or []) if name in (x.get("strategy_tags") or [])
-                and x.get("timeframe") == timeframe
-                and (not x.get("market_regime") or x.get("market_regime") == regime)]
-        if len(rows) < 8:
-            continue
-        returns = [float(x.get("net_return", 0.0)) for x in rows if math.isfinite(float(x.get("net_return", 0.0)))]
-        if len(returns) < 8:
-            continue
-        wins = [x for x in returns if x > 0]
-        losses = [-x for x in returns if x < 0]
-        pf = sum(wins) / max(sum(losses), 1e-12)
-        expectancy = float(np.mean(returns))
-        if expectancy > 0 and pf > 1.0:
-            stats[name] = {"trades": len(returns), "expectancy": expectancy, "profit_factor": pf}
-    if stats:
-        selected = max(stats, key=lambda name: (stats[name]["expectancy"], stats[name]["profit_factor"], stats[name]["trades"]))
-        source = "historical_strategy_selection"
+    feature_vector = np.asarray(features if features is not None else [], dtype=np.float32)
+    selected, source, strategy_stats = select_strategy(
+        candidates, feature_vector, policy or {}, closed_samples, timeframe, regime
+    )
+    if features is None:
+        # Backward-compatible deterministic ATR plan for direct callers/tests.
+        risk_distance = max(atr * (1.2 if regime in ("high_volatility", "volatile", "uncertain") else 1.5), close * 0.003)
+        rr = 1.8 if regime in ("high_volatility", "volatile", "uncertain") else 2.0
+        zone_width = atr * 0.15
+        levels = {"entry": close, "entry_zone_low": max(0.0, close-zone_width),
+                  "entry_zone_high": close+zone_width, "entry_preferred": close,
+                  "atr": atr, "stop_loss": close-risk_distance,
+                  "take_profit": close+risk_distance*rr, "risk_reward": rr,
+                  "risk_pct": risk_distance/close, "plan_source": "atr_fallback"}
     else:
-        selected = candidates[0]
-        source = "regime_fallback"
-    risk_distance = max(atr * 1.5, close * 0.003)
-    rr = 2.0
-    if regime in ("high_volatility", "volatile", "uncertain"):
-        risk_distance = max(atr * 1.2, close * 0.003)
-        rr = 1.8
-    stop = close - risk_distance
-    target = close + risk_distance * rr
-    zone_width = atr * 0.15
+        levels = predict_levels(feature_vector, close, atr, policy or {}, regime)
     return {
-        "strategy": selected, "strategy_source": source, "strategy_stats": stats.get(selected),
-        "entry": close, "entry_zone_low": max(0.0, close-zone_width),
-        "entry_zone_high": close+zone_width, "entry_preferred": close,
-        "atr": atr, "stop_loss": stop, "take_profit": target,
-        "risk_reward": rr, "risk_pct": risk_distance/close
+        "strategy": selected, "strategy_source": source, "strategy_stats": strategy_stats,
+        **levels
     }
 
 
@@ -217,7 +201,8 @@ def run_cycle(state):
                 candidate_strategies=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")})
                 trade_plan=_build_model_trade_plan(
                     candles,tf,candidate_strategies,state.get("closed_samples",[]),
-                    current_regime.get("regime","unknown")
+                    current_regime.get("regime","unknown"), features=vector,
+                    policy=state.get("decision_policy",{})
                 )
                 if not trade_plan:
                     continue
@@ -232,6 +217,10 @@ def run_cycle(state):
                 signal["atr_at_entry"]=trade_plan["atr"]
                 signal["risk_reward"]=trade_plan["risk_reward"]
                 signal["risk_pct"]=trade_plan["risk_pct"]
+                signal["plan_source"]=trade_plan.get("plan_source","atr_fallback")
+                signal["predicted_favorable_pct"]=trade_plan.get("predicted_favorable_pct")
+                signal["predicted_adverse_pct"]=trade_plan.get("predicted_adverse_pct")
+                signal["predicted_pullback_pct"]=trade_plan.get("predicted_pullback_pct")
                 signal["strategy_selected"]=trade_plan["strategy"]
                 signal["strategy_selection_source"]=trade_plan["strategy_source"]
                 signal["strategy_selection_stats"]=trade_plan["strategy_stats"]
@@ -260,6 +249,10 @@ def run_cycle(state):
     closed.extend(_advance_signals_on_5m(state["signals"], market, cfg))
     state.setdefault("closed_samples",[]).extend(closed)
     state["closed_samples"]=state["closed_samples"][-10000:]
+    # Separate supervised heads: expected strategy return + future price excursions.
+    if closed or not state.get("decision_policy"):
+        state["decision_policy"]=train_decision_policy(state["closed_samples"])
+        state["decision_policy"]["trained_at"]=datetime.now(timezone.utc).isoformat()
 
     # Run a chronological model tournament after new closed signals arrive.
     # The newest 20% remains untouched until the final test report is produced.
@@ -350,6 +343,14 @@ def run_cycle(state):
     state["ai_intelligence"]["portfolio_risk"]=portfolio_risk_monitor(state.get("signals",[]),state["ai_intelligence"]["market_correlations"])
     state["ai_intelligence"]["market_regime"]=current_regime
     state["ai_intelligence"]["strategy_lab"]=strategy_lab_report
+    state["ai_intelligence"]["decision_policy"]={
+        "version":(state.get("decision_policy") or {}).get("version",1),
+        "trained_samples":(state.get("decision_policy") or {}).get("trained_samples",0),
+        "strategy_heads":(state.get("decision_policy") or {}).get("strategy_heads",0),
+        "level_model_samples":((state.get("decision_policy") or {}).get("levels") or {}).get("samples",0),
+        "trained_at":(state.get("decision_policy") or {}).get("trained_at"),
+        "status":"supervised" if (state.get("decision_policy") or {}).get("levels") else "learning_from_closed_signals"
+    }
     state["ai_intelligence"]["signal_quality_watchlist"]=sorted(quality_watchlist,key=lambda row:row["score"],reverse=True)[:100]
     state["stats"].update({"cycles":state["stats"].get("cycles",0)+1,"symbols_seen":len(symbols),
       "streams_seen":sum(len(v) for v in market.values()),"errors":len(errors),
