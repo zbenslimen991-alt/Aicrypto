@@ -115,10 +115,10 @@ def export_dashboard(db_path, output_path, state):
       },
       "future_developments":state.get("future_developments",[
         {"title":"Connexion effective du réseau profond 50 couches","status":"Connecté" if state.get("model_connected") else "En attente de 30 signaux clôturés"},
-        {"title":"Validation Walk-Forward des mutations génétiques","status":"À développer"},
+        {"title":"Validation Walk-Forward des mutations génétiques","status":"Intégrée — candidates non promues automatiquement"},
         {"title":"100 sources d’actualités + 10 sources macro et analyse du sentiment","status":"Intégré"},
-        {"title":"Évaluation statistique des nouveaux motifs","status":"À développer"},
-        {"title":"Historique de performance par stratégie et timeframe","status":"À développer"}
+        {"title":"Évaluation statistique des nouveaux motifs","status":"En attente de labels de stratégie fiables"},
+        {"title":"Historique de performance par stratégie et timeframe","status":"Attribution de stratégie à intégrer avant classement"}
       ]),
       "database":{"engine":"SQLite","shards":snapshot["shards"],"max_shard_mb":90,
                   "events":snapshot["events"],"learning_samples":samples,"public_endpoint":"data.json"}
