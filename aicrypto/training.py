@@ -4,6 +4,7 @@ import hashlib
 import pickle
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score, brier_score_loss
 
 
@@ -44,6 +45,35 @@ def _metrics(y, p, returns, threshold):
         "profit_factor": _pf(selected) if len(selected) else 0.0,
         "win_rate": float((selected > 0).mean()) if len(selected) else None,
     }
+
+def _platt_calibrate(raw_calibration, labels, raw_evaluation, raw_test):
+    """Fit calibration on the first tune slice; evaluate thresholds on a separate tune slice."""
+    raw_calibration = np.asarray(raw_calibration, dtype=float).reshape(-1, 1)
+    labels = np.asarray(labels, dtype=int)
+    raw_evaluation = np.asarray(raw_evaluation, dtype=float)
+    raw_test = np.asarray(raw_test, dtype=float)
+    if len(labels) < 20 or len(np.unique(labels)) < 2:
+        return raw_evaluation, raw_test, {"method": "identity", "status": "insufficient_calibration_data"}
+    calibrator = LogisticRegression(C=1.0, solver="lbfgs", random_state=17)
+    calibrator.fit(raw_calibration, labels)
+    evaluation = calibrator.predict_proba(raw_evaluation.reshape(-1, 1))[:, 1]
+    test = calibrator.predict_proba(raw_test.reshape(-1, 1))[:, 1]
+    return evaluation, test, {
+        "method": "platt_logistic",
+        "status": "fitted",
+        "coefficient": float(calibrator.coef_[0][0]),
+        "intercept": float(calibrator.intercept_[0]),
+        "calibration_samples": int(len(labels))
+    }
+
+
+def _apply_calibration(probability, calibration):
+    values = np.asarray(probability, dtype=float)
+    if not calibration or calibration.get("method") != "platt_logistic":
+        return values
+    logits = np.clip(float(calibration["coefficient"]) * values
+                     + float(calibration["intercept"]), -30.0, 30.0)
+    return 1.0 / (1.0 + np.exp(-logits))
 
 def _best_threshold(y, p, returns):
     best = None
@@ -181,32 +211,51 @@ class ModelTournament:
         pn_tu = np.asarray([nn.predict(x) for x in Xtu])
         pn_te = np.asarray([nn.predict(x) for x in Xte])
 
-        candidates = {"gbm": pg_tu, "nn": pn_tu}
+        candidates = {"gbm": (pg_tu, pg_te), "nn": (pn_tu, pn_te)}
+        calibration_count = len(ytu) // 2
+        calibration_y = ytu[:calibration_count]
+        selection_y = ytu[calibration_count:]
+        selection_returns = rtu[calibration_count:]
         best_name, best_threshold, best_score = None, .5, -float("inf")
         best_tune_metrics = None
         best_ensemble_weight = 0.0
-        for name, pred in candidates.items():
-            threshold = _best_threshold(ytu, pred, rtu)
-            m = _metrics(ytu, pred, rtu, threshold)
-            score = (m["average_return"] if m["average_return"] is not None else -1.0)
-            if m["trades"] >= 5 and score > best_score:
+        best_calibration = {"method": "identity", "status": "insufficient_calibration_data"}
+        best_test_prediction = None
+
+        def evaluate_candidate(raw_tune, raw_test):
+            calibrated_tune, calibrated_test, calibration = _platt_calibrate(
+                raw_tune[:calibration_count], calibration_y,
+                raw_tune[calibration_count:], raw_test
+            )
+            threshold = _best_threshold(selection_y, calibrated_tune, selection_returns)
+            metrics = _metrics(selection_y, calibrated_tune, selection_returns, threshold)
+            return threshold, metrics, calibrated_test, calibration
+
+        for name, (raw_tune, raw_test) in candidates.items():
+            threshold, metrics, calibrated_test, calibration = evaluate_candidate(raw_tune, raw_test)
+            score = metrics["average_return"] if metrics["average_return"] is not None else -1.0
+            if metrics["trades"] >= 5 and score > best_score:
                 best_name, best_threshold, best_score = name, threshold, score
-                best_tune_metrics = m
+                best_tune_metrics, best_calibration = metrics, calibration
+                best_test_prediction = calibrated_test
                 best_ensemble_weight = 1.0 if name == "gbm" else 0.0
-        # Try blended probabilities on tune only; no test-driven weight selection.
+
+        # Blend weights are also selected on the second, non-calibration tune slice.
         for weight in (0.25, 0.50, 0.75):
-            pred = weight * pg_tu + (1-weight) * pn_tu
-            threshold = _best_threshold(ytu, pred, rtu)
-            m = _metrics(ytu, pred, rtu, threshold)
-            score = m["average_return"] if m["average_return"] is not None else -1.0
-            if m["trades"] >= 5 and score > best_score:
+            raw_tune = weight * pg_tu + (1-weight) * pn_tu
+            raw_test = weight * pg_te + (1-weight) * pn_te
+            threshold, metrics, calibrated_test, calibration = evaluate_candidate(raw_tune, raw_test)
+            score = metrics["average_return"] if metrics["average_return"] is not None else -1.0
+            if metrics["trades"] >= 5 and score > best_score:
                 best_name, best_threshold, best_score = "ens", threshold, score
-                best_tune_metrics, best_ensemble_weight = m, weight
+                best_tune_metrics, best_calibration = metrics, calibration
+                best_test_prediction = calibrated_test
+                best_ensemble_weight = weight
 
         if best_name is None:
             best_name, best_threshold, best_ensemble_weight = "gbm", .5, 1.0
-        test_pred = (pg_te if best_name == "gbm" else pn_te if best_name == "nn"
-                     else best_ensemble_weight * pg_te + (1-best_ensemble_weight) * pn_te)
+            _, _, best_test_prediction, best_calibration = evaluate_candidate(pg_tu, pg_te)
+        test_pred = np.asarray(best_test_prediction, dtype=float)
         test_metrics = _metrics(yte, test_pred, rte, best_threshold)
 
         # Post-hoc permutation explanation on the untouched test partition.
@@ -261,6 +310,7 @@ class ModelTournament:
             "test_samples": len(test), "auc": aucs, "gate_auc": gate_auc,
             "selected_model": best_name, "ensemble_gbm_weight": best_ensemble_weight,
             "tune": best_tune_metrics, "test": test_metrics,
+            "calibration": {**best_calibration, "selection_samples": int(len(selection_y))},
             "class_balance": {
                 "train": float(ytr.mean()), "tune": float(ytu.mean()),
                 "test": float(yte.mean())
@@ -280,7 +330,7 @@ class ModelTournament:
             "ensemble_gbm_weight": best_ensemble_weight,
             "gbm_pickle": base64.b64encode(pickle.dumps(gbm, protocol=4)).decode("ascii"),
             "nn_state": nn.state_dict(),
-            "input_size": self.input_size
+            "input_size": self.input_size, "calibration": best_calibration
         }
         return report, artifact
 
@@ -300,4 +350,7 @@ class ModelTournament:
             gbm_p = float(gbm.predict_proba(np.asarray(x, dtype=np.float32).reshape(1, -1))[0, 1])
             return gbm_p if name == "gbm" else weight * gbm_p + (1-weight) * nn_p
         except Exception:
-            return nn_p
+            raw_probability = nn_p
+        else:
+            raw_probability = gbm_p if name == "gbm" else weight * gbm_p + (1-weight) * nn_p
+        return float(_apply_calibration(raw_probability, artifact.get("calibration", {})))
