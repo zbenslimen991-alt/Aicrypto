@@ -20,6 +20,11 @@ from .intelligence import (validate_mutations,build_ai_intelligence,market_corre
 log=logging.getLogger(__name__)
 
 
+def _open_signal_symbols(signals):
+    """Return assets that already have an OPEN signal, ignoring timeframe."""
+    return {s.get("symbol") for s in signals if s.get("status") == "OPEN" and s.get("symbol")}
+
+
 def _quality_entry_tier(quality, score, cfg):
     """Return STANDARD/CAUTIOUS only when all hard execution gates remain safe."""
     decision = quality.get("decision")
@@ -165,7 +170,7 @@ def run_cycle(state):
     state["model_connected"]=model_connected
     closed=[];quality_watchlist=[]
     # Enforce one active signal per asset, regardless of timeframe.
-    open_symbols={s["symbol"] for s in state["signals"] if s["status"]=="OPEN"}
+    open_symbols=_open_signal_symbols(state["signals"])
     for symbol,frames in market.items():
         for tf,candles in frames.items():
             if len(candles)<30:continue
