@@ -13,11 +13,11 @@ class TournamentTests(unittest.TestCase):
             label = int(x[0] + .25*x[1] > 0)
             ret = .012 if label else -.009
             rows.append({"x": x.tolist(), "label": label, "net_return": ret,
-                         "signal_id": str(i), "entry_ts": (i+1)*1000, "closed_ts": (i+1)*1000+100})
+                         "signal_id": str(i), "entry_ts": (i+1)*3_600_000, "closed_ts": (i+1)*3_600_000+100})
         report, artifact = ModelTournament(8, layers=2, width=4).run(rows)
         self.assertEqual(report["validation"], "purged_chronological_60_20_20")
-        self.assertEqual(report["train_samples"], 166)
-        self.assertEqual(report["tune_samples"], 45)
+        self.assertEqual(report["train_samples"], 176)
+        self.assertEqual(report["tune_samples"], 56)
         self.assertEqual(report["test_samples"], 60)
         self.assertIn("gbm", report["auc"])
         self.assertIn("nn", report["auc"])
@@ -53,8 +53,8 @@ class TournamentTests(unittest.TestCase):
             label = i % 2
             rows.append({"x": x.tolist(), "label": label,
                          "net_return": .01 if label else -.008,
-                         "signal_id": str(i), "entry_ts": (i + 1) * 1000,
-                         "closed_ts": (i + 1) * 1000 + 2500})
+                         "signal_id": str(i), "entry_ts": (i + 1) * 3_600_000,
+                         "closed_ts": (i + 1) * 3_600_000 + 9_000_000})
         report, _ = ModelTournament(6, layers=2, width=4).run(rows)
         self.assertEqual(report["data_quality"]["purging"], "entry_close_overlap_purge")
         self.assertGreater(report["data_quality"]["purged_train_samples"], 0)
@@ -71,11 +71,11 @@ class TournamentTests(unittest.TestCase):
         # The old fixed midpoint leaves too few calibration rows after purge.
         rows = []
         for i in range(60):
-            entry = (i + 1) * 1000
+            entry = (i + 1) * 3_600_000
             label = i % 2
             # The first 25 rows have short outcomes; the rest overlap the
             # earliest selection entries and must be purged from calibration.
-            close = entry + (100 if i < 25 else 50000)
+            close = entry + (100_000 if i < 25 else 50 * 3_600_000)
             rows.append(([float(i)], label, .01 if label else -.01, entry, close))
         raw, calibration, selection, indices, report = _split_calibration_selection(rows)
         self.assertGreaterEqual(len(calibration), 20)
@@ -92,7 +92,7 @@ class TournamentTests(unittest.TestCase):
         for i in range(300):
             x = rng.normal(size=6).astype(float)
             label = int(x[0] > 0)
-            entry = (i + 1) * 1000
+            entry = (i + 1) * 3_600_000
             rows.append({
                 "x": x.tolist(), "label": label,
                 "net_return": .012 if label else -.009,
@@ -101,7 +101,7 @@ class TournamentTests(unittest.TestCase):
             })
         report, _ = ModelTournament(6, layers=2, width=4).run(rows)
         dq = report["data_quality"]
-        self.assertEqual(dq["temporal_gap_seconds"], 4 * 60 * 60)
+        self.assertEqual(dq["temporal_gap_ms"], 4 * 60 * 60 * 1000)
         boundaries = dq["time_boundaries"]
         self.assertGreaterEqual(boundaries["tune_start"] - boundaries["train_end_close"], 4 * 60 * 60)
         self.assertGreaterEqual(boundaries["test_start"] - boundaries["selection_end_close"], 4 * 60 * 60)
@@ -121,7 +121,7 @@ class TournamentTests(unittest.TestCase):
     def test_empty_purged_validation_partition_returns_without_crashing(self):
         rows = []
         for i in range(10):
-            entry_ts = (i + 1) * 1000
+            entry_ts = (i + 1) * 3_600_000
             # Preserve both training classes, but purge every tune sample
             # because its outcome overlaps the start of the test partition.
             closed_ts = entry_ts + (1 if i < 6 else 100000)
@@ -142,7 +142,7 @@ class TournamentTests(unittest.TestCase):
     def test_small_dataset_is_not_blocked_by_arbitrary_100_sample_floor(self):
         rows = [{"x": [float(i), 1.0], "label": i % 2,
                  "net_return": .01 if i % 2 else -.008, "signal_id": str(i),
-                 "entry_ts": (i+1)*1000, "closed_ts": (i+1)*1000+100}
+                 "entry_ts": (i+1)*3_600_000, "closed_ts": (i+1)*3_600_000+100}
                 for i in range(40)]
         report, artifact = ModelTournament(2, layers=2, width=3).run(rows)
         self.assertNotEqual(report.get("reason"), "need_at_least_100_valid_closed_signals")
