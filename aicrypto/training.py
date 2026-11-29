@@ -221,6 +221,13 @@ class ModelTournament:
         if len(train) < 2 or len(set(x[1] for x in train)) < 2:
             return {"accepted": False, "reason": "training_partition_needs_both_classes",
                     "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
+        # A candidate cannot be calibrated or validated when chronological
+        # splitting/purging leaves either holdout partition empty. Keep the
+        # previous Champion and let the baseline signal engine continue.
+        if not tune or not test:
+            return {"accepted": False, "reason": "insufficient_validation_partitions",
+                    "samples": n, "data_quality": data_quality,
+                    "model_config": model_config}, previous or {}
         Xtr = np.stack([x[0] for x in train]); ytr = np.asarray([x[1] for x in train])
         Xtu = np.stack([x[0] for x in tune]); ytu = np.asarray([x[1] for x in tune])
         Xte = np.stack([x[0] for x in test]); yte = np.asarray([x[1] for x in test])
