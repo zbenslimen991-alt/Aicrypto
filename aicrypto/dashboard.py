@@ -56,6 +56,7 @@ def export_dashboard(db_path, output_path, state):
         "signals_open":counts.get("OPEN",0),"signals_closed":closed_count,
         "win_rate":(snapshot["wins"]/closed_count if closed_count else None),
         "average_return":_safe_float(snapshot["average_return"]) if snapshot["average_return"] is not None else None,
+        "total_return":_safe_float(snapshot["return_sum"]),
         "last_cycle_utc":stats.get("last_cycle_utc"),"api_errors":stats.get("errors",0)
       },
       "open_signals":opened,"closed_signals":closed,
