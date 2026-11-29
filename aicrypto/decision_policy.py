@@ -16,7 +16,15 @@ def _valid_rows(samples):
                 rows.append((row,x,ret))
         except (KeyError,TypeError,ValueError,OverflowError):
             continue
-    return rows
+    # Old feature-schema samples can coexist in persisted history. Train each
+    # head only on the dominant vector width to prevent ragged-array failures.
+    if not rows:
+        return []
+    widths={}
+    for _,x,_ in rows:
+        widths[len(x)]=widths.get(len(x),0)+1
+    expected=max(widths,key=widths.get)
+    return [item for item in rows if len(item[1])==expected]
 
 def train_decision_policy(samples):
     """Fit expected-return strategy heads and excursion/entry-pullback regression."""
