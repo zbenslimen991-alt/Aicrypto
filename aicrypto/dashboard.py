@@ -86,6 +86,8 @@ def export_dashboard(db_path, output_path, state):
         "cycles":stats.get("cycles",0),"symbols_seen":stats.get("symbols_seen",0),
         "streams_seen":stats.get("streams_seen",0),"signals_total":snapshot["total"],
         "signals_open":counts.get("OPEN",0),"signals_closed":closed_count,
+        "winning_signals":int(snapshot.get("wins",0)),
+        "losing_signals":max(0,closed_count-int(snapshot.get("wins",0))),
         "win_rate":(snapshot["wins"]/closed_count if closed_count else None),
         "average_return":_safe_float(snapshot["average_return"]) if snapshot["average_return"] is not None else None,
         "total_return":_safe_float(snapshot["return_sum"]),
