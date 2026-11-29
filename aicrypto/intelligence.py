@@ -210,12 +210,6 @@ def validate_mutations(registry, candidates, samples, min_samples=150, expected_
     invalid_samples=0
     for row in schema_rows:
         signal_id=row.get("signal_id")
-        if signal_id is not None:
-            key=str(signal_id)
-            if key in seen:
-                duplicate_samples+=1
-                continue
-            seen.add(key)
         try:
             label_value=row.get("label")
             if label_value not in (0,1,False,True):
@@ -240,6 +234,12 @@ def validate_mutations(registry, candidates, samples, min_samples=150, expected_
                    "closed_ts":closed_ts}
             if entry_ts is not None:
                 clean["entry_ts"]=entry_ts
+            if signal_id is not None:
+                key=str(signal_id)
+                if key in seen:
+                    duplicate_samples+=1
+                    continue
+                seen.add(key)
             rows.append(clean)
         except (TypeError,ValueError,OverflowError):
             invalid_samples+=1
