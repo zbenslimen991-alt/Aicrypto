@@ -47,7 +47,9 @@ class DashboardTests(unittest.TestCase):
             initialize(db)
             base={"symbol":"BTC-USDT","timeframe":"5m","created_ts":100,"last_processed_ts":200,
                   "entry":100.0,"tp":103.0,"sl":98.0,"initial_sl":98.0,"score":0.8,"features":[0.1]}
-            opened={**base,"id":"open-1","status":"OPEN"}
+            opened={**base,"id":"open-1","status":"OPEN","tp_min_net_pct":0.04,
+                    "tp_net_target_pct":0.043,"trailing_progress_net_pct":0.015,
+                    "trailing_progress_ratio":0.35,"trailing_locked_net_pct":0.01}
             closed={**base,"id":"closed-1","status":"CLOSED","closed_ts":200,
                     "exit_price":102.0,"exit_reason":"TAKE_PROFIT","net_return":0.018,"label":1}
             persist_signals(db,[opened,closed])
@@ -58,5 +60,8 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(disk["closed_signals"][0]["id"],"closed-1")
             self.assertEqual(data["overview"]["signals_open"],1)
             self.assertEqual(data["overview"]["signals_closed"],1)
+            self.assertEqual(data["open_signals"][0]["tp_min_net_pct"],0.04)
+            self.assertEqual(data["open_signals"][0]["trailing_progress_ratio"],0.35)
+            self.assertEqual(data["open_signals"][0]["trailing_locked_net_pct"],0.01)
 
 if __name__=="__main__":unittest.main()
