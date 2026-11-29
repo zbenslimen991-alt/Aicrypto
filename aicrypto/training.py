@@ -18,7 +18,8 @@ def _pf(returns):
     gains = float(r[r > 0].sum())
     losses = float(-r[r < 0].sum())
     if losses == 0:
-        return float("inf") if gains > 0 else 0.0
+        # Keep reports valid JSON (allow_nan=False); 999 means no observed losses.
+        return 999.0 if gains > 0 else 0.0
     return gains / losses
 
 
@@ -76,8 +77,24 @@ class ModelTournament:
                 "training_data": "closed_signals_only"
             }
         }
+        # Sort by actual close timestamp before any split. Legacy rows without timestamps
+        # retain their stored order; canonical SQLite rows always carry closed_ts.
+        source_rows = list(samples or [])
+        has_timestamps = bool(source_rows) and all(
+            isinstance(row, dict) and row.get("closed_ts") is not None for row in source_rows
+        )
+        if has_timestamps:
+            source_rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
+        seen_ids = set()
+        duplicate_ids = 0
         clean = []
-        for row in samples:
+        for row in source_rows:
+            sid = row.get("signal_id") if isinstance(row, dict) else None
+            if sid is not None:
+                if sid in seen_ids:
+                    duplicate_ids += 1
+                    continue
+                seen_ids.add(sid)
             try:
                 x = np.asarray(row["x"], dtype=np.float32).reshape(-1)
                 y = int(row["label"])
@@ -90,16 +107,19 @@ class ModelTournament:
             except (KeyError, TypeError, ValueError, OverflowError):
                 continue
         n = len(clean)
+        data_quality = {"input_samples": len(source_rows), "valid_samples": n,
+                        "duplicate_signal_ids": duplicate_ids,
+                        "chronological_order": "closed_ts_ascending" if has_timestamps else "legacy_input_order"}
         if n < 100 or len({x[1] for x in clean}) < 2:
             return {"accepted": False, "reason": "need_at_least_100_valid_closed_signals",
-                    "samples": n, "model_config": model_config}, previous or {}
+                    "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
 
         # Strict chronological 60/20/20; never shuffle before splitting.
         a, b = int(n * .60), int(n * .80)
         train, tune, test = clean[:a], clean[a:b], clean[b:]
         if min(len(set(x[1] for x in part)) for part in (train, tune, test)) < 2:
             return {"accepted": False, "reason": "each_time_split_needs_both_classes",
-                    "samples": n, "model_config": model_config}, previous or {}
+                    "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
         Xtr = np.stack([x[0] for x in train]); ytr = np.asarray([x[1] for x in train])
         Xtu = np.stack([x[0] for x in tune]); ytu = np.asarray([x[1] for x in tune])
         Xte = np.stack([x[0] for x in test]); yte = np.asarray([x[1] for x in test])
@@ -161,7 +181,7 @@ class ModelTournament:
                     and test_metrics["profit_factor"] > 1.05
                     and (test_metrics["auc"] or 0) > .52)
         report = {
-            "samples": n, "train_samples": len(train), "tune_samples": len(tune),
+            "samples": n, "data_quality": data_quality, "train_samples": len(train), "tune_samples": len(tune),
             "test_samples": len(test), "auc": aucs, "gate_auc": gate_auc,
             "selected_model": best_name, "ensemble_gbm_weight": best_ensemble_weight,
             "tune": best_tune_metrics, "test": test_metrics,
