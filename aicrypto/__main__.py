@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 from config import SETTINGS
 from .state import load_state,save_state
-from .database import initialize,persist_signals,get_signal_counts
+from .database import initialize,persist_signals,get_signal_counts,get_learning_samples
 from .engine import run_cycle
 from .dashboard import export_dashboard
 
@@ -13,6 +13,11 @@ def main():
     db_path=SETTINGS.state_dir/"aicrypto.sqlite"
     initialize(db_path)
     state=load_state(path,SETTINGS.initial_equity)
+    # SQLite is the canonical, all-shard source for closed learning samples.
+    # Keep the JSON copy only as a backwards-compatible fallback for older installations.
+    durable_samples=get_learning_samples(db_path,limit=10000)
+    if durable_samples:
+        state["closed_samples"]=durable_samples
     state=run_cycle(state)
     # Only CLOSED signals are inserted into learning_samples.
     persist_signals(db_path,state.get("signals",[]))
