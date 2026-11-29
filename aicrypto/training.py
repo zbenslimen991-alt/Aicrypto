@@ -52,8 +52,9 @@ def _best_threshold(y, p, returns):
 
 class ModelTournament:
     """Fit on oldest data, select on tune, report once on untouched newest test."""
-    def __init__(self, input_size, layers=50, width=16, learning_rate=.0002):
+    def __init__(self, input_size, layers=50, width=16, learning_rate=.0002, feature_names=None):
         self.input_size = int(input_size)
+        self.feature_names = list(feature_names or [])
         self.layers = int(layers)
         self.width = int(width)
         self.learning_rate = float(learning_rate)
@@ -169,6 +170,42 @@ class ModelTournament:
         test_pred = (pg_te if best_name == "gbm" else pn_te if best_name == "nn"
                      else best_ensemble_weight * pg_te + (1-best_ensemble_weight) * pn_te)
         test_metrics = _metrics(yte, test_pred, rte, best_threshold)
+
+        # Post-hoc permutation explanation on the untouched test partition.
+        # It is diagnostic only and never feeds back into model/threshold selection.
+        explainability = {"method": "permutation_auc_drop", "evaluation": "untouched_test",
+                          "status": "insufficient_test_data", "top_features": []}
+        baseline_auc = _auc(yte, test_pred)
+        if baseline_auc is not None and len(Xte) >= 10:
+            variance_order = np.argsort(np.var(Xtr, axis=0))[-min(20, Xtr.shape[1]):][::-1]
+            rng_explain = np.random.default_rng(91)
+            importance_rows = []
+            def selected_predict(matrix):
+                if best_name == "gbm":
+                    return gbm.predict_proba(matrix)[:, 1]
+                if best_name == "nn":
+                    return np.asarray([nn.predict(row) for row in matrix])
+                return (best_ensemble_weight * gbm.predict_proba(matrix)[:, 1]
+                        + (1-best_ensemble_weight) * np.asarray([nn.predict(row) for row in matrix]))
+            for feature_index in variance_order:
+                drops = []
+                for _ in range(2):
+                    permuted = Xte.copy()
+                    permuted[:, feature_index] = rng_explain.permutation(permuted[:, feature_index])
+                    permuted_auc = _auc(yte, selected_predict(permuted))
+                    if permuted_auc is not None:
+                        drops.append(float(baseline_auc - permuted_auc))
+                if drops:
+                    idx = int(feature_index)
+                    importance_rows.append({
+                        "index": idx,
+                        "feature": self.feature_names[idx] if idx < len(self.feature_names) else f"feature_{idx}",
+                        "mean_auc_drop": float(np.mean(drops))
+                    })
+            importance_rows.sort(key=lambda row: row["mean_auc_drop"], reverse=True)
+            explainability = {"method": "permutation_auc_drop", "evaluation": "untouched_test",
+                              "status": "available", "baseline_auc": baseline_auc,
+                              "top_features": importance_rows[:10]}
         aucs = {"gbm": _auc(yte, pg_te), "nn": _auc(yte, pn_te),
                 "ens": _auc(yte, .5*pg_te + .5*pn_te)}
         gate_auc = aucs.get(best_name) if best_name != "ens" else aucs["ens"]
@@ -193,6 +230,7 @@ class ModelTournament:
             "decision": "accepted" if accepted else "candidate_rejected_champion_preserved",
             "validation": "chronological_60_20_20",
             "model_config": model_config,
+            "explainability": explainability,
             "trained_at": None
         }
         if not accepted:
