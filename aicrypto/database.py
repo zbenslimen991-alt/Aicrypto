@@ -293,8 +293,12 @@ def get_signal_counts(path):
     return get_dashboard_snapshot(path)["counts"]
 
 
-def get_learning_samples(path, limit=10000):
-    """Read the newest closed-signal samples across every shard in true close-time order."""
+def get_learning_samples(path, limit=None):
+    """Read every unique closed-signal sample across every SQLite shard in close-time order.
+
+    An optional limit is retained only for explicit diagnostic callers; production
+    learning uses limit=None so historical samples are never silently truncated.
+    """
     rows = []
     for shard in _shard_paths(path):
         if not shard.exists():
@@ -304,8 +308,8 @@ def get_learning_samples(path, limit=10000):
             found = con.execute(
                 "SELECT ls.signal_id,ls.features_json,ls.label,ls.net_return,ls.closed_ts,s.payload_json,s.timeframe,s.created_ts "
                 "FROM learning_samples ls JOIN signals s ON s.signal_id=ls.signal_id "
-                "ORDER BY ls.closed_ts DESC,ls.signal_id DESC LIMIT ?",
-                (max(1, int(limit)),)
+                "ORDER BY ls.closed_ts DESC,ls.signal_id DESC" + (" LIMIT ?" if limit is not None else ""),
+                ((max(1, int(limit)),) if limit is not None else ())
             ).fetchall()
             for row in found:
                 try:
@@ -337,4 +341,4 @@ def get_learning_samples(path, limit=10000):
     for row in rows:
         unique[row["signal_id"]] = row
     ordered = sorted(unique.values(), key=lambda item: (item["closed_ts"], item["signal_id"]))
-    return ordered[-max(1, int(limit)):]
+    return ordered[-max(1, int(limit)):] if limit is not None else ordered
