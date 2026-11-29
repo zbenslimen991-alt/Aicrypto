@@ -52,8 +52,8 @@ class TournamentTests(unittest.TestCase):
             label = i % 2
             rows.append({"x": x.tolist(), "label": label,
                          "net_return": .01 if label else -.008,
-                         "signal_id": str(i), "entry_ts": i * 1000,
-                         "closed_ts": i * 1000 + 2500})
+                         "signal_id": str(i), "entry_ts": (i + 1) * 1000,
+                         "closed_ts": (i + 1) * 1000 + 2500})
         report, _ = ModelTournament(6, layers=2, width=4).run(rows)
         self.assertEqual(report["data_quality"]["purging"], "entry_close_overlap_purge")
         self.assertGreater(report["data_quality"]["purged_train_samples"], 0)
