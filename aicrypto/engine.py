@@ -39,7 +39,7 @@ def run_cycle(state):
                           learning_rate=cfg.learning_rate)
     model_connected=model.load_state_dict(state.get("model_weights",{})) and bool(state.get("model_connected",False))
     state["model_connected"]=model_connected
-    closed=[];open_keys={(s["symbol"],s["timeframe"]) for s in state["signals"] if s["status"]=="OPEN"}
+    closed=[];quality_watchlist=[];open_keys={(s["symbol"],s["timeframe"]) for s in state["signals"] if s["status"]=="OPEN"}
     for symbol,frames in market.items():
         for tf,candles in frames.items():
             if len(candles)<30:continue
@@ -57,13 +57,17 @@ def run_cycle(state):
                                if model_connected and artifact else (model.predict(vector) if model_connected else None))
             score=(.80*technical_score+.20*model_probability) if model_probability is not None else technical_score
             key=(symbol,tf)
+            quality=signal_quality(candles,cfg.fee_rate,cfg.slippage_rate)
+            quality_watchlist.append({"symbol":symbol,"timeframe":tf,"score":float(score),
+                                      "market_regime":current_regime.get("regime","unknown"),
+                                      "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
             if key not in open_keys and score>=cfg.min_signal_score and active<cfg.max_open_signals:
                 signal=create_signal(symbol,tf,candles[-1],score,vector)
                 signal["strategy_tags"]=sorted({str(pat.get("name")) for pat in pattern_hits if pat.get("name")}) or ["NO_PATTERN"]
                 signal["market_regime"]=current_regime.get("regime","unknown")
                 signal["feature_schema_hash"]=feature_schema_hash
-                signal["signal_quality"]=signal_quality(candles,cfg.fee_rate,cfg.slippage_rate)
+                signal["signal_quality"]=quality
                 signal["market_memory"]=market_memory(vector,state.get("closed_samples",[]))
                 signal["news_context"]={"adjustment":round(news_adjustment,6),"features":news_features,
                     "model_probability":model_probability,
@@ -140,6 +144,7 @@ def run_cycle(state):
     state["ai_intelligence"]["market_correlations"]=market_correlations(market)
     state["ai_intelligence"]["portfolio_risk"]=portfolio_risk_monitor(state.get("signals",[]),state["ai_intelligence"]["market_correlations"])
     state["ai_intelligence"]["market_regime"]=current_regime
+    state["ai_intelligence"]["signal_quality_watchlist"]=sorted(quality_watchlist,key=lambda row:row["score"],reverse=True)[:100]
     state["stats"].update({"cycles":state["stats"].get("cycles",0)+1,"symbols_seen":len(symbols),
       "streams_seen":sum(len(v) for v in market.values()),"errors":len(errors),
       "new_closed_signals":len(closed),"news_items_24h":len(state.get("news",[])),
