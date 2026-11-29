@@ -56,14 +56,14 @@ class TournamentTests(unittest.TestCase):
                          "signal_id": str(i), "entry_ts": (i + 1) * 3_600_000,
                          "closed_ts": (i + 1) * 3_600_000 + 9_000_000})
         report, _ = ModelTournament(6, layers=2, width=4).run(rows)
-        self.assertEqual(report["data_quality"]["purging"], "entry_close_overlap_purge")
+        self.assertEqual(report["data_quality"]["purging"], "closed_ts_four_hour_embargo")
         self.assertGreater(report["data_quality"]["purged_train_samples"], 0)
         self.assertGreater(report["data_quality"]["purged_tune_samples"], 0)
         self.assertGreater(report["data_quality"]["purged_calibration_samples"], 0)
         b=report["data_quality"]["time_boundaries"]
-        self.assertLess(b["train_end_close"],b["tune_start"])
-        self.assertLess(b["calibration_end_close"],b["selection_start"])
-        self.assertLess(b["selection_end_close"],b["test_start"])
+        self.assertGreaterEqual(b["tune_start"]-b["train_end_close"],4*60*60*1000)
+        self.assertGreaterEqual(b["selection_start"]-b["calibration_end_close"],4*60*60*1000)
+        self.assertGreaterEqual(b["test_start"]-b["selection_end_close"],4*60*60*1000)
         self.assertTrue(report["data_quality"]["dataset_fingerprint"])
 
 
@@ -81,7 +81,7 @@ class TournamentTests(unittest.TestCase):
         self.assertGreaterEqual(len(calibration), 20)
         self.assertGreaterEqual(len(selection), 5)
         self.assertEqual(len(indices), len(calibration))
-        self.assertLess(max(r[4] for r in calibration), min(r[3] for r in selection))
+        self.assertGreaterEqual(min(r[4] for r in selection)-max(r[4] for r in calibration),4*60*60*1000)
         self.assertEqual(report["calibration_samples"], len(calibration))
         self.assertEqual(report["selection_samples"], len(selection))
 
