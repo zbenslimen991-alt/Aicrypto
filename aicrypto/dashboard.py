@@ -36,19 +36,21 @@ def _recent_rows(rows, now=None):
 
 
 
-def _compact_public(value, array_limit=30, string_limit=500, depth=0, max_depth=8):
+def _compact_public(value, array_limit=30, string_limit=500, depth=0, max_depth=8, key_hint=""):
     """Bound nested diagnostic payloads so the public dashboard stays lightweight."""
     if depth >= max_depth:
         return None
     if isinstance(value, dict):
         result={}
         for key,item in list(value.items())[:100]:
-            result[str(key)]=_compact_public(item,array_limit,string_limit,depth+1,max_depth)
+            name=str(key)
+            result[name]=_compact_public(item,array_limit,string_limit,depth+1,max_depth,name)
         return result
     if isinstance(value,(list,tuple)):
         rows=list(value)
-        if len(rows)>array_limit:
-            rows=rows[-array_limit:] if depth and depth <= 3 else rows[:array_limit]
+        limit=100 if key_hint=="closed_signals" else 20 if key_hint=="news" else array_limit
+        if len(rows)>limit:
+            rows=rows[-limit:] if key_hint in ("history","mutation_history","patterns","mutation_archive") else rows[:limit]
         return [_compact_public(x,array_limit,string_limit,depth+1,max_depth) for x in rows]
     if isinstance(value,str) and len(value)>string_limit:
         return value[:string_limit]+"…"
