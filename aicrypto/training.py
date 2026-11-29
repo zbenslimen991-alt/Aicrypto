@@ -85,7 +85,7 @@ def _best_threshold(y, p, returns):
         score = (m["average_return"] or -1.0) + min(m["profit_factor"], 3.0) * .001
         if best is None or score > best[0]:
             best = (score, float(threshold), m)
-    return best[1] if best else .50
+    return best[1] if best else None
 
 
 class ModelTournament:
@@ -203,31 +203,36 @@ class ModelTournament:
             return {"accepted": False, "reason": "stale_feature_schema",
                     "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
 
+        if not has_entry_timestamps:
+            return {"accepted":False,"reason":"missing_reliable_entry_or_close_timestamps","samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
+
         # Chronological 60/20/20. Purge any trade whose outcome was not known
         # before the next partition's first entry, preventing overlapping-label leakage.
         a, b = int(n * .60), int(n * .80)
         train_raw, tune_raw, test = clean[:a], clean[a:b], clean[b:]
-        train, tune = train_raw, tune_raw
-        if has_entry_timestamps and tune_raw and test:
-            tune_start = min(row[3] for row in tune_raw)
-            test_start = min(row[3] for row in test)
-            train = [row for row in train_raw if row[4] < tune_start]
-            tune = [row for row in tune_raw if row[4] < test_start]
-            data_quality["purged_train_samples"] = len(train_raw) - len(train)
-            data_quality["purged_tune_samples"] = len(tune_raw) - len(tune)
-        data_quality["effective_train_samples"] = len(train)
-        data_quality["effective_tune_samples"] = len(tune)
-        data_quality["effective_test_samples"] = len(test)
+        train,tune=train_raw,tune_raw
+        calibration,selection,calibration_indices=[],[],[]
+        if tune_raw and test:
+            tune_start=min(r[3] for r in tune_raw);test_start=min(r[3] for r in test)
+            train=[r for r in train_raw if r[4]<tune_start];tune=[r for r in tune_raw if r[4]<test_start]
+            data_quality["purged_train_samples"]=len(train_raw)-len(train);data_quality["purged_tune_samples"]=len(tune_raw)-len(tune)
+            midpoint=len(tune)//2;calibration_raw,selection=tune[:midpoint],tune[midpoint:]
+            if selection:
+                selection_start=min(r[3] for r in selection)
+                calibration_indices=[i for i,r in enumerate(calibration_raw) if r[4]<selection_start]
+                calibration=[calibration_raw[i] for i in calibration_indices]
+            data_quality["purged_calibration_samples"]=len(calibration_raw)-len(calibration)
+            data_quality["calibration_samples"]=len(calibration);data_quality["selection_samples"]=len(selection)
+            data_quality["time_boundaries"]={"train_start":train[0][3] if train else None,"train_end_close":max((r[4] for r in train),default=None),"tune_start":tune[0][3] if tune else None,"calibration_end_close":max((r[4] for r in calibration),default=None),"selection_start":selection[0][3] if selection else None,"selection_end_close":max((r[4] for r in selection),default=None),"test_start":test[0][3] if test else None,"test_end_close":max((r[4] for r in test),default=None)}
+        data_quality["effective_train_samples"]=len(train);data_quality["effective_tune_samples"]=len(tune);data_quality["effective_test_samples"]=len(test)
         if len(train) < 2 or len(set(x[1] for x in train)) < 2:
             return {"accepted": False, "reason": "training_partition_needs_both_classes",
                     "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
         # A candidate cannot be calibrated or validated when chronological
         # splitting/purging leaves either holdout partition empty. Keep the
         # previous Champion and let the baseline signal engine continue.
-        if not tune or not test:
-            return {"accepted": False, "reason": "insufficient_validation_partitions",
-                    "samples": n, "data_quality": data_quality,
-                    "model_config": model_config}, previous or {}
+        if not tune or not test or len(calibration)<20 or len(selection)<5 or len(set(r[1] for r in calibration))<2:
+            return {"accepted":False,"reason":"insufficient_purged_calibration_or_selection_partition","samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
         Xtr = np.stack([x[0] for x in train]); ytr = np.asarray([x[1] for x in train])
         Xtu = np.stack([x[0] for x in tune]); ytu = np.asarray([x[1] for x in tune])
         Xte = np.stack([x[0] for x in test]); yte = np.asarray([x[1] for x in test])
@@ -251,10 +256,9 @@ class ModelTournament:
         pn_te = np.asarray([nn.predict(x) for x in Xte])
 
         candidates = {"gbm": (pg_tu, pg_te), "nn": (pn_tu, pn_te)}
-        calibration_count = len(ytu) // 2
-        calibration_y = ytu[:calibration_count]
-        selection_y = ytu[calibration_count:]
-        selection_returns = rtu[calibration_count:]
+        calibration_y=np.asarray([r[1] for r in calibration],dtype=int)
+        selection_y=np.asarray([r[1] for r in selection],dtype=int)
+        selection_returns=np.asarray([r[2] for r in selection],dtype=float)
         best_name, best_threshold, best_score = None, .5, -float("inf")
         best_tune_metrics = None
         best_ensemble_weight = 0.0
@@ -262,16 +266,15 @@ class ModelTournament:
         best_test_prediction = None
 
         def evaluate_candidate(raw_tune, raw_test):
-            calibrated_tune, calibrated_test, calibration = _platt_calibrate(
-                raw_tune[:calibration_count], calibration_y,
-                raw_tune[calibration_count:], raw_test
-            )
-            threshold = _best_threshold(selection_y, calibrated_tune, selection_returns)
-            metrics = _metrics(selection_y, calibrated_tune, selection_returns, threshold)
-            return threshold, metrics, calibrated_test, calibration
+            calibrated_tune,calibrated_test,calibration_report=_platt_calibrate(raw_tune[calibration_indices],calibration_y,raw_tune[len(calibration_raw):],raw_test)
+            threshold=_best_threshold(selection_y,calibrated_tune,selection_returns)
+            if threshold is None:return None,None,calibrated_test,calibration_report
+            metrics=_metrics(selection_y,calibrated_tune,selection_returns,threshold)
+            return threshold,metrics,calibrated_test,calibration_report
 
         for name, (raw_tune, raw_test) in candidates.items():
             threshold, metrics, calibrated_test, calibration = evaluate_candidate(raw_tune, raw_test)
+            if metrics is None: continue
             score = metrics["average_return"] if metrics["average_return"] is not None else -1.0
             if metrics["trades"] >= 5 and score > best_score:
                 best_name, best_threshold, best_score = name, threshold, score
@@ -284,6 +287,7 @@ class ModelTournament:
             raw_tune = weight * pg_tu + (1-weight) * pn_tu
             raw_test = weight * pg_te + (1-weight) * pn_te
             threshold, metrics, calibrated_test, calibration = evaluate_candidate(raw_tune, raw_test)
+            if metrics is None: continue
             score = metrics["average_return"] if metrics["average_return"] is not None else -1.0
             if metrics["trades"] >= 5 and score > best_score:
                 best_name, best_threshold, best_score = "ens", threshold, score
@@ -291,10 +295,9 @@ class ModelTournament:
                 best_test_prediction = calibrated_test
                 best_ensemble_weight = weight
 
-        if best_name is None:
-            best_name, best_threshold, best_ensemble_weight = "gbm", .5, 1.0
-            _, _, best_test_prediction, best_calibration = evaluate_candidate(pg_tu, pg_te)
-        test_pred = np.asarray(best_test_prediction, dtype=float)
+        if best_name is None or best_test_prediction is None:
+            return {"accepted":False,"reason":"no_valid_model_or_threshold_selected_on_tune","samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
+        test_pred=np.asarray(best_test_prediction,dtype=float)
         test_metrics = _metrics(yte, test_pred, rte, best_threshold)
 
         # Post-hoc permutation explanation on the untouched test partition.
@@ -346,23 +349,19 @@ class ModelTournament:
                                 and test_metrics["average_return"] > 0
                                 and test_metrics["profit_factor"] > 1.05
                                 and (test_metrics["auc"] or 0) > .52)
-        previous_metrics = (previous or {}).get("validation_metrics") or {}
-        comparison_available = all(
-            previous_metrics.get(key) is not None
-            for key in ("average_return", "profit_factor", "auc")
-        )
-        candidate_rank = (
-            float(test_metrics["average_return"] or -1e9),
-            float(test_metrics["profit_factor"] or 0.0),
-            float(test_metrics["auc"] or 0.0)
-        )
-        previous_rank = (
-            float(previous_metrics.get("average_return", -1e9)),
-            float(previous_metrics.get("profit_factor", 0.0)),
-            float(previous_metrics.get("auc", 0.0))
-        )
-        champion_improved = (not comparison_available) or candidate_rank > previous_rank
-        accepted = passes_quality_gates and champion_improved
+        incumbent=previous or {};previous_metrics=None
+        if incumbent.get("selected_model") and incumbent.get("threshold") is not None:
+            try:
+                old_nn=DeepSignalModel(self.input_size,self.layers,self.width,learning_rate=self.learning_rate)
+                if not old_nn.load_state_dict(incumbent.get("nn_state",{})):raise ValueError("incumbent_nn_state_unavailable")
+                old_predictions=np.asarray([ModelTournament.predict(incumbent,row,old_nn) for row in Xte],dtype=float)
+                previous_metrics=_metrics(yte,old_predictions,rte,float(incumbent["threshold"]))
+            except Exception:previous_metrics=None
+        comparison_available=previous_metrics is not None
+        candidate_rank=(float(test_metrics["average_return"] if test_metrics["average_return"] is not None else -1e9),float(test_metrics["profit_factor"] or 0.0),float(test_metrics["auc"] or 0.0))
+        previous_rank=((float(previous_metrics["average_return"] if previous_metrics["average_return"] is not None else -1e9),float(previous_metrics["profit_factor"] or 0.0),float(previous_metrics["auc"] or 0.0)) if comparison_available else None)
+        has_incumbent=bool(incumbent.get("selected_model"));champion_improved=(not has_incumbent) or (comparison_available and candidate_rank>previous_rank)
+        accepted=passes_quality_gates and champion_improved
         report = {
             "samples": n, "data_quality": data_quality, "train_samples": len(train), "tune_samples": len(tune),
             "test_samples": len(test), "auc": aucs, "gate_auc": gate_auc,
@@ -380,6 +379,7 @@ class ModelTournament:
                 "ranking": ["average_return", "profit_factor", "auc"],
                 "candidate_rank": list(candidate_rank),
                 "previous_rank": list(previous_rank) if comparison_available else None,
+                "evaluation":"same_untouched_test_window","incumbent_evaluable":comparison_available,
                 "improved": champion_improved
             },
             "decision": "accepted" if accepted else "candidate_rejected_champion_preserved",
