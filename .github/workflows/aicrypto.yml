@@ -68,6 +68,7 @@ jobs:
           name: aicrypto-data-${{ github.run_id }}
           path: |
             state/runtime.json
+            state/runtime.json.part*
             state/aicrypto*.sqlite
             docs/data.json
           retention-days: 90
@@ -79,6 +80,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           SNAPSHOT="$(mktemp -d)"
           cp -a state/runtime.json state/aicrypto*.sqlite docs/data.json "$SNAPSHOT/"
+          cp -a state/runtime.json.part* "$SNAPSHOT/"
           # Reapply the completed scan snapshot on top of the newest code commit.
           # The scanner concurrency group guarantees only one writer to this state.
           for attempt in 1 2 3; do
@@ -86,14 +88,15 @@ jobs:
             git reset --hard origin/main
             mkdir -p state docs
             cp -a "$SNAPSHOT/runtime.json" state/runtime.json
+            cp -a "$SNAPSHOT"/runtime.json.part* state/
             cp -a "$SNAPSHOT"/aicrypto*.sqlite state/
             cp -a "$SNAPSHOT/data.json" docs/data.json
-            git add state/runtime.json state/aicrypto*.sqlite docs/data.json
+            git add state/runtime.json state/runtime.json.part* state/aicrypto*.sqlite docs/data.json
             if git diff --cached --quiet; then
               echo "State snapshot already current."
               exit 0
             fi
-            git commit -m "chore: persist Aicrypto SQL database shards"
+            git commit -m "chore: persist chunked Aicrypto runtime state and SQL shards"
             if git push origin HEAD:main; then
               echo "State snapshot persisted."
               exit 0
