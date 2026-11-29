@@ -262,6 +262,7 @@ def build_ai_intelligence(samples, registry=None, training=None, mutations=None)
         "risk_monitor": risk,
         "model_drift": drift,
         "strategy_arena": arena,
+        "regime_performance": performance_by_regime(samples),
         "genetic_evolution": {
             "status": "walk_forward_screening" if mutation_rows else "pending",
             "candidate_count": len(mutation_rows),
@@ -313,3 +314,58 @@ def market_correlations(market, timeframe="1H", lookback=60, max_symbols=50):
             "timeframe": timeframe, "lookback": int(lookback),
             "symbols_checked": len(candidates), "high_correlation_pairs": pairs[:15],
             "note": "Market-price correlation monitor only; it does not block or resize paper signals."}
+
+ 
+def market_regime(market, timeframe="1H", lookback=60):
+    """Classify the current broad regime from benchmark/market candle returns."""
+    candidates = []
+    for symbol, frames in (market or {}).items():
+        candles = (frames or {}).get(timeframe, [])
+        if len(candles) < max(lookback + 1, 21):
+            continue
+        try:
+            closes = np.asarray([float(row["close"]) for row in candles[-(lookback + 1):]], dtype=float)
+            if not np.isfinite(closes).all() or np.any(closes <= 0):
+                continue
+            returns = np.diff(closes) / closes[:-1]
+            trend = float(closes[-1] / closes[-21] - 1.0)
+            volatility = float(np.std(returns[-20:]))
+            volume = sum(_finite(row.get("volume")) for row in candles[-24:])
+            candidates.append((str(symbol), trend, volatility, volume))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    if not candidates:
+        return {"status": "insufficient_market_data", "regime": "unknown", "timeframe": timeframe}
+    btc = next((row for row in candidates if row[0].upper() in ("BTC-USDT", "BTC/USDT")), None)
+    reference = btc or max(candidates, key=lambda row: row[3])
+    median_vol = float(np.median([row[2] for row in candidates]))
+    symbol, trend, volatility, _ = reference
+    trend_threshold = max(0.005, volatility * math.sqrt(20) * 0.35)
+    if volatility > max(0.025, median_vol * 1.8):
+        regime = "high_volatility"
+    elif trend >= trend_threshold:
+        regime = "bullish_trend"
+    elif trend <= -trend_threshold:
+        regime = "bearish_trend"
+    else:
+        regime = "range"
+    return {"status": "observed", "regime": regime, "benchmark": symbol,
+            "timeframe": timeframe, "trend_20": trend, "volatility_20": volatility,
+            "market_symbols": len(candidates)}
+
+
+def performance_by_regime(samples):
+    groups = {}
+    for row in samples or []:
+        regime = row.get("market_regime")
+        if regime:
+            groups.setdefault(str(regime), []).append(_finite(row.get("net_return")))
+    result = []
+    for regime, values in groups.items():
+        arr = np.asarray(values, dtype=float)
+        result.append({"regime": regime, "trades": int(len(arr)),
+                       "win_rate": float((arr > 0).mean()),
+                       "average_return": float(arr.mean()),
+                       "profit_factor": float(_profit_factor(arr))})
+    result.sort(key=lambda row: (row["average_return"], row["profit_factor"]), reverse=True)
+    return {"status": "observed" if result else "awaiting_regime_labels", "regimes": result}
