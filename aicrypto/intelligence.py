@@ -31,9 +31,9 @@ def risk_monitor(samples):
     returns = np.asarray([_finite(row.get("net_return")) for row in rows], dtype=float)
     if not len(returns):
         return {"status": "insufficient_data", "closed_samples": 0}
-    equity = np.cumprod(1.0 + returns)
-    peaks = np.maximum.accumulate(np.maximum(equity, 1e-12))
-    drawdowns = equity / peaks - 1.0
+    log_equity = np.cumsum(np.log1p(np.maximum(returns, -0.999999)))
+    log_peaks = np.maximum.accumulate(log_equity)
+    drawdowns = np.exp(np.maximum(log_equity - log_peaks, -700.0)) - 1.0
     streak = best_streak = 0
     for value in returns:
         streak = streak + 1 if value < 0 else 0
@@ -67,7 +67,7 @@ def model_drift(samples, registry=None, recent_window=50, baseline_window=200):
         rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
     recent = rows[-recent_window:]
     baseline = rows[-(recent_window + baseline_window):-recent_window]
-    width = min(len(recent[0]["x"]), len(baseline[0]["x"]))
+    width = min(len(row["x"]) for row in rows)
     if width <= 0:
         return {"status": "invalid_features", "samples": len(rows), "drifted_features": []}
     a = np.asarray([row["x"][:width] for row in baseline], dtype=float)
@@ -164,8 +164,9 @@ def validate_mutations(registry, candidates, samples, min_samples=150):
         stable_sign = True
         fold_details = []
         n = len(rows)
-        for train_end in (int(n * .50), int(n * .65), int(n * .80)):
-            test_end = min(n, train_end + max(10, int(n * .15)))
+        for train_ratio, test_ratio in ((.50, .65), (.65, .80), (.80, 1.0)):
+            train_end = int(n * train_ratio)
+            test_end = min(n, max(train_end + 10, int(n * test_ratio)))
             if test_end - train_end < 10 or len(np.unique(labels[:train_end])) < 2:
                 continue
             train_x = values[:train_end]
