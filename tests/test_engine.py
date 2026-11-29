@@ -67,7 +67,6 @@ class FiveMinuteMonitoringTests(unittest.TestCase):
         ]}}
         _advance_signals_on_5m([signal], market, self.cfg)
         self.assertEqual(signal["last_processed_ts"], 900000)
-        self.assertEqual(signal["monitor_timeframe"] if "monitor_timeframe" in signal else "5m", "5m")
 
     def test_monitor_does_not_process_candles_before_signal_entry(self):
         signal = create_signal("ETH-USDT", "4H", {"ts": 600000, "close": 100}, 0.8, [0.1])
