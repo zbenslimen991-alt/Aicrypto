@@ -519,6 +519,8 @@ def timeframe_confirmation(frames, timeframe):
     rank = order.get(str(timeframe))
     if rank is None:
         return {"status": "unknown", "score": 50.0, "checked": []}
+    if rank == 4:
+        return {"status": "not_applicable", "score": 50.0, "checked": []}
     checked = []
     for tf, candles in (frames or {}).items():
         if order.get(str(tf), -1) <= rank or not candles or len(candles) < 25:
