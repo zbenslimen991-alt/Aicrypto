@@ -1,7 +1,8 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _quality_entry_tier
+from aicrypto.engine import _quality_entry_tier, _advance_signals_on_5m
+from aicrypto.paper import create_signal
 
 
 class QualityEntryTierTests(unittest.TestCase):
@@ -47,6 +48,41 @@ class QualityEntryTierTests(unittest.TestCase):
     def test_watch_with_extreme_volatility_is_blocked(self):
         quality = {**self.watch, "realized_volatility_20": 0.05}
         self.assertIsNone(_quality_entry_tier(quality, 0.70, self.cfg))
+
+
+class FiveMinuteMonitoringTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = SimpleNamespace(
+            fee_rate=0.001, slippage_rate=0.0005,
+            trailing_start_progress=0.30, trailing_initial_lock=0.01,
+            trailing_step_progress=0.05, trailing_step_lock=0.05,
+        )
+
+    def test_non_five_minute_signal_uses_each_new_five_minute_bar(self):
+        signal = create_signal("BTC-USDT", "1H", {"ts": 300000, "close": 100}, 0.8, [0.1])
+        market = {"BTC-USDT": {"5m": [
+            {"ts": 300000, "open": 100, "high": 101, "low": 99.5, "close": 100.5},
+            {"ts": 600000, "open": 100.5, "high": 102, "low": 100, "close": 101.5},
+            {"ts": 900000, "open": 101.5, "high": 103, "low": 101, "close": 102.5},
+        ]}}
+        _advance_signals_on_5m([signal], market, self.cfg)
+        self.assertEqual(signal["last_processed_ts"], 900000)
+        self.assertEqual(signal["monitor_timeframe"] if "monitor_timeframe" in signal else "5m", "5m")
+
+    def test_monitor_does_not_process_candles_before_signal_entry(self):
+        signal = create_signal("ETH-USDT", "4H", {"ts": 600000, "close": 100}, 0.8, [0.1])
+        market = {"ETH-USDT": {"5m": [
+            {"ts": 300000, "open": 100, "high": 101, "low": 99, "close": 100},
+            {"ts": 600000, "open": 100, "high": 101, "low": 99, "close": 100},
+        ]}}
+        _advance_signals_on_5m([signal], market, self.cfg)
+        self.assertEqual(signal["last_processed_ts"], 600000)
+
+    def test_monitor_ignores_other_symbols(self):
+        signal = create_signal("BTC-USDT", "15m", {"ts": 300000, "close": 100}, 0.8, [0.1])
+        market = {"ETH-USDT": {"5m": [{"ts": 600000, "open": 100, "high": 102, "low": 99, "close": 101}]}}
+        _advance_signals_on_5m([signal], market, self.cfg)
+        self.assertEqual(signal["last_processed_ts"], 300000)
 
 
 if __name__ == "__main__":
