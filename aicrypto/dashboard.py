@@ -99,8 +99,10 @@ def export_dashboard(db_path, output_path, state):
       "news_stats":state.get("news_stats",{}),
       "ai_health":{
         "model_layers":50,"model_connected":bool(state.get("model_connected",False)),
-        "closed_learning_samples":samples,"min_samples_for_training":100,
-        "training_ready":samples>=100,"active_features":active_features,
+        "closed_learning_samples":samples,"min_samples_for_training":None,
+        "training_ready":bool((state.get("model_training") or {}).get("samples",0)),
+        "training_status":state.get("model_training_status",{}),
+        "active_features":active_features,
         "feature_registry_size":len(features),"patterns_discovered":len(patterns),
         "mutation_candidates":len(state.get("mutation_candidates",[])),
         "api_errors":stats.get("errors",0),"api_error_categories":stats.get("api_error_categories",{}),
@@ -128,7 +130,7 @@ def export_dashboard(db_path, output_path, state):
         "mutation_history":state.get("mutation_history",[])[-100:]
       },
       "future_developments":state.get("future_developments",[
-        {"title":"Connexion effective du réseau profond 50 couches","status":"Connecté" if state.get("model_connected") else "En attente de 100 signaux clôturés valides"},
+        {"title":"Connexion effective du réseau profond 50 couches","status":"Champion validé" if state.get("model_connected") else "En attente du premier modèle validé"},
         {"title":"Validation Walk-Forward des mutations génétiques","status":"Intégrée — candidates non promues automatiquement"},
         {"title":"100 sources d’actualités + 10 sources macro et analyse du sentiment","status":"Intégré"},
         {"title":"Évaluation statistique des nouveaux motifs","status":"En attente de labels de stratégie fiables"},
