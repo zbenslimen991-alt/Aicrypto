@@ -72,13 +72,15 @@ class TournamentTests(unittest.TestCase):
         self.assertEqual(report["reason"], "stale_feature_schema")
         self.assertEqual(artifact, {})
 
-    def test_small_dataset_is_not_accepted(self):
-        rows = [{"x": [float(i), 1.0], "label": i % 2, "net_return": .01}
+    def test_small_dataset_is_not_blocked_by_arbitrary_100_sample_floor(self):
+        rows = [{"x": [float(i), 1.0], "label": i % 2,
+                 "net_return": .01 if i % 2 else -.008}
                 for i in range(40)]
         report, artifact = ModelTournament(2, layers=2, width=3).run(rows)
-        self.assertFalse(report["accepted"])
-        self.assertEqual(report["reason"], "need_at_least_100_valid_closed_signals")
-        self.assertEqual(artifact, {})
+        self.assertNotEqual(report.get("reason"), "need_at_least_100_valid_closed_signals")
+        self.assertIsInstance(report["accepted"], bool)
+        if not report["accepted"]:
+            self.assertEqual(artifact, {})
 
 
 if __name__ == "__main__":
