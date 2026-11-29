@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _open_signal_symbols, _quality_entry_tier, _model_entry_tier, _build_model_trade_plan, _advance_signals_on_5m
+from aicrypto.engine import _open_signal_symbols, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m
 from aicrypto.paper import create_signal
 
 
@@ -82,9 +82,12 @@ class ModelAuthorityTests(unittest.TestCase):
         self.assertIsNone(_model_entry_tier(0.69, artifact, self.quality, self.cfg))
         self.assertEqual(_model_entry_tier(0.70, artifact, self.quality, self.cfg), "STANDARD")
 
-    def test_no_validated_model_means_no_signal(self):
+    def test_no_validated_model_uses_baseline_technical_score(self):
         self.assertIsNone(_model_entry_tier(None, {}, self.quality, self.cfg))
         self.assertIsNone(_model_entry_tier(0.99, None, self.quality, self.cfg))
+        self.assertIsNone(_baseline_entry_tier(0.55, self.cfg))
+        self.assertEqual(_baseline_entry_tier(0.56, self.cfg), "STANDARD")
+        self.assertEqual(_baseline_entry_tier(0.80, self.cfg), "STANDARD")
 
     def test_model_approved_signal_is_not_blocked_by_market_quality_gates(self):
         artifact = {"threshold": 0.60}
