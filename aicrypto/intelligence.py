@@ -252,14 +252,16 @@ def strategy_arena(samples):
             "strategies": results}
 
 
-def build_ai_intelligence(samples, registry=None, training=None, mutations=None):
+def build_ai_intelligence(samples, registry=None, training=None, mutations=None, open_signals=None):
     risk = risk_monitor(samples)
     drift = model_drift(samples, registry)
     arena = strategy_arena(samples)
+    portfolio_risk = portfolio_risk_monitor(open_signals or [])
     mutation_rows = mutations or []
     validated = sum(1 for item in mutation_rows if item.get("status") == "validated_candidate")
     return {
         "risk_monitor": risk,
+        "portfolio_risk": portfolio_risk,
         "model_drift": drift,
         "strategy_arena": arena,
         "regime_performance": performance_by_regime(samples),
@@ -388,3 +390,142 @@ def performance_by_timeframe(samples):
                        "profit_factor": float(_profit_factor(arr))})
     result.sort(key=lambda row: (row["average_return"], row["profit_factor"]), reverse=True)
     return {"status": "observed" if result else "awaiting_timeframe_labels", "timeframes": result}
+
+
+def market_memory(current_features, samples, neighbors=25, max_history=1500, max_features=256):
+    """Find similar previously closed observations; descriptive only, never an entry gate."""
+    try:
+        current = np.asarray(current_features, dtype=float).reshape(-1)
+    except (TypeError, ValueError):
+        return {"status": "invalid_current_features", "similar_samples": 0}
+    if not len(current) or not np.isfinite(current).all():
+        return {"status": "invalid_current_features", "similar_samples": 0}
+    rows = [row for row in (samples or []) if isinstance(row, dict)
+            and isinstance(row.get("x"), (list, tuple)) and len(row["x"]) == len(current)]
+    if len(rows) > max_history:
+        rows = rows[-max_history:]
+    if len(rows) < 10:
+        return {"status": "insufficient_history", "similar_samples": len(rows),
+                "required": 10, "neighbors": []}
+    width = min(len(current), max_features)
+    matrix = np.asarray([row["x"][:width] for row in rows], dtype=float)
+    target = current[:width]
+    valid = np.isfinite(matrix).all(axis=1)
+    matrix = matrix[valid]
+    rows = [row for row, keep in zip(rows, valid) if keep]
+    if len(rows) < 10:
+        return {"status": "insufficient_valid_history", "similar_samples": len(rows),
+                "required": 10, "neighbors": []}
+    mean = matrix.mean(axis=0)
+    scale = np.maximum(matrix.std(axis=0), 1e-6)
+    distances = np.sqrt(np.mean(((matrix - target) / scale) ** 2, axis=1))
+    count = min(max(1, int(neighbors)), len(rows))
+    selected = np.argsort(distances)[:count]
+    weights = np.exp(-np.minimum(distances[selected], 50.0))
+    returns = np.asarray([_finite(rows[int(i)].get("net_return")) for i in selected])
+    labels = np.asarray([int(rows[int(i)].get("label", 0)) for i in selected])
+    weight_sum = float(weights.sum())
+    return {
+        "status": "observed",
+        "method": "standardized_nearest_historical_features",
+        "history_samples": len(rows),
+        "similar_samples": int(count),
+        "features_compared": int(width),
+        "win_rate": float(labels.mean()),
+        "average_return": float(returns.mean()),
+        "weighted_win_rate": float(np.sum(weights * labels) / weight_sum) if weight_sum else None,
+        "weighted_average_return": float(np.sum(weights * returns) / weight_sum) if weight_sum else None,
+        "median_distance": float(np.median(distances[selected])),
+        "nearest_examples": [
+            {"signal_id": str(rows[int(i)].get("signal_id", "")),
+             "net_return": float(returns[j]),
+             "distance": float(distances[int(i)])}
+            for j, i in enumerate(selected[:5])
+        ]
+    }
+
+
+def signal_quality(candles, fee_rate=0.001, slippage_rate=0.0005,
+                   take_profit_pct=0.03, stop_loss_pct=0.015):
+    """Estimate candle-based liquidity/volatility and friction; not an order-book quote."""
+    if not candles or len(candles) < 21:
+        return {"status": "insufficient_market_data"}
+    try:
+        recent = candles[-21:]
+        closes = np.asarray([float(row["close"]) for row in recent], dtype=float)
+        highs = np.asarray([float(row["high"]) for row in recent], dtype=float)
+        lows = np.asarray([float(row["low"]) for row in recent], dtype=float)
+        volumes = np.asarray([float(row["volume"]) for row in recent], dtype=float)
+        if (not np.isfinite(np.concatenate((closes, highs, lows, volumes))).all()
+                or np.any(closes <= 0) or np.any(volumes < 0)):
+            return {"status": "invalid_market_data"}
+        returns = np.diff(closes) / closes[:-1]
+        quote_turnover = closes * volumes
+        baseline_volume = float(np.median(volumes[:-1]))
+        volume_ratio = float(volumes[-1] / baseline_volume) if baseline_volume > 0 else None
+        friction = 2.0 * (max(0.0, fee_rate) + max(0.0, slippage_rate))
+        net_reward = take_profit_pct - friction
+        net_risk = stop_loss_pct + friction
+        net_rr = net_reward / net_risk if net_risk > 0 else None
+        avg_turnover = float(np.mean(quote_turnover[:-1]))
+        flags = []
+        if volume_ratio is not None and volume_ratio < 0.5:
+            flags.append("low_relative_volume")
+        if float(np.std(returns)) > 0.025:
+            flags.append("high_realized_volatility")
+        if friction >= take_profit_pct * 0.25:
+            flags.append("high_cost_vs_target")
+        return {
+            "status": "estimated",
+            "liquidity_proxy": "mean_close_times_base_volume_20_candles",
+            "average_quote_turnover_usdt": avg_turnover,
+            "latest_volume_ratio": volume_ratio,
+            "realized_volatility_20": float(np.std(returns)),
+            "average_candle_range_pct_20": float(np.mean((highs - lows) / closes)),
+            "estimated_round_trip_friction_pct": friction,
+            "estimated_net_reward_pct": net_reward,
+            "estimated_net_risk_pct": net_risk,
+            "estimated_net_reward_risk": net_rr,
+            "quality_flags": flags,
+            "limitations": ["No order-book spread/depth data", "Slippage is a configured estimate"]
+        }
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return {"status": "invalid_market_data"}
+
+
+def portfolio_risk_monitor(open_signals, correlations=None):
+    """Unweighted signal-level concentration proxy; not account equity or position sizing."""
+    rows = [row for row in (open_signals or []) if isinstance(row, dict)
+            and row.get("status") == "OPEN"]
+    by_symbol, by_timeframe = {}, {}
+    stop_distances = []
+    for row in rows:
+        symbol = str(row.get("symbol", "unknown"))
+        timeframe = str(row.get("timeframe", "unknown"))
+        by_symbol[symbol] = by_symbol.get(symbol, 0) + 1
+        by_timeframe[timeframe] = by_timeframe.get(timeframe, 0) + 1
+        try:
+            entry, stop = float(row["entry"]), float(row.get("sl", row.get("stop_loss")))
+            if entry > 0 and math.isfinite(entry) and math.isfinite(stop):
+                stop_distances.append(abs(entry - stop) / entry)
+        except (TypeError, ValueError, KeyError):
+            continue
+    active = set(by_symbol)
+    correlated = []
+    for pair in (correlations or {}).get("high_correlation_pairs", []):
+        a, b = pair.get("symbol_a"), pair.get("symbol_b")
+        if a in active and b in active:
+            correlated.append({"symbol_a": a, "symbol_b": b,
+                               "correlation": _finite(pair.get("correlation"))})
+    return {
+        "status": "observed" if rows else "no_open_signals",
+        "open_signals": len(rows),
+        "distinct_symbols": len(active),
+        "signals_by_symbol": by_symbol,
+        "signals_by_timeframe": by_timeframe,
+        "max_signals_on_one_symbol": max(by_symbol.values()) if by_symbol else 0,
+        "unweighted_stop_distance_sum_pct": float(sum(stop_distances)),
+        "highly_correlated_open_pairs": correlated,
+        "limitations": ["No position quantity/notional is stored; this is not monetary portfolio risk",
+                       "Correlation is based on recent candle returns"]
+    }
