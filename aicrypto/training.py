@@ -1,5 +1,6 @@
 """Chronological GBM/NN/ensemble tournament with a strict out-of-sample acceptance gate."""
 import base64
+import hashlib
 import pickle
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
@@ -104,7 +105,7 @@ class ModelTournament:
                     continue
                 if y not in (0, 1) or not np.isfinite(ret):
                     continue
-                clean.append((x, y, ret))
+                entry_ts = int(row.get("entry_ts") or 0) if has_entry_timestamps else 0\n                closed_ts = int(row.get("closed_ts") or 0) if has_entry_timestamps else 0\n                clean.append((x, y, ret, entry_ts, closed_ts))
             except (KeyError, TypeError, ValueError, OverflowError):
                 continue
         n = len(clean)
