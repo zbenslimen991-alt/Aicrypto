@@ -6,7 +6,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegresso
 
 _CACHE = {}
 
-def _valid_rows(samples):
+def _valid_rows(samples, expected_features=None):
     rows=[]
     for row in samples or []:
         try:
@@ -23,12 +23,12 @@ def _valid_rows(samples):
     widths={}
     for _,x,_ in rows:
         widths[len(x)]=widths.get(len(x),0)+1
-    expected=max(widths,key=widths.get)
+    expected=int(expected_features) if expected_features is not None else max(widths,key=widths.get)
     return [item for item in rows if len(item[1])==expected]
 
-def train_decision_policy(samples):
+def train_decision_policy(samples, expected_features=None):
     """Fit expected-return strategy heads and excursion/entry-pullback regression."""
-    rows=_valid_rows(samples)
+    rows=_valid_rows(samples, expected_features)
     strategies={}
     names=sorted({tag for row,_,_ in rows for tag in (row.get("strategy_tags") or [])})
     for name in names:
@@ -66,7 +66,7 @@ def train_decision_policy(samples):
         levels={"model":base64.b64encode(pickle.dumps(model,protocol=4)).decode("ascii"),
                 "samples":len(level_rows),"targets":["max_favorable_pct","max_adverse_pct",
                                                        "best_entry_pullback_pct"]}
-    return {"version":1,"strategies":strategies,"levels":levels,
+    return {"version":1,"input_size":(len(rows[0][1]) if rows else expected_features),\n            "strategies":strategies,"levels":levels,
             "trained_samples":len(rows),"strategy_heads":len(strategies)}
 
 def _load(encoded):
