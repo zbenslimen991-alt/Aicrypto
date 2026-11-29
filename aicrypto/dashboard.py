@@ -104,6 +104,7 @@ def export_dashboard(db_path, output_path, state):
         "model_training":state.get("model_training",{}),
         "model_drift":state.get("ai_intelligence",{}).get("model_drift",{}),
         "risk_monitor":state.get("ai_intelligence",{}).get("risk_monitor",{}),
+        "market_correlations":state.get("ai_intelligence",{}).get("market_correlations",{}),
         "genetic_evolution":state.get("ai_intelligence",{}).get("genetic_evolution",{})
       },
       "ai_intelligence":state.get("ai_intelligence",{}),
