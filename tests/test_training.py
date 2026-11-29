@@ -26,6 +26,7 @@ class TournamentTests(unittest.TestCase):
         self.assertIn("explainability", report)
         self.assertIn("calibration", report)
         self.assertIn("expected_calibration_error", report["test"])
+        self.assertIn("invalid_samples_by_reason", report["data_quality"])
         self.assertIsInstance(report["accepted"], bool)
         if not report["accepted"]:
             self.assertEqual(artifact, {})
