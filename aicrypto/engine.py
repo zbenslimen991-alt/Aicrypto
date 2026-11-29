@@ -28,7 +28,13 @@ def run_cycle(state):
         state.setdefault("news_stats",{})["last_error"]=str(exc)[:300]
     news_adjustment,news_features=market_news_adjustment(state.get("news",[]),state.get("economic_events",[]))
     client=OKXClient(cfg.base_url,cfg.timeout,cfg.workers)
-    symbols=client.instruments();market,errors=client.snapshot(symbols,cfg.timeframes,cfg.candle_limit)
+    symbols=client.instruments()
+    try:
+        tickers=client.tickers()
+    except Exception as exc:
+        log.warning("Spot ticker snapshot unavailable: %s",exc)
+        tickers={}
+    market,errors=client.snapshot(symbols,cfg.timeframes,cfg.candle_limit)
     current_regime=market_regime(market)
     registry=state.get("features") or build_registry(cfg.feature_count)
     if len(registry)<cfg.feature_count:registry=build_registry(cfg.feature_count)
@@ -57,7 +63,7 @@ def run_cycle(state):
                                if model_connected and artifact else (model.predict(vector) if model_connected else None))
             score=(.80*technical_score+.20*model_probability) if model_probability is not None else technical_score
             key=(symbol,tf)
-            quality=signal_quality(candles,cfg.fee_rate,cfg.slippage_rate)
+            quality=signal_quality(candles,cfg.fee_rate,cfg.slippage_rate,ticker=tickers.get(symbol))
             quality_watchlist.append({"symbol":symbol,"timeframe":tf,"score":float(score),
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
@@ -68,7 +74,7 @@ def run_cycle(state):
                 signal["market_regime"]=current_regime.get("regime","unknown")
                 signal["feature_schema_hash"]=feature_schema_hash
                 signal["signal_quality"]=quality
-                signal["market_memory"]=market_memory(vector,state.get("closed_samples",[]))
+                signal["market_memory"]=market_memory(vector,state.get("closed_samples",[]),\n                    market_regime=current_regime.get("regime"),timeframe=tf)
                 signal["news_context"]={"adjustment":round(news_adjustment,6),"features":news_features,
                     "model_probability":model_probability,
                     "news_items_24h":len(state.get("news",[])),"economic_events_24h":len(state.get("economic_events",[]))}
