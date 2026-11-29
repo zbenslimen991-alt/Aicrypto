@@ -178,7 +178,8 @@ def run_cycle(state):
     state["ai_intelligence"]["strategy_lab"]=strategy_lab_report
     state["ai_intelligence"]["signal_quality_watchlist"]=sorted(quality_watchlist,key=lambda row:row["score"],reverse=True)[:100]
     state["stats"].update({"cycles":state["stats"].get("cycles",0)+1,"symbols_seen":len(symbols),
-      "streams_seen":sum(len(v) for v in market.values()),"errors":len(errors),\n      "api_error_categories":summarize_api_errors(errors),"api_error_examples":errors[:10],
+      "streams_seen":sum(len(v) for v in market.values()),"errors":len(errors),
+      "api_error_categories":summarize_api_errors(errors),"api_error_examples":errors[:10],
       "new_closed_signals":len(closed),"news_items_24h":len(state.get("news",[])),
       "economic_events_24h":len(state.get("economic_events",[])),
       "news_sources_ok":state.get("news_stats",{}).get("successful_sources",0),
