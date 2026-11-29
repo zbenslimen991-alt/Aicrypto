@@ -63,7 +63,10 @@ def _signal_summary(row, closed=False):
     closed_fields=("exit_price","gross_return","net_return","fee_cost_pct",
                    "execution_cost_pct","total_cost_pct","closed_ts","exit_reason")
     open_fields=("strategy_selected","entry_zone_low","entry_zone_high","plan_source",
-                 "strategy_selection_source","score","created_ts")
+                 "strategy_selection_source","score","created_ts","tp_min_net_pct",
+                 "tp_net_target_pct","trailing_progress_net_pct","trailing_progress_ratio",
+                 "trailing_locked_net_pct","estimated_spread_pct","estimated_fee_rate",
+                 "estimated_slippage_rate")
     fields=common+(closed_fields if closed else open_fields)
     result={key:row.get(key) for key in fields if key in row}
     if not closed:
