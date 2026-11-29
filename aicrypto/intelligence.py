@@ -412,7 +412,8 @@ def performance_by_timeframe(samples):
     return {"status": "observed" if result else "awaiting_timeframe_labels", "timeframes": result}
 
 
-def market_memory(current_features, samples, neighbors=25, max_history=1500, max_features=256,\n                  market_regime=None, timeframe=None):
+def market_memory(current_features, samples, neighbors=25, max_history=1500, max_features=256,
+                  market_regime=None, timeframe=None):
     """Find similar previously closed observations; descriptive only, never an entry gate."""
     try:
         current = np.asarray(current_features, dtype=float).reshape(-1)
@@ -456,7 +457,8 @@ def market_memory(current_features, samples, neighbors=25, max_history=1500, max
     weight_sum = float(weights.sum())
     return {
         "status": "observed",
-        "method": "standardized_nearest_historical_features",\n        "cohort": cohort,
+        "method": "standardized_nearest_historical_features",
+        "cohort": cohort,
         "history_samples": len(rows),
         "similar_samples": int(count),
         "features_compared": int(width),
