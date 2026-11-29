@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _quality_entry_tier, _model_entry_tier, _advance_signals_on_5m
+from aicrypto.engine import _quality_entry_tier, _model_entry_tier, _build_model_trade_plan, _advance_signals_on_5m
 from aicrypto.paper import create_signal
 
 
@@ -82,6 +82,42 @@ class ModelAuthorityTests(unittest.TestCase):
         bad_quality = {**self.quality, "decision": "watch",
                        "top_of_book_spread_pct": 0.02}
         self.assertIsNone(_model_entry_tier(0.95, artifact, bad_quality, self.cfg))
+
+
+class ModelTradePlanTests(unittest.TestCase):
+    def make_candles(self, count=30):
+        rows=[]
+        for i in range(count):
+            close=100.0+i*0.1
+            rows.append({"ts":i*300000,"open":close-0.05,"high":close+0.5,
+                         "low":close-0.5,"close":close,"volume":1000.0})
+        return rows
+
+    def test_plan_uses_best_profitable_strategy_from_closed_history(self):
+        samples=[]
+        for i in range(10):
+            samples.append({"strategy_tags":["hammer_candidate"],"timeframe":"1H",
+                            "market_regime":"bullish_trend","net_return":0.02})
+            samples.append({"strategy_tags":["bullish_engulfing"],"timeframe":"1H",
+                            "market_regime":"bullish_trend","net_return":0.005})
+        plan=_build_model_trade_plan(self.make_candles(),"1H",
+                                     ["hammer_candidate","bullish_engulfing"],
+                                     samples,"bullish_trend")
+        self.assertEqual(plan["strategy"],"hammer_candidate")
+        self.assertGreater(plan["take_profit"],plan["entry"])
+        self.assertLess(plan["stop_loss"],plan["entry"])
+        self.assertAlmostEqual(plan["risk_reward"],2.0)
+
+    def test_plan_uses_safe_regime_fallback_without_enough_history(self):
+        plan=_build_model_trade_plan(self.make_candles(),"4H",[],
+                                     [],"bullish_trend")
+        self.assertEqual(plan["strategy_source"],"regime_fallback")
+        self.assertEqual(plan["strategy"],"TREND_FOLLOW")
+        self.assertLess(plan["stop_loss"],plan["entry"])
+        self.assertGreater(plan["take_profit"],plan["entry"])
+
+    def test_plan_rejects_insufficient_or_invalid_market_data(self):
+        self.assertIsNone(_build_model_trade_plan(self.make_candles(10),"1H",[],[],"unknown"))
 
 
 class FiveMinuteMonitoringTests(unittest.TestCase):
