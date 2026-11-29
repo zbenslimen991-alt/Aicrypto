@@ -280,7 +280,8 @@ def get_learning_samples(path, limit=10000):
                                  "entry_ts": int(payload.get("created_ts", 0) or 0),
                                  "strategy_tags": payload.get("strategy_tags", []),
                                  "market_regime": payload.get("market_regime"),
-                                 "timeframe": row["timeframe"]})
+                                 "timeframe": row["timeframe"],
+                                 "feature_schema_hash": payload.get("feature_schema_hash")})
                 except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
                     continue
         finally:
