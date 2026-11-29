@@ -1,5 +1,5 @@
 """One bounded market scan cycle."""
-import logging,math
+import logging,math,hashlib
 import numpy as np
 from datetime import datetime,timezone
 from config import SETTINGS
@@ -33,6 +33,8 @@ def run_cycle(state):
     registry=state.get("features") or build_registry(cfg.feature_count)
     if len(registry)<cfg.feature_count:registry=build_registry(cfg.feature_count)
     state["features"]=registry
+    feature_names=[spec.get("id",f"feature_{i}") for i,spec in enumerate(registry)] + [f"news_context_{i}" for i in range(len(news_features))]
+    feature_schema_hash=hashlib.sha256("|".join(feature_names).encode("utf-8")).hexdigest()[:20]
     model=DeepSignalModel(len(registry)+len(news_features),layers=cfg.model_layers,width=cfg.model_width,
                           learning_rate=cfg.learning_rate)
     model_connected=model.load_state_dict(state.get("model_weights",{})) and bool(state.get("model_connected",False))
@@ -60,6 +62,7 @@ def run_cycle(state):
                 signal=create_signal(symbol,tf,candles[-1],score,vector)
                 signal["strategy_tags"]=sorted({str(pat.get("name")) for pat in pattern_hits if pat.get("name")}) or ["NO_PATTERN"]
                 signal["market_regime"]=current_regime.get("regime","unknown")
+                signal["feature_schema_hash"]=feature_schema_hash
                 signal["signal_quality"]=signal_quality(candles,cfg.fee_rate,cfg.slippage_rate)
                 signal["market_memory"]=market_memory(vector,state.get("closed_samples",[]))
                 signal["news_context"]={"adjustment":round(news_adjustment,6),"features":news_features,
@@ -79,7 +82,6 @@ def run_cycle(state):
     # Run a chronological model tournament after new closed signals arrive.
     # The newest 20% remains untouched until the final test report is produced.
     if closed or not state.get("model_training"):
-        feature_names=[spec.get("id",f"feature_{i}") for i,spec in enumerate(registry)] + [f"news_context_{i}" for i in range(len(news_features))]
         tournament = ModelTournament(
             len(registry) + len(news_features), layers=cfg.model_layers,
             width=cfg.model_width, learning_rate=cfg.learning_rate,
