@@ -10,6 +10,7 @@ from .paper import create_signal,update_signal
 from .news import fetch_and_analyze,market_news_adjustment
 from .model import DeepSignalModel
 from .training import ModelTournament
+from .intelligence import validate_mutations,build_ai_intelligence
 
 log=logging.getLogger(__name__)
 
@@ -97,7 +98,14 @@ def run_cycle(state):
         elif not state.get("model_artifact") and not model_connected:
             state["model_connected"] = False
 
-    state["mutation_candidates"]=mutate_candidates(registry,cfg.mutation_batch_size)
+    raw_candidates=mutate_candidates(registry,cfg.mutation_batch_size)
+    state["mutation_candidates"]=validate_mutations(
+        registry,raw_candidates,state.get("closed_samples",[]),min_samples=150
+    )
+    state["ai_intelligence"]=build_ai_intelligence(
+        state.get("closed_samples",[]),registry,state.get("model_training",{}),
+        state.get("mutation_candidates",[])
+    )
     state["stats"].update({"cycles":state["stats"].get("cycles",0)+1,"symbols_seen":len(symbols),
       "streams_seen":sum(len(v) for v in market.values()),"errors":len(errors),
       "new_closed_signals":len(closed),"news_items_24h":len(state.get("news",[])),
