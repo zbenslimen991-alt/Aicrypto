@@ -21,10 +21,50 @@ main{min-width:0}.section{display:none;min-width:0;visibility:visible;animation:
 @media(max-width:760px){.top{padding:11px 15px;min-height:62px}.layout{display:block;padding:13px 14px 24px}.side{position:sticky;top:62px;z-index:10;display:flex;overflow-x:auto;gap:3px;padding:7px;margin-bottom:17px;border-radius:9px;scrollbar-width:thin}.side:before{display:none}.nav{white-space:nowrap;width:auto;flex:0 0 auto;padding:9px 11px;font-size:11px}.nav.active:before{left:8px;right:8px;top:auto;bottom:-7px;width:auto;height:2px;border-radius:2px}.two{grid-template-columns:1fr}.heading{align-items:flex-start}.heading h2{font-size:19px}}
 @media(max-width:480px){.top{gap:8px}.brand{gap:9px}.logo{width:34px;height:34px}.brand h1{font-size:13px}.brand p{display:none}.status{gap:7px;font-size:0}.status .dot{flex:0 0 7px}.btn{font-size:10px;padding:7px 9px}.layout{padding:11px 10px 20px}.kpis{gap:8px}.card{padding:13px;border-radius:10px}.kpi-value{font-size:23px}.kpi-label{font-size:9px}.kpi-foot{font-size:9px}.three{grid-template-columns:1fr}.heading{gap:8px;margin-bottom:14px;padding-bottom:12px}.heading p{max-width:260px}.heading>.pill{font-size:9px}.metric-row{font-size:10px}.search{min-width:0;width:100%}.toolbar{width:100%}.table-wrap{border-radius:8px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+ 
+.menu-toggle{display:none;flex:0 0 auto;padding:7px 10px;font-size:17px;line-height:1}
+.menu-overlay{display:none}
+.chart-grid{grid-template-columns:minmax(0,1.55fr) minmax(260px,.85fr);margin:14px 0}
+.chart-card{min-height:245px}
+.chart-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.chart-head h3{margin:0 0 3px}
+.chart-head p{margin:0;color:var(--muted);font-size:10px}
+.chart-area{height:165px;margin-top:12px;position:relative}
+.chart-area svg{width:100%;height:100%;overflow:visible}
+.chart-area .gridline{stroke:#26313d;stroke-width:1;stroke-dasharray:3 5}
+.chart-area .axis-label{fill:#7e8d9d;font-size:9px}
+.chart-area .chart-line{fill:none;stroke:var(--lime);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.chart-area .chart-fill{fill:url(#chartFill);opacity:.18}
+.chart-area .chart-dot{fill:var(--lime);stroke:#111923;stroke-width:2}
+.chart-note{display:flex;justify-content:space-between;color:var(--muted);font-size:10px;margin-top:4px}
+.outcome-layout{display:flex;align-items:center;justify-content:center;gap:23px;min-height:174px}
+.donut{width:124px;height:124px;border-radius:50%;display:grid;place-items:center;flex:0 0 auto;background:conic-gradient(var(--green) 0 var(--win-angle),var(--red) var(--win-angle) var(--loss-angle),#657487 var(--loss-angle) 100%)}
+.donut:after{content:attr(data-total);width:88px;height:88px;background:#111923;border-radius:50%;display:grid;place-items:center;color:#edf2f7;font-size:21px;font-weight:800}
+.legend{display:grid;gap:12px;min-width:100px}
+.legend-row{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:10px}
+.legend-row strong{display:block;color:var(--text);font-size:13px}
+.legend-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
+@media(max-width:1100px){.chart-grid{grid-template-columns:1fr}}
+@media(max-width:760px){
+ .menu-toggle{display:inline-flex;align-items:center;justify-content:center}
+ .top{justify-content:flex-start}
+ .brand{flex:1}
+ .status{margin-left:auto}
+ .layout{display:block;padding:13px 14px 24px}
+ .side{position:fixed;top:0;bottom:0;left:0;z-index:40;width:min(290px,84vw);height:100dvh;overflow-y:auto;overflow-x:hidden;display:block;margin:0;padding:18px 12px;border-radius:0 14px 14px 0;border-left:0;border-top:0;border-bottom:0;background:#0d141c;box-shadow:20px 0 50px #0009;transform:translateX(-110%);transition:transform .24s ease}
+ .side:before{display:block;padding:14px 12px 17px}
+ .nav{display:flex;width:100%;white-space:normal;padding:12px;margin:3px 0;font-size:12px}
+ .nav.active:before{left:-12px;right:auto;top:8px;bottom:8px;width:3px;height:auto;border-radius:0 3px 3px 0}
+ body.menu-open .side{transform:translateX(0)}
+ body.menu-open .menu-overlay{display:block;position:fixed;inset:0;z-index:30;background:#0009;backdrop-filter:blur(2px)}
+ .chart-grid{grid-template-columns:1fr}
+}
+@media(max-width:480px){.outcome-layout{gap:15px}.donut{width:108px;height:108px}.donut:after{width:76px;height:76px}.chart-card{min-height:220px}}
 </style>
 </head>
 <body>
-<header><div class="top"><div class="brand"><div class="logo">A</div><div><h1>AICRYPTO <span class="pill">PAPER AI</span></h1><p>Centre de pilotage du marché & intelligence artificielle</p></div></div><div class="status"><span class="dot"></span><span id="connection">Chargement des données…</span><button class="btn" id="refresh">Actualiser</button></div></div></header>
+<header><div class="top"><button class="menu-toggle btn" id="menuToggle" aria-label="Ouvrir le menu" aria-expanded="false">☰</button><div class="brand"><div class="logo">A</div><div><h1>AICRYPTO <span class="pill">PAPER AI</span></h1><p>Centre de pilotage du marché & intelligence artificielle</p></div></div><div class="status"><span class="dot"></span><span id="connection">Chargement des données…</span><button class="btn" id="refresh">Actualiser</button></div></div></header>
+<div class="menu-overlay" id="menuOverlay"></div>
 <div class="layout">
 <aside class="side" aria-label="Navigation">
 <button class="nav active" data-tab="overview">◈　Vue d'ensemble</button>
@@ -44,7 +84,7 @@ main{min-width:0}.section{display:none;min-width:0;visibility:visible;animation:
 <div class="card"><div class="kpi-label">Signaux fermés</div><div class="kpi-value" id="kClosed">—</div><div class="kpi-foot">Historique total SQL</div></div>
 <div class="card"><div class="kpi-label">Taux de réussite</div><div class="kpi-value" id="kWin">—</div><div class="kpi-foot">Sur les signaux fermés</div></div>
 <div class="card"><div class="kpi-label">Rendement moyen</div><div class="kpi-value" id="kReturn">—</div><div class="kpi-foot">Net estimé par signal fermé</div></div></div>
-<div class="grid two"><div class="card"><h3>Activité du moteur</h3><div class="metric-row"><span>Cycles d'analyse</span><strong id="cycles">—</strong></div><div class="metric-row"><span>Marchés analysés</span><strong id="symbols">—</strong></div><div class="metric-row"><span>Flux timeframe</span><strong id="streams">—</strong></div><div class="metric-row"><span>Erreurs API</span><strong id="errors">—</strong></div><div class="metric-row"><span>Timeframes</span><strong>5m · 15m · 1H · 4H · 1D</strong></div><div class="metric-row"><span>Source</span><strong>OKX Spot / USDT</strong></div></div><div class="card"><h3>État des signaux</h3><div class="metric-row"><span>Ouverts</span><strong id="openCount">—</strong></div><div class="bar"><span id="openBar" style="width:0%"></span></div><div class="metric-row" style="margin-top:18px"><span>Fermés</span><strong id="closedCount">—</strong></div><div class="bar"><span id="closedBar" style="width:0%"></span></div><p class="muted" style="font-size:11px;margin-top:16px">Les statistiques sont actualisées à chaque cycle du scanner.</p></div></div>
+<div class="grid chart-grid"><div class="card chart-card"><div class="chart-head"><div><h3>Performance cumulée</h3><p>Évolution théorique à partir des signaux clôturés</p></div><span class="pill">30 derniers signaux</span></div><div id="performanceChart" class="chart-area"></div></div><div class="card chart-card"><div class="chart-head"><div><h3>Répartition des résultats</h3><p>Gagnants, perdants et équilibre</p></div></div><div id="outcomeChart" class="outcome-layout"></div></div></div><div class="grid two"><div class="card"><h3>Activité du moteur</h3><div class="metric-row"><span>Cycles d'analyse</span><strong id="cycles">—</strong></div><div class="metric-row"><span>Marchés analysés</span><strong id="symbols">—</strong></div><div class="metric-row"><span>Flux timeframe</span><strong id="streams">—</strong></div><div class="metric-row"><span>Erreurs API</span><strong id="errors">—</strong></div><div class="metric-row"><span>Timeframes</span><strong>5m · 15m · 1H · 4H · 1D</strong></div><div class="metric-row"><span>Source</span><strong>OKX Spot / USDT</strong></div></div><div class="card"><h3>État des signaux</h3><div class="metric-row"><span>Ouverts</span><strong id="openCount">—</strong></div><div class="bar"><span id="openBar" style="width:0%"></span></div><div class="metric-row" style="margin-top:18px"><span>Fermés</span><strong id="closedCount">—</strong></div><div class="bar"><span id="closedBar" style="width:0%"></span></div><p class="muted" style="font-size:11px;margin-top:16px">Les statistiques sont actualisées à chaque cycle du scanner.</p></div></div>
 </section>
 <section class="section" id="open"><div class="heading"><div><h2>Signaux ouverts</h2><p>Suivi des signaux paper actifs, des entrées et des niveaux TP / SL.</p></div><span class="pill" id="openBadge">0 actif</span></div><div class="table-wrap" id="openTable"></div></section>
 <section class="section" id="closed"><div class="heading"><div><h2>Signaux fermés</h2><p>Les 100 derniers signaux clôturés, du plus récent au plus ancien.</p></div><div class="toolbar"><input class="search" id="closedSearch" placeholder="Rechercher une paire…"><span class="pill">100 derniers</span></div></div><div class="table-wrap" id="closedTable"></div></section>
@@ -72,12 +112,28 @@ const pct=v=>v==null?'—':(Number(v)*100).toFixed(2)+'%';
 const date=v=>{if(v===null||v===undefined||v==='')return'—';const n=Number(v);const d=new Date(typeof v==='number'||(typeof v==='string'&&/^\\d+(\\.\\d+)?$/.test(v))?(String(v).length<13?n*1000:n):v);return isNaN(d.getTime())?String(v):d.toLocaleString('fr-FR',{timeZone:'Africa/Tunis',hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});};
 const safe=s=>String(s??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const safeUrl=v=>{try{const u=new URL(String(v));return ['http:','https:'].includes(u.protocol)?safe(u.href):'#'}catch{return '#'}};
 function table(rows,closed){if(!rows?.length)return'<div class="empty">Aucun signal disponible pour le moment.</div>';return '<table><thead><tr><th>Paire</th><th>Timeframe</th><th>Entrée</th><th>TP</th><th>SL</th>'+(closed?'<th>Sortie</th><th>Résultat</th><th>Clôture</th><th>Motif</th>':'<th>Score IA</th><th>Ouverture</th>')+'</tr></thead><tbody>'+rows.map(s=>'<tr><td><strong>'+safe(s.symbol)+'</strong></td><td>'+safe(s.timeframe)+'</td><td>'+fmt(s.entry,6)+'</td><td class="good">'+fmt(s.tp,6)+'</td><td class="bad">'+fmt(s.sl,6)+'</td>'+(closed?'<td>'+fmt(s.exit_price,6)+'</td><td class="'+(Number(s.net_return)>=0?'good':'bad')+'">'+pct(s.net_return)+'</td><td>'+date(s.closed_ts)+'</td><td>'+safe(s.exit_reason)+'</td>':'<td>'+pct(s.score)+'</td><td>'+date(s.created_ts)+'</td>')+'</tr>').join('')+'</tbody></table>'}
+function renderCharts(closedRows){
+ const rows=(closedRows||[]).filter(x=>Number.isFinite(Number(x.net_return))).slice(0,30).reverse();
+ const host=$('performanceChart'), donutHost=$('outcomeChart');
+ if(!rows.length){host.innerHTML='<div class="empty">Les performances apparaîtront après la clôture de signaux.</div>';donutHost.innerHTML='<div class="empty">Aucun résultat clôturé disponible.</div>';return;}
+ let equity=100;const values=[equity];rows.forEach(x=>{equity*=1+Number(x.net_return);values.push(equity);});
+ const w=640,h=165,padL=35,padR=12,padT=12,padB=23;
+ const min=Math.min(...values),max=Math.max(...values),range=Math.max(max-min,0.000001);
+ const points=values.map((v,i)=>({x:padL+i*(w-padL-padR)/(values.length-1),y:padT+(max-v)/range*(h-padT-padB)}));
+ const path=points.map((p,i)=>(i?'L':'M')+p.x.toFixed(1)+' '+p.y.toFixed(1)).join(' ');
+ const area=path+' L '+points[points.length-1].x+' '+(h-padB)+' L '+points[0].x+' '+(h-padB)+' Z';
+ const mid=padT+(h-padT-padB)/2;
+ host.innerHTML='<svg viewBox="0 0 '+w+' '+h+'" role="img" aria-label="Courbe de performance cumulée"><defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#c6f135"/><stop offset="1" stop-color="#c6f135" stop-opacity="0"/></linearGradient></defs><line class="gridline" x1="'+padL+'" y1="'+padT+'" x2="'+(w-padR)+'" y2="'+padT+'"/><line class="gridline" x1="'+padL+'" y1="'+mid+'" x2="'+(w-padR)+'" y2="'+mid+'"/><line class="gridline" x1="'+padL+'" y1="'+(h-padB)+'" x2="'+(w-padR)+'" y2="'+(h-padB)+'"/><path class="chart-fill" d="'+area+'"/><path class="chart-line" d="'+path+'"/><circle class="chart-dot" cx="'+points[points.length-1].x+'" cy="'+points[points.length-1].y+'" r="4"/><text class="axis-label" x="2" y="'+(padT+3)+'">'+max.toFixed(1)+'</text><text class="axis-label" x="2" y="'+(h-padB)+'">'+min.toFixed(1)+'</text><text class="axis-label" x="'+padL+'" y="'+(h-5)+'">Début</text><text class="axis-label" x="'+(w-padR-27)+'" y="'+(h-5)+'">Récent</text></svg><div class="chart-note"><span>Indice de départ : 100</span><strong class="'+(equity>=100?'good':'bad')+'">'+(equity-100>=0?'+':'')+(equity-100).toFixed(2)+'%</strong></div>';
+ const wins=rows.filter(x=>Number(x.net_return)>0).length,losses=rows.filter(x=>Number(x.net_return)<0).length,flat=rows.length-wins-losses,total=rows.length;
+ const winAngle=wins/total*100,lossAngle=(wins+losses)/total*100;
+ donutHost.innerHTML='<div class="donut" data-total="'+total+'" style="--win-angle:'+winAngle+'%;--loss-angle:'+lossAngle+'%"></div><div class="legend"><div class="legend-row"><i class="legend-dot" style="background:var(--green)"></i><div>Gagnants<strong>'+wins+' · '+(wins/total*100).toFixed(1)+'%</strong></div></div><div class="legend-row"><i class="legend-dot" style="background:var(--red)"></i><div>Perdants<strong>'+losses+' · '+(losses/total*100).toFixed(1)+'%</strong></div></div><div class="legend-row"><i class="legend-dot" style="background:#657487"></i><div>Équilibre<strong>'+flat+'</strong></div></div></div>';
+}
 function render(d){DATA=d;const o=d.overview||{},h=d.ai_health||{},e=d.ai_evolution||{};
 $('connection').textContent='JSON synchronisé';$('lastUpdate').textContent='Mis à jour : '+date(d.generated_at);$('kOpen').textContent=o.signals_open??0;$('kClosed').textContent=o.signals_closed??0;$('kWin').textContent=pct(o.win_rate);$('kReturn').textContent=pct(o.average_return);
 $('cycles').textContent=o.cycles??0;$('symbols').textContent=o.symbols_seen??0;$('streams').textContent=o.streams_seen??0;$('errors').textContent=o.api_errors??0;
 $('openCount').textContent=o.signals_open??0;$('closedCount').textContent=o.signals_closed??0;$('openBadge').textContent=(o.signals_open??0)+' actif(s)';
 const total=Math.max(1,(o.signals_open||0)+(o.signals_closed||0));$('openBar').style.width=((o.signals_open||0)/total*100)+'%';$('closedBar').style.width=((o.signals_closed||0)/total*100)+'%';
-$('openTable').innerHTML=table(d.open_signals,false);$('closedTable').innerHTML=table((d.closed_signals||[]).slice(0,100),true);
+$('openTable').innerHTML=table(d.open_signals,false);$('closedTable').innerHTML=table((d.closed_signals||[]).slice(0,100),true);renderCharts((d.closed_signals||[]).slice(0,30).reverse());
 $('samples').textContent=h.closed_learning_samples??0;$('features').textContent=h.active_features??0;$('eCycles').textContent=e.cycles??0;$('patterns').textContent=(e.patterns||[]).length;$('mutations').textContent=(e.mutation_candidates||[]).length;
 $('healthBadge').textContent=h.training_ready?'Données suffisantes':'Apprentissage en collecte';
 $('healthDetails').innerHTML=[['Échantillons fermés',h.closed_learning_samples??0],['Seuil de préparation',h.min_samples_for_training??30],['Registre de fonctionnalités',h.feature_registry_size??0],['Motifs découverts',h.patterns_discovered??0],['Erreurs API',h.api_errors??0],['Réseau profond connecté',h.model_connected?'Oui':'Pas encore']].map(x=>'<div class="metric-row"><span class="muted">'+x[0]+'</span><strong>'+safe(x[1])+'</strong></div>').join('');
@@ -181,6 +237,11 @@ function showTab(tab){
  if(location.hash!=='#'+tab) history.replaceState(null,'','#'+tab);
  return true;
 }
+const menuToggle=$('menuToggle'),menuOverlay=$('menuOverlay');
+function closeMenu(){document.body.classList.remove('menu-open');if(menuToggle)menuToggle.setAttribute('aria-expanded','false');}
+if(menuToggle)menuToggle.addEventListener('click',()=>{const open=!document.body.classList.contains('menu-open');document.body.classList.toggle('menu-open',open);menuToggle.setAttribute('aria-expanded',open?'true':'false');});
+if(menuOverlay)menuOverlay.addEventListener('click',closeMenu);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();});
 const sideNavigation=document.querySelector('.side');
 if(sideNavigation){
  sideNavigation.addEventListener('click',function(event){
@@ -188,7 +249,7 @@ if(sideNavigation){
   if(!button||!sideNavigation.contains(button))return;
   event.preventDefault();
   event.stopPropagation();
-  showTab(button.dataset.tab);
+  showTab(button.dataset.tab);closeMenu();
  });
 }
 window.addEventListener('hashchange',()=>showTab(location.hash.slice(1)));
