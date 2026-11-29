@@ -1,8 +1,17 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _quality_entry_tier, _model_entry_tier, _build_model_trade_plan, _advance_signals_on_5m
+from aicrypto.engine import _open_signal_symbols, _quality_entry_tier, _model_entry_tier, _build_model_trade_plan, _advance_signals_on_5m
 from aicrypto.paper import create_signal
+
+
+class OpenSignalUniquenessTests(unittest.TestCase):
+    def test_open_asset_blocks_every_other_timeframe(self):
+        signals = [
+            {"symbol": "BTC-USDT", "timeframe": "1H", "status": "OPEN"},
+            {"symbol": "ETH-USDT", "timeframe": "4H", "status": "CLOSED"},
+        ]
+        self.assertEqual(_open_signal_symbols(signals), {"BTC-USDT"})
 
 
 class QualityEntryTierTests(unittest.TestCase):
@@ -131,6 +140,11 @@ class FiveMinuteMonitoringTests(unittest.TestCase):
             trailing_start_progress=0.30, trailing_initial_lock=0.01,
             trailing_step_progress=0.05, trailing_step_lock=0.05,
         )
+
+    def test_signal_creation_keeps_exact_entry_timestamp(self):
+        signal = create_signal("BTC-USDT", "1H", {"ts": 123456789, "close": 100}, 0.8, [0.1])
+        self.assertEqual(signal["created_ts"], 123456789)
+        self.assertEqual(signal["last_processed_ts"], 123456789)
 
     def test_non_five_minute_signal_uses_each_new_five_minute_bar(self):
         signal = create_signal("BTC-USDT", "1H", {"ts": 300000, "close": 100}, 0.8, [0.1])
