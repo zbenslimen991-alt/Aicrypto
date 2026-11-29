@@ -41,6 +41,7 @@ def create_signal(symbol,timeframe,candle,score,features,tp_pct=.03,sl_pct=.015,
     return {"id":str(uuid.uuid4()),"symbol":symbol,"timeframe":timeframe,"created_ts":candle["ts"],
       "last_processed_ts":candle["ts"],"entry":entry,"tp":tp,
       "tp_min_net_pct":max(.0,float(min_net_tp_pct)),
+      "tp_net_target_pct":max(0.0,_net_return_at_price(entry,tp,fee,side_cost)),
       "sl":entry*(1-sl_pct),"initial_sl":entry*(1-sl_pct),
       "status":"OPEN","score":float(score),"features":features.tolist() if hasattr(features,"tolist") else list(features),"high_watermark":entry,"lowest_price_seen":entry,"highest_price_seen":entry,"estimated_spread_pct":spread,"estimated_fee_rate":_finite_rate(fee),"estimated_slippage_rate":_finite_rate(slippage)}
 
