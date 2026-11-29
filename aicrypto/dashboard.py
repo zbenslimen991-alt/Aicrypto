@@ -48,8 +48,8 @@ def _compact_public(value, array_limit=30, string_limit=500, depth=0, max_depth=
         return result
     if isinstance(value,(list,tuple)):
         rows=list(value)
-        limit=100 if key_hint=="closed_signals" else 20 if key_hint=="news" else array_limit
-        if len(rows)>limit:
+        limit=None if key_hint=="closed_signals" else 20 if key_hint=="news" else array_limit
+        if limit is not None and len(rows)>limit:
             rows=rows[-limit:] if key_hint in ("history","mutation_history","patterns","mutation_archive") else rows[:limit]
         return [_compact_public(x,array_limit,string_limit,depth+1,max_depth) for x in rows]
     if isinstance(value,str) and len(value)>string_limit:
@@ -194,8 +194,8 @@ def export_dashboard(db_path, output_path, state):
                   "events":snapshot["events"],"learning_samples":samples,"public_endpoint":"data.json"}
     }
     # The HTML shell is small; this JSON snapshot is the actual page-load payload.
-    # Bound diagnostics/news while retaining overview totals and the latest 100
-    # closed signal summaries. Keep a safety margin below the requested 1 MiB cap.
+    # Bound diagnostics/news while retaining every closed signal summary for chart ranges.
+    # Keep a safety margin below the requested 1 MiB cap.
     payload=_compact_public(payload,array_limit=30,string_limit=500)
     encoded=json.dumps(_json_safe(payload),ensure_ascii=False,separators=(",",":"),allow_nan=False)
     if len(encoded.encode("utf-8"))>950*1024:
