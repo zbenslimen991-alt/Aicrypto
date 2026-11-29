@@ -123,8 +123,11 @@ def run_cycle(state):
 
     training_record=state.get("model_training",{})
     trained_at=training_record.get("trained_at")
-    history=state.setdefault("ai_history",[])
-    if trained_at and (not history or history[-1].get("trained_at")!=trained_at):
+    history=state.get("ai_history")
+    if not isinstance(history,list):
+        history=[]
+    last_history_stamp=history[-1].get("trained_at") if history and isinstance(history[-1],dict) else None
+    if trained_at and last_history_stamp!=trained_at:
         history.append({
             "trained_at":trained_at,"samples":training_record.get("samples",0),
             "selected_model":training_record.get("selected_model"),
