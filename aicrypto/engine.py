@@ -72,9 +72,11 @@ def run_cycle(state):
     # Run a chronological model tournament after new closed signals arrive.
     # The newest 20% remains untouched until the final test report is produced.
     if closed or not state.get("model_training"):
+        feature_names=[spec.get("id",f"feature_{i}") for i,spec in enumerate(registry)] + [f"news_context_{i}" for i in range(len(news_features))]
         tournament = ModelTournament(
             len(registry) + len(news_features), layers=cfg.model_layers,
-            width=cfg.model_width, learning_rate=cfg.learning_rate
+            width=cfg.model_width, learning_rate=cfg.learning_rate,
+            feature_names=feature_names
         )
         report, artifact = tournament.run(
             state["closed_samples"], previous=state.get("model_artifact", {})
