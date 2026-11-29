@@ -1,8 +1,36 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _open_signal_symbols, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m
+from aicrypto.engine import _open_signal_symbols, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule
 from aicrypto.paper import create_signal
+
+
+class TrainingScheduleTests(unittest.TestCase):
+    def test_first_champion_is_attempted_without_arbitrary_100_sample_floor(self):
+        result = _training_schedule({}, 42, has_champion=False)
+        self.assertTrue(result["training_due"])
+        self.assertEqual(result["reason"], "first_champion_attempt")
+
+    def test_rejected_first_attempt_waits_for_ten_new_closed_signals(self):
+        previous = {"closed_samples_seen": 42, "first_champion_attempted": True}
+        result = _training_schedule(previous, 50, has_champion=False)
+        self.assertFalse(result["training_due"])
+        self.assertEqual(result["new_signals_until_retry"], 2)
+        result = _training_schedule(previous, 52, has_champion=False)
+        self.assertTrue(result["training_due"])
+        self.assertEqual(result["reason"], "ten_new_closed_signals")
+
+    def test_existing_champion_waits_for_ten_new_closes(self):
+        previous = {"closed_samples_seen": 100, "first_champion_attempted": True}
+        result = _training_schedule(previous, 109, has_champion=True)
+        self.assertFalse(result["training_due"])
+        result = _training_schedule(previous, 110, has_champion=True)
+        self.assertTrue(result["training_due"])
+
+    def test_no_samples_waits_for_first_closed_signal(self):
+        result = _training_schedule({}, 0, has_champion=False)
+        self.assertFalse(result["training_due"])
+        self.assertEqual(result["status"], "waiting_for_first_closed_signal")
 
 
 class OpenSignalUniquenessTests(unittest.TestCase):
