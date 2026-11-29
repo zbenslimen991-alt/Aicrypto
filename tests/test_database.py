@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from aicrypto.database import initialize,persist_signals,get_signal_counts,db_session,get_dashboard_snapshot
+from aicrypto.database import initialize,persist_signals,get_signal_counts,db_session,get_dashboard_snapshot,get_learning_samples
 
 class DatabaseTests(unittest.TestCase):
     def test_open_closed_signal_and_learning_sample_persist_once(self):
@@ -25,6 +25,25 @@ class DatabaseTests(unittest.TestCase):
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM signal_events WHERE event_type='OPENED'").fetchone()[0],1)
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM signal_events WHERE event_type='CLOSED'").fetchone()[0],1)
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM signal_events WHERE event_type='STOP_UPDATED'").fetchone()[0],1)
+
+    def test_learning_loader_returns_more_than_ten_thousand_closed_signals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"aicrypto.sqlite"
+            initialize(path)
+            with db_session(path) as con:
+                signals=[]
+                samples=[]
+                for i in range(10005):
+                    sid=f"history-{i}"
+                    payload='{"strategy_tags":["PULLBACK"],"market_regime":"range","feature_schema_hash":"schema"}'
+                    signals.append((sid,"BTC-USDT","1H","CLOSED",i+1,i+2,100.0,103.0,98.0,98.0,101.0,"TAKE_PROFIT",0.8,0.01,1,payload))
+                    samples.append((sid,"[0.1,0.2]",1,0.01,i+2))
+                con.executemany("""INSERT INTO signals(signal_id,symbol,timeframe,status,created_ts,closed_ts,entry,take_profit,stop_loss,initial_stop_loss,exit_price,exit_reason,score,net_return,label,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",signals)
+                con.executemany("INSERT INTO learning_samples(signal_id,features_json,label,net_return,closed_ts) VALUES(?,?,?,?,?)",samples)
+            loaded=get_learning_samples(path)
+            self.assertEqual(len(loaded),10005)
+            self.assertEqual(loaded[0]["signal_id"],"history-0")
+            self.assertEqual(loaded[-1]["signal_id"],"history-10004")
 
     def test_database_rotates_and_reads_all_shards_as_one(self):
         with tempfile.TemporaryDirectory() as tmp:
