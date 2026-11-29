@@ -44,8 +44,22 @@ jobs:
           cache: "pip"
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
+      - name: Compile Python modules
+        run: python -m compileall -q aicrypto tests
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+      - name: Validate dashboard JavaScript
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("docs/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.S)
+          if not scripts:
+              raise SystemExit("No inline dashboard script found")
+          Path("/tmp/aicrypto-dashboard.js").write_text("\\n".join(scripts), encoding="utf-8")
+          PY
+          node --check /tmp/aicrypto-dashboard.js
       - name: Run one bounded paper cycle
         run: python -m aicrypto
       - name: Upload SQL database shards and state snapshot
