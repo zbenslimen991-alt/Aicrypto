@@ -98,6 +98,57 @@ def _best_threshold(y, p, returns):
     return best[1] if best else None
 
 
+def _split_calibration_selection(tune_rows, min_calibration=20, min_selection=5):
+    """Find a chronological calibration/selection boundary after purging overlaps.
+
+    Calibration is always older than selection, and every calibration outcome
+    must be known before the first selection entry. The untouched test partition
+    is not involved in this search.
+    """
+    rows = list(tune_rows or [])
+    candidates = []
+    for split in range(1, len(rows)):
+        calibration_raw = rows[:split]
+        selection = rows[split:]
+        if len(selection) < min_selection:
+            continue
+        selection_start = min(row[3] for row in selection)
+        calibration_indices = [
+            i for i, row in enumerate(calibration_raw) if row[4] < selection_start
+        ]
+        calibration = [calibration_raw[i] for i in calibration_indices]
+        if len(calibration) < min_calibration:
+            continue
+        if len({row[1] for row in calibration}) < 2:
+            continue
+        # Prefer the boundary with the strongest balance of usable samples,
+        # while retaining a minimum calibration set and a meaningful selection set.
+        balance = min(len(calibration) / float(min_calibration),
+                      len(selection) / float(min_selection))
+        candidates.append((balance, len(calibration) + len(selection),
+                           split, calibration_raw, calibration, selection,
+                           calibration_indices))
+    if not candidates:
+        return [], [], [], [], {
+            "split_index": None, "candidate_boundaries_checked": max(0, len(rows) - 1),
+            "failure": "no_chronological_boundary_with_minimum_samples"
+        }
+    _, _, split, calibration_raw, calibration, selection, indices = max(
+        candidates, key=lambda item: (item[0], item[1], -item[2])
+    )
+    return calibration_raw, calibration, selection, indices, {
+        "split_index": int(split),
+        "candidate_boundaries_checked": max(0, len(rows) - 1),
+        "calibration_raw_samples": len(calibration_raw),
+        "calibration_samples": len(calibration),
+        "purged_calibration_samples": len(calibration_raw) - len(calibration),
+        "selection_samples": len(selection),
+        "calibration_end_close": max((row[4] for row in calibration), default=None),
+        "selection_start": min((row[3] for row in selection), default=None),
+        "selection_end_close": max((row[4] for row in selection), default=None)
+    }
+
+
 class ModelTournament:
     """Fit on oldest data, select on tune, report once on untouched newest test."""
     def __init__(self, input_size, layers=50, width=16, learning_rate=.0002, feature_names=None):
@@ -232,14 +283,21 @@ class ModelTournament:
             tune_start=min(r[3] for r in tune_raw);test_start=min(r[3] for r in test)
             train=[r for r in train_raw if r[4]<tune_start];tune=[r for r in tune_raw if r[4]<test_start]
             data_quality["purged_train_samples"]=len(train_raw)-len(train);data_quality["purged_tune_samples"]=len(tune_raw)-len(tune)
-            midpoint=len(tune)//2;calibration_raw,selection=tune[:midpoint],tune[midpoint:]
-            if selection:
-                selection_start=min(r[3] for r in selection)
-                calibration_indices=[i for i,r in enumerate(calibration_raw) if r[4]<selection_start]
-                calibration=[calibration_raw[i] for i in calibration_indices]
-            data_quality["purged_calibration_samples"]=len(calibration_raw)-len(calibration)
-            data_quality["calibration_samples"]=len(calibration);data_quality["selection_samples"]=len(selection)
-            data_quality["time_boundaries"]={"train_start":train[0][3] if train else None,"train_end_close":max((r[4] for r in train),default=None),"tune_start":tune[0][3] if tune else None,"calibration_end_close":max((r[4] for r in calibration),default=None),"selection_start":selection[0][3] if selection else None,"selection_end_close":max((r[4] for r in selection),default=None),"test_start":test[0][3] if test else None,"test_end_close":max((r[4] for r in test),default=None)}
+            calibration_raw,calibration,selection,calibration_indices,tune_split_report = _split_calibration_selection(tune)
+            data_quality["tune_calibration_selection_split"] = tune_split_report
+            data_quality["purged_calibration_samples"] = len(calibration_raw) - len(calibration)
+            data_quality["calibration_samples"] = len(calibration)
+            data_quality["selection_samples"] = len(selection)
+            data_quality["time_boundaries"] = {
+                "train_start": train[0][3] if train else None,
+                "train_end_close": max((r[4] for r in train), default=None),
+                "tune_start": tune[0][3] if tune else None,
+                "calibration_end_close": max((r[4] for r in calibration), default=None),
+                "selection_start": selection[0][3] if selection else None,
+                "selection_end_close": max((r[4] for r in selection), default=None),
+                "test_start": test[0][3] if test else None,
+                "test_end_close": max((r[4] for r in test), default=None)
+            }
         data_quality["effective_train_samples"]=len(train);data_quality["effective_tune_samples"]=len(tune);data_quality["effective_test_samples"]=len(test)
         if len(train) < 2 or len(set(x[1] for x in train)) < 2:
             return {"accepted": False, "reason": "training_partition_needs_both_classes", "reason_detail": _reason_detail("training_partition_needs_both_classes"),
@@ -247,8 +305,18 @@ class ModelTournament:
         # A candidate cannot be calibrated or validated when chronological
         # splitting/purging leaves either holdout partition empty. Keep the
         # previous Champion and let the baseline signal engine continue.
-        if not tune or not test or len(calibration)<20 or len(selection)<5 or len(set(r[1] for r in calibration))<2:
-            return {"accepted":False,"reason":"insufficient_purged_calibration_or_selection_partition","reason_detail":_reason_detail("insufficient_purged_calibration_or_selection_partition"),"samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
+        if not tune or not test or len(calibration) < 20 or len(selection) < 5 or len(set(r[1] for r in calibration)) < 2:
+            split_info = data_quality.get("tune_calibration_selection_split", {})
+            detail = (
+                "بعد التنقية الزمنية: Tune=%d، Calibration=%d (المطلوب 20 مع الفئتين)، "
+                "Selection=%d (المطلوب 5)، Test=%d. لم يتم تخفيف منع التسرب."
+                % (len(tune), len(calibration), len(selection), len(test))
+            )
+            return {"accepted": False,
+                    "reason": "insufficient_purged_calibration_or_selection_partition",
+                    "reason_detail": detail,
+                    "samples": n, "data_quality": data_quality,
+                    "model_config": model_config}, previous or {}
         Xtr = np.stack([x[0] for x in train]); ytr = np.asarray([x[1] for x in train])
         Xtu = np.stack([x[0] for x in tune]); ytu = np.asarray([x[1] for x in tune])
         Xte = np.stack([x[0] for x in test]); yte = np.asarray([x[1] for x in test])
