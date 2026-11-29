@@ -125,6 +125,7 @@ def export_dashboard(db_path, output_path, state):
         {"title":"Historique de performance par stratégie et timeframe","status":"Attribution de stratégie à intégrer avant classement"}
       ]),
       "database":{"engine":"SQLite","shards":snapshot["shards"],"max_shard_mb":90,
+                  "health":state.get("stats",{}).get("database_health",{}),
                   "events":snapshot["events"],"learning_samples":samples,"public_endpoint":"data.json"}
     }
     p=Path(output_path);p.parent.mkdir(parents=True,exist_ok=True)
