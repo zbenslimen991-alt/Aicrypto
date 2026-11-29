@@ -65,19 +65,18 @@ def run_cycle(state):
                                if model_connected and artifact else (model.predict(vector) if model_connected else None))
             score=(.80*technical_score+.20*model_probability) if model_probability is not None else technical_score
             key=(symbol,tf)
-            quality=signal_quality(candles,cfg.fee_rate,cfg.slippage_rate,ticker=tickers.get(symbol))
-            quality_watchlist.append({"symbol":symbol,"timeframe":tf,"score":float(score),
+            quality=signal_quality(candles,cfg.fee_rate,cfg.slippage_rate,ticker=tickers.get(symbol),\n                higher_timeframes=frames,timeframe=tf,\n                min_quality_score=cfg.signal_quality_min_score,\n                min_quote_volume_24h=cfg.min_quote_volume_24h,\n                max_spread_pct=cfg.max_signal_spread_pct)\n            raw_score=float(score)\n            score=raw_score*(.75+.25*float(quality.get("quality_score",0.0))/100.0)\n            quality_watchlist.append({"symbol":symbol,"timeframe":tf,"raw_score":raw_score,\n                                      "score":float(score),"decision":quality.get("decision","reject"),
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
-            if key not in open_keys and score>=cfg.min_signal_score and active<cfg.max_open_signals:
+            if (key not in open_keys and quality.get("decision")=="pass"\n                    and score>=cfg.min_signal_score and active<cfg.max_open_signals):
                 signal=create_signal(symbol,tf,candles[-1],score,vector,
                     spread_pct=quality.get("top_of_book_spread_pct") or 0.0)
                 entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
                 signal["strategy_tags"]=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")}) or ["NO_PATTERN"]
                 signal["market_regime"]=current_regime.get("regime","unknown")
                 signal["feature_schema_hash"]=feature_schema_hash
-                signal["signal_quality"]=quality
+                signal["signal_quality"]=quality\n                signal["raw_score"]=raw_score\n                signal["quality_adjusted_score"]=float(score)
                 signal["market_memory"]=market_memory(vector,state.get("closed_samples",[]),
                     market_regime=current_regime.get("regime"),timeframe=tf)
                 signal["news_context"]={"adjustment":round(news_adjustment,6),"features":news_features,
