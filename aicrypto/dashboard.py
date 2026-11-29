@@ -35,6 +35,51 @@ def _recent_rows(rows, now=None):
     return sorted(result,key=lambda x:x.get("published_at",""),reverse=True)
 
 
+
+def _compact_public(value, array_limit=30, string_limit=500, depth=0, max_depth=8):
+    """Bound nested diagnostic payloads so the public dashboard stays lightweight."""
+    if depth >= max_depth:
+        return None
+    if isinstance(value, dict):
+        result={}
+        for key,item in list(value.items())[:100]:
+            result[str(key)]=_compact_public(item,array_limit,string_limit,depth+1,max_depth)
+        return result
+    if isinstance(value,(list,tuple)):
+        rows=list(value)
+        if len(rows)>array_limit:
+            rows=rows[-array_limit:] if depth and depth <= 3 else rows[:array_limit]
+        return [_compact_public(x,array_limit,string_limit,depth+1,max_depth) for x in rows]
+    if isinstance(value,str) and len(value)>string_limit:
+        return value[:string_limit]+"…"
+    return value
+
+
+def _signal_summary(row, closed=False):
+    """Keep only fields rendered by the public signal tables; never publish feature vectors."""
+    common=("id","symbol","timeframe","entry","tp","sl")
+    closed_fields=("exit_price","gross_return","net_return","fee_cost_pct",
+                   "execution_cost_pct","total_cost_pct","closed_ts","exit_reason")
+    open_fields=("strategy_selected","entry_zone_low","entry_zone_high","plan_source",
+                 "strategy_selection_source","score","created_ts")
+    fields=common+(closed_fields if closed else open_fields)
+    result={key:row.get(key) for key in fields if key in row}
+    if not closed:
+        quality=row.get("signal_quality")
+        if isinstance(quality,dict):
+            result["signal_quality"]={k:quality.get(k) for k in
+                                      ("status","estimated_net_reward_risk") if k in quality}
+        memory=row.get("market_memory")
+        if isinstance(memory,dict):
+            result["market_memory"]={k:memory.get(k) for k in
+                                     ("similar_samples","weighted_win_rate") if k in memory}
+    return result
+
+
+def _json_bytes(value):
+    return len(json.dumps(value,ensure_ascii=False,separators=(",",":"),
+                          allow_nan=False).encode("utf-8"))
+
 def export_dashboard(db_path, output_path, state):
     snapshot=get_dashboard_snapshot(db_path)
     counts=snapshot["counts"]
@@ -93,7 +138,8 @@ def export_dashboard(db_path, output_path, state):
         "total_return":_safe_float(snapshot["return_sum"]),
         "last_cycle_utc":stats.get("last_cycle_utc"),"api_errors":stats.get("errors",0)
       },
-      "open_signals":opened,"closed_signals":closed,
+      "open_signals":[_signal_summary(x) for x in opened],
+      "closed_signals":[_signal_summary(x,closed=True) for x in closed],
       "news":news_rows[:20],
       "news_overview":news_overview,
       "economic_events":_recent_rows(state.get("economic_events",[])),
@@ -142,8 +188,19 @@ def export_dashboard(db_path, output_path, state):
                   "health":state.get("stats",{}).get("database_health",{}),
                   "events":snapshot["events"],"learning_samples":samples,"public_endpoint":"data.json"}
     }
+    # The HTML shell is small; this JSON snapshot is the actual page-load payload.
+    # Bound diagnostics/news while retaining overview totals and the latest 100
+    # closed signal summaries. Keep a safety margin below the requested 1 MiB cap.
+    payload=_compact_public(payload,array_limit=30,string_limit=500)
+    encoded=json.dumps(_json_safe(payload),ensure_ascii=False,separators=(",",":"),allow_nan=False)
+    if len(encoded.encode("utf-8"))>950*1024:
+        payload=_compact_public(payload,array_limit=12,string_limit=240,max_depth=6)
+        encoded=json.dumps(_json_safe(payload),ensure_ascii=False,separators=(",",":"),allow_nan=False)
+    if len(encoded.encode("utf-8"))>1024*1024:
+        raise ValueError("Dashboard data.json exceeds the 1 MiB limit after compaction: "
+                         f"{len(encoded.encode('utf-8'))} bytes")
     p=Path(output_path);p.parent.mkdir(parents=True,exist_ok=True)
     tmp=p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(_json_safe(payload),ensure_ascii=False,separators=(",",":"),allow_nan=False),encoding="utf-8")
+    tmp.write_text(encoded,encoding="utf-8")
     tmp.replace(p)
     return payload
