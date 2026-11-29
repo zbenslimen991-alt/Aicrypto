@@ -3,7 +3,8 @@ import numpy as np
 
 from aicrypto.intelligence import (
     build_ai_intelligence, market_correlations, market_memory, market_regime, model_drift,
-    performance_by_regime, performance_by_timeframe, portfolio_risk_monitor, risk_monitor,\n    signal_quality, strategy_arena, validate_mutations,
+    performance_by_regime, performance_by_timeframe, portfolio_risk_monitor, risk_monitor,
+    signal_quality, strategy_arena, validate_mutations,
 )
 
 
@@ -124,7 +125,8 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(result["open_signals"], 2)
         self.assertEqual(result["distinct_symbols"], 2)
         self.assertIn("not monetary portfolio risk", result["limitations"][0])
-\n    def test_ai_report_contains_all_diagnostic_tracks(self):
+
+    def test_ai_report_contains_all_diagnostic_tracks(self):
         report = build_ai_intelligence(self.samples, self.registry, {}, [])
         self.assertIn("risk_monitor", report)
         self.assertIn("model_drift", report)
@@ -132,7 +134,8 @@ class IntelligenceTests(unittest.TestCase):
         self.assertIn("genetic_evolution", report)
         self.assertIn("model_diagnostics", report)
         self.assertIn("regime_performance", report)
-        self.assertIn("timeframe_performance", report)\n        self.assertIn("portfolio_risk", report)
+        self.assertIn("timeframe_performance", report)
+        self.assertIn("portfolio_risk", report)
 
 
 if __name__ == "__main__":
