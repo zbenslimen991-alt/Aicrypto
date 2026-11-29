@@ -9,7 +9,7 @@ from sklearn.metrics import roc_auc_score, brier_score_loss
 
 
 # Fixed embargo between chronological model partitions.
-TEMPORAL_GAP_SECONDS = 4 * 60 * 60
+TEMPORAL_GAP_MS = 4 * 60 * 60 * 1000
 
 
 def _reason_detail(reason):
@@ -102,7 +102,7 @@ def _best_threshold(y, p, returns):
     return best[1] if best else None
 
 
-def _split_calibration_selection(tune_rows, min_calibration=20, min_selection=5, gap_seconds=0):
+def _split_calibration_selection(tune_rows, min_calibration=20, min_selection=5, gap_ms=0):
     """Find a chronological calibration/selection boundary after purging overlaps.
 
     Calibration is always older than selection, and every calibration outcome
@@ -118,7 +118,7 @@ def _split_calibration_selection(tune_rows, min_calibration=20, min_selection=5,
             continue
         selection_start = min(row[3] for row in selection)
         calibration_indices = [
-            i for i, row in enumerate(calibration_raw) if row[4] <= selection_start - int(gap_seconds)
+            i for i, row in enumerate(calibration_raw) if row[4] <= selection_start - int(gap_ms)
         ]
         calibration = [calibration_raw[i] for i in calibration_indices]
         if len(calibration) < min_calibration:
@@ -168,7 +168,7 @@ class ModelTournament:
             "input_features": self.input_size,
             "validation": "chronological_60_20_20",
             "split": {"train": 0.60, "tune": 0.20, "test": 0.20},
-            "temporal_gap_seconds": TEMPORAL_GAP_SECONDS,
+            "temporal_gap_ms": TEMPORAL_GAP_MS,
             "temporal_gap_hours": 4,
             "gbm": {
                 "algorithm": "HistGradientBoostingClassifier",
@@ -271,7 +271,7 @@ class ModelTournament:
                         "purging": "entry_close_overlap_purge" if has_entry_timestamps else "unavailable_legacy_timestamps",
                         "purged_train_samples": 0, "purged_tune_samples": 0,
                         "purged_calibration_samples": 0, "calibration_samples": 0,
-                        "temporal_gap_seconds": TEMPORAL_GAP_SECONDS,
+                        "temporal_gap_ms": TEMPORAL_GAP_MS,
                         "selection_samples": 0, "time_boundaries": {}}
         if expected_schema_hash is not None and not source_rows and incompatible_schema_samples:
             return {"accepted": False, "reason": "stale_feature_schema", "reason_detail": _reason_detail("stale_feature_schema"),
@@ -288,9 +288,9 @@ class ModelTournament:
         calibration,selection,calibration_indices=[],[],[]
         if tune_raw and test:
             tune_start=min(r[3] for r in tune_raw);test_start=min(r[3] for r in test)
-            train=[r for r in train_raw if r[4] <= tune_start - TEMPORAL_GAP_SECONDS];tune=[r for r in tune_raw if r[4] <= test_start - TEMPORAL_GAP_SECONDS]
+            train=[r for r in train_raw if r[4] <= tune_start - TEMPORAL_GAP_MS];tune=[r for r in tune_raw if r[4] <= test_start - TEMPORAL_GAP_MS]
             data_quality["purged_train_samples"]=len(train_raw)-len(train);data_quality["purged_tune_samples"]=len(tune_raw)-len(tune)
-            calibration_raw,calibration,selection,calibration_indices,tune_split_report = _split_calibration_selection(tune, gap_seconds=TEMPORAL_GAP_SECONDS)
+            calibration_raw,calibration,selection,calibration_indices,tune_split_report = _split_calibration_selection(tune, gap_ms=TEMPORAL_GAP_MS)
             data_quality["tune_calibration_selection_split"] = tune_split_report
             data_quality["purged_calibration_samples"] = len(calibration_raw) - len(calibration)
             data_quality["calibration_samples"] = len(calibration)
@@ -298,13 +298,13 @@ class ModelTournament:
             data_quality["time_boundaries"] = {
                 "train_start": train[0][3] if train else None,
                 "train_end_close": max((r[4] for r in train), default=None),
-                "train_to_tune_gap_seconds": (tune[0][3] - max((r[4] for r in train), default=tune[0][3])) if train and tune else None,
+                "train_to_tune_gap_ms": (tune[0][3] - max((r[4] for r in train), default=tune[0][3])) if train and tune else None,
                 "tune_start": tune[0][3] if tune else None,
                 "calibration_end_close": max((r[4] for r in calibration), default=None),
-                "calibration_to_selection_gap_seconds": (min((r[3] for r in selection), default=0) - max((r[4] for r in calibration), default=0)) if calibration and selection else None,
+                "calibration_to_selection_gap_ms": (min((r[3] for r in selection), default=0) - max((r[4] for r in calibration), default=0)) if calibration and selection else None,
                 "selection_start": selection[0][3] if selection else None,
                 "selection_end_close": max((r[4] for r in selection), default=None),
-                "selection_to_test_gap_seconds": (test[0][3] - max((r[4] for r in selection), default=test[0][3])) if selection and test else None,
+                "selection_to_test_gap_ms": (test[0][3] - max((r[4] for r in selection), default=test[0][3])) if selection and test else None,
                 "test_start": test[0][3] if test else None,
                 "test_end_close": max((r[4] for r in test), default=None)
             }
