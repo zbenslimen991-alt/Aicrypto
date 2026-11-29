@@ -88,6 +88,7 @@ def export_dashboard(db_path, output_path, state):
       "news":news_rows[:20],
       "news_overview":news_overview,
       "economic_events":_recent_rows(state.get("economic_events",[])),
+      "upcoming_economic_events":state.get("upcoming_economic_events",[]),
       "news_stats":state.get("news_stats",{}),
       "ai_health":{
         "model_layers":50,"model_connected":bool(state.get("model_connected",False)),
