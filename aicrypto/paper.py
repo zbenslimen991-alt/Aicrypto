@@ -74,10 +74,10 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
             "fee_cost_pct":entry_fee_cost+exit_fee_cost,
             "execution_cost_pct":(entry_fill-float(entry))/float(entry)+(float(reference_exit)-exit_fill)/float(entry),
             "gross_return":gross,"total_cost_pct":gross-net,
-            "closed_ts":candle["ts"],"net_return":net,"label":int(net>0)
+            "closed_ts":int(candle["ts"])+{"1m":60000,"3m":180000,"5m":300000,"15m":900000,"30m":1800000,"1H":3600000,"2H":7200000,"4H":14400000,"6H":21600000,"12H":43200000,"1D":86400000,"1W":604800000}.get(sig.get("monitor_timeframe","5m"),300000),"closed_ts_is_close_time":True,"net_return":net,"label":int(net>0)
         })
         entry_price=float(entry)
-        sample={"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"],"closed_ts":int(candle["ts"]),"entry_ts":int(sig.get("created_ts",0)),"strategy_tags":sig.get("strategy_tags",[]),"market_regime":sig.get("market_regime"),"timeframe":sig.get("timeframe"),"max_favorable_pct":max(0.0,float(sig.get("highest_price_seen",entry))/entry_price-1.0),"max_adverse_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"best_entry_pullback_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"feature_schema_hash":sig.get("feature_schema_hash")}
+        sample={"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"],"closed_ts":int(sig["closed_ts"]),"entry_ts":int(sig.get("created_ts",0)),"strategy_tags":sig.get("strategy_tags",[]),"market_regime":sig.get("market_regime"),"timeframe":sig.get("timeframe"),"max_favorable_pct":max(0.0,float(sig.get("highest_price_seen",entry))/entry_price-1.0),"max_adverse_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"best_entry_pullback_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"feature_schema_hash":sig.get("feature_schema_hash")}
         return sample
     high=max(sig.get("high_watermark",entry),candle["high"]); sig["high_watermark"]=high
     progress=max(0.,min(1.,(high-entry)/max(distance,1e-12)))
