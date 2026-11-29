@@ -45,6 +45,31 @@ def export_dashboard(db_path, output_path, state):
     patterns=state.get("patterns",[])
     stats=state.get("stats",{})
     samples=snapshot["samples"]
+    news_rows=_recent_rows(state.get("news",[]))
+    news_positive=sum(1 for x in news_rows if x.get("sentiment")=="positive")
+    news_negative=sum(1 for x in news_rows if x.get("sentiment")=="negative")
+    news_neutral=sum(1 for x in news_rows if x.get("sentiment")=="neutral")
+    news_directional=news_positive+news_negative
+    news_scores=[_safe_float(x.get("sentiment_score")) for x in news_rows]
+    news_avg_score=(sum(news_scores)/len(news_scores)) if news_scores else 0.0
+    news_sources={}
+    for item in news_rows:
+        source=str(item.get("source") or "Unknown")
+        news_sources[source]=news_sources.get(source,0)+1
+    news_overview={
+        "total":len(news_rows),
+        "positive":news_positive,"negative":news_negative,"neutral":news_neutral,
+        "positive_pct":(news_positive/len(news_rows)) if news_rows else 0.0,
+        "negative_pct":(news_negative/len(news_rows)) if news_rows else 0.0,
+        "neutral_pct":(news_neutral/len(news_rows)) if news_rows else 0.0,
+        "sentiment_index":round(50.0+50.0*max(-1.0,min(1.0,news_avg_score)),1),
+        "high_impact":sum(1 for x in news_rows if x.get("impact")=="high"),
+        "medium_impact":sum(1 for x in news_rows if x.get("impact")=="medium"),
+        "low_impact":sum(1 for x in news_rows if x.get("impact")=="low"),
+        "top_sources":[{"name":name,"count":count} for name,count in
+                       sorted(news_sources.items(),key=lambda pair:(-pair[1],pair[0]))[:5]],
+        "directional_articles":news_directional
+    }
     payload={
       "schema_version":1,
       "generated_at":datetime.now(timezone.utc).isoformat(),
@@ -60,7 +85,8 @@ def export_dashboard(db_path, output_path, state):
         "last_cycle_utc":stats.get("last_cycle_utc"),"api_errors":stats.get("errors",0)
       },
       "open_signals":opened,"closed_signals":closed,
-      "news":_recent_rows(state.get("news",[]))[:20],
+      "news":news_rows[:20],
+      "news_overview":news_overview,
       "economic_events":_recent_rows(state.get("economic_events",[])),
       "news_stats":state.get("news_stats",{}),
       "ai_health":{
