@@ -32,9 +32,14 @@ def train_decision_policy(samples, expected_features=None, expected_schema_hash=
     """Fit expected-return strategy heads and excursion/entry-pullback regression."""
     rows=_valid_rows(samples, expected_features, expected_schema_hash)
     strategies={}
-    names=sorted({tag for row,_,_ in rows for tag in (row.get("strategy_tags") or [])})
-    for name in names:
-        subset=[(row,x,ret) for row,x,ret in rows if name in (row.get("strategy_tags") or [])]
+    contexts=sorted({(tag,str(row.get("timeframe") or "unknown"),
+                       str(row.get("market_regime") or "unknown"))
+                      for row,_,_ in rows for tag in (row.get("strategy_tags") or [])})
+    for name,timeframe,regime in contexts:
+        subset=[(row,x,ret) for row,x,ret in rows
+                if name in (row.get("strategy_tags") or [])
+                and str(row.get("timeframe") or "unknown")==timeframe
+                and str(row.get("market_regime") or "unknown")==regime]
         if len(subset)<25:
             continue
         X=np.stack([x for _,x,_ in subset])
@@ -45,9 +50,11 @@ def train_decision_policy(samples, expected_features=None, expected_schema_hash=
                                              l2_regularization=2.0,early_stopping=False,
                                              random_state=23)
         model.fit(X,y)
-        strategies[name]={
+        key=f"{name}|{timeframe}|{regime}"
+        strategies[key]={
             "model":base64.b64encode(pickle.dumps(model,protocol=4)).decode("ascii"),
-            "samples":len(subset),"mean_return":float(y.mean())
+            "samples":len(subset),"mean_return":float(y.mean()),
+            "strategy":name,"timeframe":timeframe,"market_regime":regime
         }
     level_rows=[]
     for row,x,_ in rows:
@@ -86,7 +93,7 @@ def select_strategy(candidates, features, policy, samples, timeframe, regime):
     scored=[]
     x=np.asarray(features,dtype=np.float32).reshape(1,-1)
     for name in names:
-        head=heads.get(name)
+        head=heads.get(f"{name}|{timeframe}|{regime}") or heads.get(name)
         if head:
             try:
                 expected=float(_load(head["model"]).predict(x)[0])
