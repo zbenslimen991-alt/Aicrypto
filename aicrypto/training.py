@@ -29,7 +29,7 @@ def _metrics(y, p, returns, threshold):
     selected = np.asarray(returns, dtype=float)[mask]
     return {
         "auc": _auc(y, p),
-        "brier": float(brier_score_loss(y, np.clip(p, 1e-6, 1-1e-6))),
+        "brier": float(brier_score_loss(y, np.clip(p, 1e-6, 1-1e-6))),\n        "expected_calibration_error": float(sum(\n            (np.mean((p >= lo) & (p < hi))) * abs(float(np.mean(p[(p >= lo) & (p < hi)])) - float(np.mean(np.asarray(y)[(p >= lo) & (p < hi)])))\n            for lo, hi in zip(np.linspace(0.0, 0.9, 10), np.linspace(0.1, 1.0, 10))\n            if np.any((p >= lo) & (p < hi))\n        )),
         "threshold": float(threshold),
         "trades": int(mask.sum()),
         "average_return": float(selected.mean()) if len(selected) else None,
@@ -140,7 +140,7 @@ class ModelTournament:
         nn = DeepSignalModel(self.input_size, self.layers, self.width,
                              learning_rate=self.learning_rate)
         nn.train_closed_samples([{"x": x.tolist(), "label": int(y)}
-                                 for x, y, _ in train], epochs=2)
+                                 for x, y, _, _, _ in train], epochs=2)
         pn_tu = np.asarray([nn.predict(x) for x in Xtu])
         pn_te = np.asarray([nn.predict(x) for x in Xte])
 
