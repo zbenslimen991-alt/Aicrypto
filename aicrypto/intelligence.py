@@ -165,7 +165,10 @@ def _mutation_values(candidate, registry, samples):
 def validate_mutations(registry, candidates, samples, min_samples=150):
     """Run three chronological, expanding-window tests; candidates are never auto-promoted."""
     rows = [row for row in (samples or []) if isinstance(row, dict)]
-    if all(row.get("closed_ts") is not None for row in rows):
+    has_entry_timestamps = bool(rows) and all(row.get("entry_ts") and row.get("closed_ts") for row in rows)
+    if has_entry_timestamps:
+        rows.sort(key=lambda row: (int(row["entry_ts"]), str(row.get("signal_id", ""))))
+    elif all(row.get("closed_ts") is not None for row in rows):
         rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
     if len(rows) < min_samples:
         return [{**candidate, "status": "pending_data",
@@ -219,7 +222,9 @@ def validate_mutations(registry, candidates, samples, min_samples=150):
             fold_returns.extend(test_r[selected].tolist())
             fold_scores.extend(test_x.tolist())
             fold_labels.extend(test_y.tolist())
-            fold_details.append({"train_samples": train_end, "test_samples": int(len(test_x)),
+            fold_details.append({"train_samples": int(len(train_x)),
+                                 "purged_train_samples": int(train_end - len(train_x)),
+                                 "test_samples": int(len(test_x)),
                                  "selected": int(selected.sum()), "train_correlation": corr,
                                  "test_correlation": test_corr})
         pf = _profit_factor(fold_returns) if fold_returns else 0.0
