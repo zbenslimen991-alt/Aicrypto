@@ -24,6 +24,24 @@ class OKXClient:
         return sorted({x["instId"] for x in rows if x.get("state") == "live"
                        and x.get("quoteCcy") == "USDT" and x.get("instId", "").endswith("-USDT")})
 
+    def tickers(self):
+        """Fetch the current best bid/ask and 24h quote turnover for all spot instruments."""
+        rows = self._get("/api/v5/market/tickers", {"instType": "SPOT"})
+        result = {}
+        for row in rows:
+            symbol = row.get("instId")
+            if not symbol or not symbol.endswith("-USDT"):
+                continue
+            try:
+                result[symbol] = {
+                    "bid": float(row.get("bidPx") or 0.0),
+                    "ask": float(row.get("askPx") or 0.0),
+                    "quote_volume_24h": float(row.get("volCcy24h") or 0.0)
+                }
+            except (TypeError, ValueError, OverflowError):
+                continue
+        return result
+
     def candles(self, symbol, timeframe, limit=300):
         rows = self._get("/api/v5/market/candles", {"instId": symbol, "bar": timeframe, "limit": str(limit)})
         out=[]
