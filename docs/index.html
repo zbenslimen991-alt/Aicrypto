@@ -278,10 +278,12 @@ $('futureList').innerHTML=(d.future_developments||[]).map(x=>'<div class="item">
 async function load(){
  let payload=null;
  try{
+  // Prefer the live repository snapshot: GitHub Pages serves a deployed
+  // artifact and may keep an older data.json until the next site deployment.
   const candidates=[
+   'https://raw.githubusercontent.com/zbenslimen991-alt/Aicrypto/main/docs/data.json',
    new URL('data.json',window.location.href).href,
-   new URL('/Aicrypto/data.json',window.location.origin).href,
-   'https://raw.githubusercontent.com/zbenslimen991-alt/Aicrypto/main/docs/data.json'
+   new URL('/Aicrypto/data.json',window.location.origin).href
   ];
   let lastFetchError=null;
   for(const base of candidates){
