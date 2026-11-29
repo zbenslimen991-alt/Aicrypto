@@ -118,7 +118,7 @@ def export_dashboard(db_path, output_path, state):
         "mutation_history":state.get("mutation_history",[])[-100:]
       },
       "future_developments":state.get("future_developments",[
-        {"title":"Connexion effective du réseau profond 50 couches","status":"Connecté" if state.get("model_connected") else "En attente de 30 signaux clôturés"},
+        {"title":"Connexion effective du réseau profond 50 couches","status":"Connecté" if state.get("model_connected") else "En attente de 100 signaux clôturés valides"},
         {"title":"Validation Walk-Forward des mutations génétiques","status":"Intégrée — candidates non promues automatiquement"},
         {"title":"100 sources d’actualités + 10 sources macro et analyse du sentiment","status":"Intégré"},
         {"title":"Évaluation statistique des nouveaux motifs","status":"En attente de labels de stratégie fiables"},
