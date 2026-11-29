@@ -39,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Restore latest state from the failed oversized-shard run (one time)
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && hashFiles('state/.recovered-run-46299491905') == ''
         uses: actions/download-artifact@v4
         with:
           name: aicrypto-data-46299491905
