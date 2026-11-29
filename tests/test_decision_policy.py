@@ -1,0 +1,64 @@
+import unittest
+import numpy as np
+
+from aicrypto.decision_policy import train_decision_policy, select_strategy, predict_levels
+from aicrypto.paper import create_signal, update_signal
+
+
+class SupervisedDecisionPolicyTests(unittest.TestCase):
+    def make_samples(self, count=50):
+        rows=[]
+        for i in range(count):
+            x=[float(i)/count, float(i%7)/7.0, float(i%5)/5.0]
+            for name,base in (("alpha",0.025),("beta",0.006)):
+                ret=base + (0.01 if i%2 else -0.004) + x[0]*0.002
+                rows.append({
+                    "x":x,"net_return":ret,"label":int(ret>0),
+                    "strategy_tags":[name],"timeframe":"1H",
+                    "market_regime":"bullish_trend",
+                    "max_favorable_pct":0.02+x[0]*0.01,
+                    "max_adverse_pct":0.006+x[1]*0.003,
+                    "best_entry_pullback_pct":0.004+x[2]*0.002,
+                })
+        return rows
+
+    def test_policy_trains_strategy_heads_and_level_model(self):
+        samples=self.make_samples()
+        policy=train_decision_policy(samples)
+        self.assertEqual(policy["strategy_heads"],2)
+        self.assertIsNotNone(policy["levels"])
+        selected,source,stats=select_strategy(
+            ["alpha","beta"],[0.4,0.2,0.6],policy,samples,"1H","bullish_trend"
+        )
+        self.assertIn(selected,("alpha","beta"))
+        self.assertEqual(source,"supervised_expected_return")
+        self.assertIsNotNone(stats)
+        plan=predict_levels([0.4,0.2,0.6],100.0,1.0,policy,"bullish_trend")
+        self.assertEqual(plan["plan_source"],"supervised_excursion_model")
+        self.assertLess(plan["stop_loss"],100.0)
+        self.assertGreater(plan["take_profit"],100.0)
+        self.assertLessEqual(plan["entry_zone_low"],100.0)
+
+    def test_policy_falls_back_until_enough_closed_samples_exist(self):
+        policy=train_decision_policy(self.make_samples(10))
+        self.assertEqual(policy["strategy_heads"],0)
+        self.assertIsNone(policy["levels"])
+        plan=predict_levels([0.1,0.2,0.3],100.0,1.0,policy,"bullish_trend")
+        self.assertEqual(plan["plan_source"],"atr_fallback")
+
+
+class SignalExcursionLabelTests(unittest.TestCase):
+    def test_closed_signal_contains_supervised_excursion_targets(self):
+        signal=create_signal("BTC-USDT","1H",{"ts":1,"close":100.0},0.8,[0.1],
+                             tp_pct=0.02,sl_pct=0.02)
+        sample=update_signal(signal,{"ts":2,"open":100.0,"high":103.0,
+                                     "low":99.0,"close":102.5},
+                             fee=0.0,slippage=0.0)
+        self.assertIsNotNone(sample)
+        self.assertAlmostEqual(sample["max_favorable_pct"],0.03)
+        self.assertAlmostEqual(sample["max_adverse_pct"],0.01)
+        self.assertAlmostEqual(sample["best_entry_pullback_pct"],0.01)
+
+
+if __name__ == "__main__":
+    unittest.main()
