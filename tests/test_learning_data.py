@@ -75,7 +75,7 @@ class ChunkedStateTests(unittest.TestCase):
                      "equity": 123.45}
             with patch("aicrypto.state.MAX_STATE_FILE_BYTES", 1024):
                 save_state(path, state)
-                parts = sorted(Path(tmp).glob("runtime.json.part[0-9][0-9][0-9][0-9]"))
+                parts = sorted(Path(tmp).glob("runtime.json.*.part[0-9][0-9][0-9][0-9]"))
                 self.assertGreater(len(parts), 1)
                 self.assertTrue(all(part.stat().st_size <= 1024 for part in parts))
                 manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -89,10 +89,10 @@ class ChunkedStateTests(unittest.TestCase):
             path = Path(tmp) / "runtime.json"
             with patch("aicrypto.state.MAX_STATE_FILE_BYTES", 64):
                 save_state(path, {"data": "x" * 200})
-                self.assertTrue(list(Path(tmp).glob("runtime.json.part*")))
+                self.assertTrue(list(Path(tmp).glob("runtime.json.*.part*")))
                 save_state(path, {"equity": 10})
                 self.assertEqual(load_state(path), {"equity": 10})
-                self.assertEqual(list(Path(tmp).glob("runtime.json.part*")), [])
+                self.assertEqual(list(Path(tmp).glob("runtime.json.*.part*")), [])
 
     def test_missing_chunk_fails_loudly_without_resetting_state(self):
         from unittest.mock import patch
@@ -101,7 +101,7 @@ class ChunkedStateTests(unittest.TestCase):
             path = Path(tmp) / "runtime.json"
             with patch("aicrypto.state.MAX_STATE_FILE_BYTES", 32):
                 save_state(path, {"data": "x" * 100})
-            sorted_parts = sorted(Path(tmp).glob("runtime.json.part*"))
+            sorted_parts = sorted(Path(tmp).glob("runtime.json.*.part*"))
             sorted_parts[0].unlink()
             with self.assertRaises(FileNotFoundError):
                 load_state(path)
