@@ -81,7 +81,10 @@ def model_drift(samples, registry=None, recent_window=50, baseline_window=200):
     if len(rows) < recent_window + 30:
         return {"status": "insufficient_data", "samples": len(rows),
                 "required": recent_window + 30, "drifted_features": []}
-    if all(row.get("closed_ts") is not None for row in rows):
+    has_entry_timestamps = bool(rows) and all(row.get("entry_ts") and row.get("closed_ts") for row in rows)
+    if has_entry_timestamps:
+        rows.sort(key=lambda row: (int(row["entry_ts"]), str(row.get("signal_id", ""))))
+    elif all(row.get("closed_ts") is not None for row in rows):
         rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
     recent = rows[-recent_window:]
     baseline = rows[-(recent_window + baseline_window):-recent_window]
@@ -187,17 +190,28 @@ def validate_mutations(registry, candidates, samples, min_samples=150):
             test_end = min(n, max(train_end + 10, int(n * test_ratio)))
             if test_end - train_end < 10 or len(np.unique(labels[:train_end])) < 2:
                 continue
-            train_x = values[:train_end]
-            train_y = labels[:train_end]
+            train_indices = np.arange(train_end)
+            test_indices = np.arange(train_end, test_end)
+            if has_entry_timestamps and len(test_indices):
+                first_test_entry = min(int(rows[index]["entry_ts"]) for index in test_indices)
+                train_indices = np.asarray([
+                    index for index in train_indices
+                    if int(rows[index]["closed_ts"]) < first_test_entry
+                ], dtype=int)
+            train_x = values[train_indices]
+            train_y = labels[train_indices]
+            if len(train_x) < 20 or len(np.unique(train_y)) < 2:
+                stable_sign = False
+                continue
             corr = float(np.corrcoef(train_x, train_y)[0, 1]) if np.std(train_x) > 1e-12 else 0.0
             if not math.isfinite(corr) or abs(corr) < 1e-8:
                 stable_sign = False
                 continue
             direction = 1.0 if corr > 0 else -1.0
             threshold = float(np.median(direction * train_x))
-            test_x = direction * values[train_end:test_end]
-            test_y = labels[train_end:test_end]
-            test_r = returns[train_end:test_end]
+            test_x = direction * values[test_indices]
+            test_y = labels[test_indices]
+            test_r = returns[test_indices]
             test_corr = float(np.corrcoef(test_x, test_y)[0, 1]) if np.std(test_x) > 1e-12 else 0.0
             if not math.isfinite(test_corr) or test_corr <= 0:
                 stable_sign = False
