@@ -23,6 +23,7 @@ class TournamentTests(unittest.TestCase):
         self.assertIn("nn", report["auc"])
         self.assertIn("ens", report["auc"])
         self.assertIn("gate_auc", report)
+        self.assertIn("explainability", report)
         self.assertIsInstance(report["accepted"], bool)
         if not report["accepted"]:
             self.assertEqual(artifact, {})
