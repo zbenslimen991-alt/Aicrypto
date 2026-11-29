@@ -108,7 +108,8 @@ def export_dashboard(db_path, output_path, state):
         "risk_monitor":state.get("ai_intelligence",{}).get("risk_monitor",{}),
         "market_correlations":state.get("ai_intelligence",{}).get("market_correlations",{}),
         "market_regime":state.get("ai_intelligence",{}).get("market_regime",{}),
-        "genetic_evolution":state.get("ai_intelligence",{}).get("genetic_evolution",{})
+        "genetic_evolution":state.get("ai_intelligence",{}).get("genetic_evolution",{}),
+        "mutation_validation":state.get("mutation_validation",{})
       },
       "ai_intelligence":state.get("ai_intelligence",{}),
       "ai_evolution":{
