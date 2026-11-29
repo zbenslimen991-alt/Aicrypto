@@ -250,7 +250,7 @@ def run_cycle(state):
     # Processing the full unprocessed sequence prevents missed bars after delayed runs.
     closed.extend(_advance_signals_on_5m(state["signals"], market, cfg))
     state.setdefault("closed_samples",[]).extend(closed)
-    state["closed_samples"]=state["closed_samples"][-10000:]
+    # Keep the complete closed-signal history; SQLite is the durable canonical store.
     # Separate supervised heads: expected strategy return + future price excursions.
     policy_input_size=len(registry)+len(news_features)
     current_policy=state.get("decision_policy") or {}
