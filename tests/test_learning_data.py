@@ -36,7 +36,10 @@ class LearningDataTests(unittest.TestCase):
             samples = get_learning_samples(base, limit=10)
             self.assertEqual([row["signal_id"] for row in samples],
                              ["early", "middle", "late"])
-            self.assertEqual([row["closed_ts"] for row in samples], [100, 200, 300])
+            # Legacy rows without closed_ts_is_close_time are candle-open timestamps.
+            # The loader normalizes them to candle-close timestamps (+ one 5m bar).
+            self.assertEqual([row["closed_ts"] for row in samples],
+                             [300100, 300200, 300300])
             self.assertEqual([row["entry_ts"] for row in samples], [1, 1, 1])
             self.assertEqual(samples[1]["strategy_tags"], ["hammer_candidate"])
 
