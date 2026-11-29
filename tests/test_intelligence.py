@@ -144,6 +144,7 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(result["open_signals"], 2)
         self.assertEqual(result["distinct_symbols"], 2)
         self.assertIn("not monetary portfolio risk", result["limitations"][0])
+        self.assertAlmostEqual(sum(x["relative_weight_pct"] for x in result["relative_allocation_advisory"]),100.0)
 
     def test_ai_report_contains_all_diagnostic_tracks(self):
         report = build_ai_intelligence(self.samples, self.registry, {}, [])
