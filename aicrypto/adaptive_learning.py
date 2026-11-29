@@ -34,6 +34,7 @@ def build_adaptive_learning(samples, min_recent=20, min_baseline=30,
         try:
             ret, entry_ts, closed_ts = float(row["net_return"]), int(row["entry_ts"]), int(row["closed_ts"])
             if not math.isfinite(ret) or entry_ts <= 0 or closed_ts < entry_ts:
+                invalid_samples += 1
                 continue
             if sid:
                 seen.add(sid)
