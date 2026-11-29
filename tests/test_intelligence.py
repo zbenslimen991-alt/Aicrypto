@@ -85,6 +85,40 @@ class IntelligenceTests(unittest.TestCase):
         self.assertTrue(all(fold["purged_train_samples"] > 0
                             for fold in result[0]["walk_forward"]["folds"]))
 
+    def test_mutations_exclude_schema_mismatch_and_report_counts(self):
+        rows=[{**row,"feature_schema_hash":"current"} for row in self.samples[:149]]
+        rows.append({**self.samples[149],"feature_schema_hash":"old"})
+        candidate={"id":"schema-test","base":"alpha","other":"beta","window":5,
+                   "operation":"difference","transform":"raw"}
+        result=validate_mutations(self.registry,[candidate],rows,expected_schema_hash="current")
+        self.assertEqual(result[0]["status"],"pending_data")
+        validation=result[0]["walk_forward"]["validation"]
+        self.assertEqual(validation["schema_compatible_samples"],149)
+        self.assertEqual(validation["schema_incompatible_samples"],1)
+        self.assertEqual(validation["valid_unique_samples"],149)
+
+    def test_mutations_deduplicate_and_reject_invalid_labels_and_returns(self):
+        rows=[{**row,"signal_id":f"unique-{i}"} for i,row in enumerate(self.samples[:150])]
+        rows[1]["signal_id"]=rows[0]["signal_id"]
+        rows[2].pop("label")
+        rows[3]["net_return"]=float("nan")
+        candidate={"id":"dedup-test","base":"alpha","other":"beta","window":5,
+                   "operation":"difference","transform":"raw"}
+        result=validate_mutations(self.registry,[candidate],rows)
+        validation=result[0]["walk_forward"]["validation"]
+        self.assertEqual(validation["duplicate_samples"],1)
+        self.assertEqual(validation["invalid_samples"],2)
+        self.assertEqual(validation["valid_unique_samples"],147)
+        self.assertEqual(result[0]["status"],"pending_data")
+
+    def test_mutations_require_explicit_binary_label(self):
+        rows=[{**row,"label":None if i==0 else row["label"]} for i,row in enumerate(self.samples)]
+        candidate={"id":"label-test","base":"alpha","other":"beta","window":5,
+                   "operation":"difference","transform":"raw"}
+        result=validate_mutations(self.registry,[candidate],rows)
+        self.assertEqual(result[0]["walk_forward"]["validation"]["invalid_samples"],1)
+        self.assertEqual(result[0]["walk_forward"]["validation"]["valid_unique_samples"],299)
+
     def test_strategy_arena_does_not_invent_missing_labels(self):
         result = strategy_arena(self.samples)
         self.assertEqual(result["status"], "awaiting_strategy_labels")
