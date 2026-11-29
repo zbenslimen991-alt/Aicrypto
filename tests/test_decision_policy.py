@@ -39,6 +39,15 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
         self.assertGreater(plan["take_profit"],100.0)
         self.assertLessEqual(plan["entry_zone_low"],100.0)
 
+    def test_duplicate_signal_ids_are_not_trained_twice(self):
+        rows=self.make_samples(30)
+        for i,row in enumerate(rows):
+            row["signal_id"]=str(i//2)
+        policy=train_decision_policy(rows)
+        self.assertEqual(policy["input_samples"],len(rows))
+        self.assertEqual(policy["duplicate_samples"],len(rows)//2)
+        self.assertEqual(policy["trained_samples"],len(rows)//2)
+
     def test_policy_falls_back_until_enough_closed_samples_exist(self):
         policy=train_decision_policy(self.make_samples(10))
         self.assertEqual(policy["strategy_heads"],0)
