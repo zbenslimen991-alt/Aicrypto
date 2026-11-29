@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 from config import SETTINGS
 from .state import load_state,save_state
-from .database import initialize,persist_signals,get_signal_counts,get_learning_samples
+from .database import initialize,persist_signals,get_signal_counts,get_learning_samples,database_health
 from .engine import run_cycle
 from .dashboard import export_dashboard
 
@@ -21,6 +21,10 @@ def main():
     state=run_cycle(state)
     # Only CLOSED signals are inserted into learning_samples.
     persist_signals(db_path,state.get("signals",[]))
+    health=database_health(db_path)
+    state.setdefault("stats",{})["database_health"]=health
+    if health.get("status")!="healthy":
+        logging.warning("SQLite database health warning: %s",health)
     counts=get_signal_counts(db_path)
     state.setdefault("stats",{}).update({"db_open_signals":counts.get("OPEN",0),"db_closed_signals":counts.get("CLOSED",0)})
     save_state(path,state)
