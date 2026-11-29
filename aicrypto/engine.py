@@ -121,6 +121,22 @@ def run_cycle(state):
         elif not state.get("model_artifact") and not model_connected:
             state["model_connected"] = False
 
+    training_record=state.get("model_training",{})
+    trained_at=training_record.get("trained_at")
+    history=state.setdefault("ai_history",[])
+    if trained_at and (not history or history[-1].get("trained_at")!=trained_at):
+        history.append({
+            "trained_at":trained_at,"samples":training_record.get("samples",0),
+            "selected_model":training_record.get("selected_model"),
+            "accepted":bool(training_record.get("accepted",False)),
+            "auc":(training_record.get("test") or {}).get("auc"),
+            "average_return":(training_record.get("test") or {}).get("average_return"),
+            "profit_factor":(training_record.get("test") or {}).get("profit_factor"),
+            "brier":(training_record.get("test") or {}).get("brier"),
+            "calibration_status":(training_record.get("calibration") or {}).get("status"),
+            "dataset_fingerprint":(training_record.get("data_quality") or {}).get("dataset_fingerprint")
+        })
+        state["ai_history"]=history[-200:]
     raw_candidates=mutate_candidates(registry,cfg.mutation_batch_size,
         generation=state["stats"].get("cycles",0),parents=state.get("mutation_archive",[]))
     state["mutation_candidates"]=validate_mutations(
