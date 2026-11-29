@@ -43,38 +43,22 @@ def _quality_entry_tier(quality, score, cfg):
 
 
 def _model_entry_tier(probability, artifact, quality, cfg):
-    """Let the validated champion model decide; quality checks remain safety gates."""
+    """The model alone decides whether an analytical signal is emitted.
+
+    Market-quality metrics remain attached to the signal as diagnostics; they
+    must not act as portfolio/execution risk gates in this signal-only system.
+    """
     if probability is None or not isinstance(artifact, dict) or not artifact:
         return None
     try:
         probability = float(probability)
-        threshold = float(artifact.get("threshold", 1.0))
+        threshold = float(artifact.get("threshold", cfg.min_signal_score))
     except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(probability) or not math.isfinite(threshold):
         return None
     threshold = max(float(cfg.min_signal_score), threshold)
-    decision = quality.get("decision")
-    if decision == "pass" and probability >= threshold:
-        return "STANDARD"
-    if decision != "watch" or probability < max(float(cfg.watch_min_signal_score), threshold):
-        return None
-    if float(quality.get("quality_score", 0.0)) < cfg.watch_min_quality_score:
-        return None
-    spread = quality.get("top_of_book_spread_pct")
-    quote_volume = quality.get("quote_volume_24h_usdt")
-    if spread is None or float(spread) > cfg.max_signal_spread_pct:
-        return None
-    if quote_volume is None or float(quote_volume) < cfg.min_quote_volume_24h:
-        return None
-    if (quality.get("trend") or {}).get("status") == "bearish":
-        return None
-    if (quality.get("higher_timeframe") or {}).get("status") == "bearish":
-        return None
-    volatility = quality.get("realized_volatility_20")
-    if volatility is None or float(volatility) >= 0.05:
-        return None
-    return "CAUTIOUS"
+    return "STANDARD" if probability >= threshold else None
 
 
 def _build_model_trade_plan(candles, timeframe, candidate_strategies, closed_samples, regime):
@@ -228,8 +212,7 @@ def run_cycle(state):
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
-            if (key not in open_keys and entry_tier is not None
-                    and active<cfg.max_open_signals):
+            if key not in open_keys and entry_tier is not None:
                 entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
                 candidate_strategies=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")})
                 trade_plan=_build_model_trade_plan(
