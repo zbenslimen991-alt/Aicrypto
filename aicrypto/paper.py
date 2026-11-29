@@ -1,12 +1,12 @@
 """Paper-only signal lifecycle. Stop moves monotonically in the profitable direction."""
 import uuid
 
-def create_signal(symbol,timeframe,candle,score,features,tp_pct=.03,sl_pct=.015):
+def create_signal(symbol,timeframe,candle,score,features,tp_pct=.03,sl_pct=.015,spread_pct=0.0):
     entry=candle["close"]
     return {"id":str(uuid.uuid4()),"symbol":symbol,"timeframe":timeframe,"created_ts":candle["ts"],
       "last_processed_ts":candle["ts"],"entry":entry,"tp":entry*(1+tp_pct),
       "sl":entry*(1-sl_pct),"initial_sl":entry*(1-sl_pct),
-      "status":"OPEN","score":float(score),"features":features.tolist() if hasattr(features,"tolist") else list(features),"high_watermark":entry}
+      "status":"OPEN","score":float(score),"features":features.tolist() if hasattr(features,"tolist") else list(features),"high_watermark":entry,"estimated_spread_pct":max(0.0,float(spread_pct or 0.0))}
 
 def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,step=.05,step_lock=.05):
     if sig["status"]!="OPEN" or candle["ts"]<=sig.get("last_processed_ts",sig["created_ts"]):return None
@@ -16,16 +16,17 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
     # candle cannot retroactively trigger a newly raised trailing stop.
     old_sl=sig["sl"]
     reason=None; price=None
+    half_spread=max(0.0,float(sig.get("estimated_spread_pct",0.0)))/2.0
     if candle["low"]<=old_sl:
         reason="TRAILING_STOP" if old_sl>sig["initial_sl"] else "STOP_LOSS"
         # A stop-market order can fill worse than its stop after a gap down.
         stop_fill=min(float(old_sl),float(candle.get("open",old_sl)))
-        price=stop_fill*(1-slippage)
+        price=stop_fill*(1-slippage-half_spread)
     elif candle["high"]>=tp:
-        reason="TAKE_PROFIT"; price=tp*(1-slippage)
+        reason="TAKE_PROFIT"; price=tp*(1-slippage-half_spread)
     if reason:
         # Include estimated entry and exit slippage plus both trading fees.
-        entry_fill=entry*(1+slippage)
+        entry_fill=entry*(1+slippage+half_spread)
         net=price/entry_fill-1-2*fee
         sig.update({"status":"CLOSED","exit_reason":reason,"exit_price":price,
                     "entry_fill_estimate":entry_fill,"exit_slippage_rate":slippage,
