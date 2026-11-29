@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 
-from aicrypto.training import ModelTournament
+from aicrypto.training import ModelTournament, _platt_calibrate
 
 
 class TournamentTests(unittest.TestCase):
@@ -24,9 +24,25 @@ class TournamentTests(unittest.TestCase):
         self.assertIn("ens", report["auc"])
         self.assertIn("gate_auc", report)
         self.assertIn("explainability", report)
+        self.assertIn("calibration", report)
+        self.assertIn("expected_calibration_error", report["test"])
         self.assertIsInstance(report["accepted"], bool)
         if not report["accepted"]:
             self.assertEqual(artifact, {})
+
+
+    def test_platt_calibration_is_fitted_on_separate_calibration_slice(self):
+        raw = np.linspace(.1, .9, 40)
+        labels = (raw > .5).astype(int)
+        evaluation = np.asarray([.2, .4, .6, .8])
+        test = np.asarray([.3, .7])
+        calibrated_eval, calibrated_test, report = _platt_calibrate(
+            raw, labels, evaluation, test
+        )
+        self.assertEqual(report["status"], "fitted")
+        self.assertEqual(report["method"], "platt_logistic")
+        self.assertTrue(np.all((calibrated_eval >= 0) & (calibrated_eval <= 1)))
+        self.assertTrue(np.all((calibrated_test >= 0) & (calibrated_test <= 1)))
 
     def test_overlapping_trade_labels_are_purged(self):
         rng = np.random.default_rng(21)
