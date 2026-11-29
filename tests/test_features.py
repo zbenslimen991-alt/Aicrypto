@@ -13,6 +13,15 @@ class FeatureTests(unittest.TestCase):
         second=mutate_candidates(registry,10,generation=1)
         self.assertNotEqual([x["id"] for x in first],[x["id"] for x in second])
 
+    def test_new_generation_recombines_validated_parent(self):
+        registry=build_registry(3000)
+        parents=[{"id":"parent-1","status":"validated_candidate","base":"rsi",
+                  "other":"momentum","operation":"mul","window":14,"transform":"raw"}]
+        candidates=mutate_candidates(registry,5,generation=7,parents=parents)
+        self.assertTrue(all(x["parent_id"]=="parent-1" for x in candidates))
+        self.assertTrue(all(x["origin"]=="genetic_recombination" for x in candidates))
+        self.assertTrue(all(x["generation"]==7 for x in candidates))
+
     def test_vector_has_expected_length_and_finite_values(self):
         candles=[]
         for i in range(120):
