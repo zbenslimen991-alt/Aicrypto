@@ -14,10 +14,12 @@ class Settings:
     model_width: int = 16
     learning_rate: float = 0.0002
     min_train_samples: int = 30
-    min_signal_score: float = 0.68
-    signal_quality_min_score: float = 65.0
-    min_quote_volume_24h: float = 50000.0
+    min_signal_score: float = 0.64
+    signal_quality_min_score: float = 60.0
+    min_quote_volume_24h: float = 30000.0
     max_signal_spread_pct: float = 0.005
+    watch_min_signal_score: float = 0.66
+    watch_min_quality_score: float = 62.0
     max_open_signals: int = 50
     fee_rate: float = 0.001
     slippage_rate: float = 0.0005
