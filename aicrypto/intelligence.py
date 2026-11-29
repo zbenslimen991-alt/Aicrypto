@@ -613,7 +613,7 @@ def signal_quality(candles, fee_rate=0.001, slippage_rate=0.0005,
                             50.0 if quote_volume is not None and quote_volume >= min_quote_volume_24h else
                             20.0 if quote_volume is not None else
                             45.0 if avg_turnover >= 10_000 else 20.0)
-        spread_score = (100.0 if spread_pct is None or spread_pct <= .0005 else
+        spread_score = (50.0 if spread_pct is None else 100.0 if spread_pct <= .0005 else
                         75.0 if spread_pct <= .0015 else
                         40.0 if spread_pct <= .003 else 0.0)
         liquidity_score = .65 * volume_liquidity + .35 * spread_score
@@ -630,6 +630,10 @@ def signal_quality(candles, fee_rate=0.001, slippage_rate=0.0005,
             flags.append("trend_not_confirmed")
         if volume_ratio is not None and volume_ratio < .5:
             flags.append("low_relative_volume")
+        if spread_pct is None:
+            flags.append("spread_unavailable")
+        if quote_volume is None:
+            flags.append("24h_quote_volume_unavailable")
         if realized_volatility > .03:
             flags.append("high_realized_volatility")
         if htf["status"] in ("mixed", "unknown"):
