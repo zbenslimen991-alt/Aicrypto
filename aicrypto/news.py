@@ -1,6 +1,7 @@
 """Free news + macro event ingestion, strict 24-hour window, deterministic analysis."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from email.utils import parsedate_to_datetime
 from html import unescape
 import logging
@@ -233,11 +234,85 @@ def _fetch_one(source, url, category, now):
         log.debug("Feed unavailable %s: %s", source, exc)
         return source, [], False
 
+ECONOMIC_CALENDAR_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.xml"
+
+def _parse_upcoming_calendar(xml_bytes, now):
+    """Parse Forex Factory's weekly calendar and keep only the next 24 hours."""
+    root = ET.fromstring(xml_bytes)
+    eastern = ZoneInfo("America/New_York")
+    rows = []
+    for event in root.iter():
+        if event.tag.rsplit("}", 1)[-1].lower() != "event":
+            continue
+        values = {}
+        for child in event:
+            values[child.tag.rsplit("}", 1)[-1].lower()] = (child.text or "").strip()
+        title = values.get("title", "")
+        country = values.get("country", "").upper()
+        date_text = values.get("date", "")
+        time_text = values.get("time", "")
+        if not title or not date_text or not time_text:
+            continue
+        if time_text.lower() in {"all day", "tentative", "—", "-", ""}:
+            continue
+        event_dt = None
+        for date_fmt in ("%m-%d-%Y", "%Y-%m-%d", "%d-%m-%Y"):
+            try:
+                day = datetime.strptime(date_text, date_fmt).date()
+                break
+            except ValueError:
+                day = None
+        if day is None:
+            continue
+        for time_fmt in ("%I:%M%p", "%I:%M %p", "%H:%M"):
+            try:
+                clock = datetime.strptime(time_text.upper().replace(" ", ""), time_fmt).time()
+                event_dt = datetime.combine(day, clock, tzinfo=eastern).astimezone(timezone.utc)
+                break
+            except ValueError:
+                continue
+        if event_dt is None or not (now < event_dt <= now + WINDOW):
+            continue
+        impact_text = values.get("impact", "").lower()
+        impact = "high" if "high" in impact_text else ("medium" if "medium" in impact_text else "low")
+        rows.append({
+            "id": f"{event_dt.isoformat()}:{country}:{title}",
+            "title": title[:250],
+            "country": country,
+            "currency": country,
+            "impact": impact,
+            "event_at": event_dt.isoformat(),
+            "source": "Forex Factory",
+            "url": "https://www.forexfactory.com/calendar",
+            "forecast": values.get("forecast", ""),
+            "previous": values.get("previous", ""),
+            "actual": values.get("actual", ""),
+            "category": "scheduled_economic_release",
+        })
+    unique = {row["id"]: row for row in rows}
+    return sorted(unique.values(), key=lambda row: row["event_at"])
+
+
+def _fetch_upcoming_calendar(now):
+    try:
+        response = requests.get(
+            ECONOMIC_CALENDAR_URL, timeout=(4, 8),
+            headers={"User-Agent": USER_AGENT}, allow_redirects=True
+        )
+        if response.status_code != 200:
+            return []
+        return _parse_upcoming_calendar(response.content[:MAX_BYTES], now)
+    except Exception as exc:
+        log.warning("Scheduled economic calendar unavailable: %s", exc)
+        return []
+
+
 def fetch_and_analyze(now=None):
     """Fetch all configured publishers and return only items from the last 24h."""
     now = now or datetime.now(timezone.utc)
     jobs = [(n,u,"news") for n,u in NEWS_SOURCES] + [(n,u,"economic") for n,u in ECONOMIC_SOURCES]
     articles=[]; events=[]; successful=set()
+    upcoming_events = _fetch_upcoming_calendar(now)
     with ThreadPoolExecutor(max_workers=12) as pool:
         futures=[pool.submit(_fetch_one,n,u,c,now) for n,u,c in jobs]
         for future in as_completed(futures):
@@ -259,6 +334,7 @@ def fetch_and_analyze(now=None):
     return {
         "news": articles[:500],
         "economic_events": events,
+        "upcoming_economic_events": upcoming_events,
         "news_stats": {
             "configured_sources":len(NEWS_SOURCES),
             "economic_sources":len(ECONOMIC_SOURCES),
