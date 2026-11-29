@@ -101,7 +101,7 @@ class ModelTournament:
         from .model import DeepSignalModel
         model_config = {
             "input_features": self.input_size,
-            "validation": model_config["validation"],
+            "validation": "chronological_60_20_20",
             "split": {"train": 0.60, "tune": 0.20, "test": 0.20},
             "gbm": {
                 "algorithm": "HistGradientBoostingClassifier",
@@ -332,7 +332,7 @@ class ModelTournament:
             },
             "accepted": accepted,
             "decision": "accepted" if accepted else "candidate_rejected_champion_preserved",
-            "validation": "chronological_60_20_20",
+            "validation": model_config["validation"],
             "model_config": model_config,
             "explainability": explainability,
             "trained_at": None
