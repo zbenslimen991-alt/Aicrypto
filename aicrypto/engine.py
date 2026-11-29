@@ -41,6 +41,30 @@ def _quality_entry_tier(quality, score, cfg):
         return None
     return "CAUTIOUS"
 
+def _advance_signals_on_5m(signals, market, cfg):
+    """Advance every open signal with each confirmed 5m candle after its entry."""
+    closed = []
+    for sig in signals:
+        if sig.get("status") != "OPEN":
+            continue
+        candles = (market.get(sig.get("symbol")) or {}).get("5m") or []
+        for bar in candles:
+            if sig.get("status") != "OPEN":
+                break
+            bar_ts = int(bar.get("ts", 0))
+            if bar_ts <= int(sig.get("last_processed_ts", sig.get("created_ts", 0))):
+                continue
+            if bar_ts <= int(sig.get("created_ts", 0)):
+                continue
+            sample = update_signal(
+                sig, bar, cfg.fee_rate, cfg.slippage_rate,
+                cfg.trailing_start_progress, cfg.trailing_initial_lock,
+                cfg.trailing_step_progress, cfg.trailing_step_lock
+            )
+            if sample:
+                closed.append(sample)
+    return closed
+
 def run_cycle(state):
     cfg=SETTINGS
     try:
@@ -109,6 +133,7 @@ def run_cycle(state):
                     and active<cfg.max_open_signals):
                 signal=create_signal(symbol,tf,candles[-1],score,vector,
                     spread_pct=quality.get("top_of_book_spread_pct") or 0.0)
+                signal["monitor_timeframe"]="5m"
                 signal["entry_tier"]=entry_tier
                 signal["quality_decision"]=quality.get("decision","reject")
                 signal["quality_warnings"]=list(quality.get("quality_flags") or [])
@@ -126,12 +151,9 @@ def run_cycle(state):
                     "news_items_24h":len(state.get("news",[])),"economic_events_24h":len(state.get("economic_events",[]))}
                 state["signals"].append(signal)
                 open_keys.add(key)
-            bar=candles[-1]
-            for sig in state["signals"]:
-                if sig["status"]=="OPEN" and sig["symbol"]==symbol and sig["timeframe"]==tf and bar["ts"]>sig["created_ts"]:
-                    sample=update_signal(sig,bar,cfg.fee_rate,cfg.slippage_rate,cfg.trailing_start_progress,
-                      cfg.trailing_initial_lock,cfg.trailing_step_progress,cfg.trailing_step_lock)
-                    if sample:closed.append(sample)
+    # Manage every signal timeframe using all newly confirmed 5m candles.
+    # Processing the full unprocessed sequence prevents missed bars after delayed runs.
+    closed.extend(_advance_signals_on_5m(state["signals"], market, cfg))
     state.setdefault("closed_samples",[]).extend(closed)
     state["closed_samples"]=state["closed_samples"][-10000:]
 
