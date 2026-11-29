@@ -77,8 +77,10 @@ def _build_model_trade_plan(candles, timeframe, candidate_strategies, closed_sam
                           abs(float(bar["high"])-float(previous["close"])),
                           abs(float(bar["low"])-float(previous["close"]))))
     atr = float(np.mean(ranges)) if ranges else 0.0
+    # Signal generation must not be blocked by a flat/zero-range market snapshot.
+    # Use a small price-relative fallback solely to construct display levels.
     if not math.isfinite(atr) or atr <= 0:
-        return None
+        atr = close * 0.003
     candidates = list(dict.fromkeys(str(x) for x in (candidate_strategies or []) if x))
     if not candidates:
         candidates = (["TREND_FOLLOW", "PULLBACK"] if regime in ("bullish_trend", "uptrend")
