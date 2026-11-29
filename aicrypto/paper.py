@@ -45,6 +45,44 @@ def create_signal(symbol,timeframe,candle,score,features,tp_pct=.03,sl_pct=.015,
       "status":"OPEN","score":float(score),"features":features.tolist() if hasattr(features,"tolist") else list(features),"high_watermark":entry,"lowest_price_seen":entry,"highest_price_seen":entry,"estimated_spread_pct":spread,"estimated_fee_rate":_finite_rate(fee),"estimated_slippage_rate":_finite_rate(slippage)}
 
 
+def refresh_open_signal_levels(sig, fee=.001, slippage=.0005, min_net_tp_pct=.04,
+                               start=.30, initial_lock=.01, step=.05, step_lock=.05):
+    """Upgrade an already-open legacy signal to current net TP/trailing rules."""
+    if sig.get("status") != "OPEN":
+        return False
+    entry=float(sig["entry"])
+    spread=_finite_rate(sig.get("estimated_spread_pct",0.0))
+    side_cost=_execution_side_cost(slippage,spread)
+    fee_rate=_finite_rate(fee)
+    slip_rate=_finite_rate(slippage)
+    minimum=max(0.0,float(min_net_tp_pct))
+    floor=_price_for_net_return(entry,minimum,fee_rate,side_cost)
+    old_tp=float(sig["tp"])
+    sig["tp"]=max(old_tp,floor)
+    sig["tp_min_net_pct"]=minimum
+    sig["estimated_fee_rate"]=fee_rate
+    sig["estimated_slippage_rate"]=slip_rate
+    target_net=max(0.0,_net_return_at_price(entry,sig["tp"],fee_rate,side_cost))
+    high=max(float(sig.get("high_watermark",entry)),
+             float(sig.get("highest_price_seen",entry)),entry)
+    high_net=_net_return_at_price(entry,high,fee_rate,side_cost)
+    progress=max(0.0,min(1.0,high_net/max(target_net,1e-12)))
+    changed=sig["tp"] != old_tp
+    sig["tp_net_target_pct"]=target_net
+    if progress+1e-12>=start:
+        steps=int((progress-start+1e-12)//max(step,1e-12))
+        locked_net=max(0.0,float(initial_lock))+steps*max(0.0,float(step_lock))*target_net
+        desired_sl=_price_for_net_return(entry,locked_net,fee_rate,side_cost)
+        old_sl=float(sig["sl"])
+        sig["sl"]=max(old_sl,desired_sl)
+        actual_locked=max(locked_net,_net_return_at_price(entry,sig["sl"],fee_rate,side_cost))
+        sig["trailing_progress_net_pct"]=high_net
+        sig["trailing_progress_ratio"]=progress
+        sig["trailing_locked_net_pct"]=actual_locked
+        changed=changed or sig["sl"] != old_sl
+    return changed
+
+
 def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,step=.05,step_lock=.05):
     if sig["status"]!="OPEN" or candle["ts"]<=sig.get("last_processed_ts",sig["created_ts"]):return None
     sig["last_processed_ts"]=candle["ts"]
@@ -109,11 +147,13 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
     target_net=max(0.0,_net_return_at_price(entry,tp,fee_rate,side_cost))
     high_net=_net_return_at_price(entry,high,fee_rate,side_cost)
     progress=max(0.0,min(1.0,high_net/max(target_net,1e-12)))
+    sig["tp_net_target_pct"]=target_net
     if progress+1e-12>=start:
         steps=int((progress-start+1e-12)//max(step,1e-12))
         locked_net=max(0.0,float(initial_lock))+steps*max(0.0,float(step_lock))*target_net
         desired_sl=_price_for_net_return(entry,locked_net,fee_rate,side_cost)
         sig["sl"]=max(old_sl,desired_sl)
         sig["trailing_progress_net_pct"]=high_net
-        sig["trailing_locked_net_pct"]=locked_net
+        sig["trailing_progress_ratio"]=progress
+        sig["trailing_locked_net_pct"]=max(locked_net,_net_return_at_price(entry,sig["sl"],fee_rate,side_cost))
     return None
