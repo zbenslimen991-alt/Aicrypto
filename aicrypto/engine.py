@@ -60,7 +60,7 @@ def _model_entry_tier(probability, artifact, quality, cfg):
         return None
     if not math.isfinite(probability) or not math.isfinite(threshold):
         return None
-    threshold = max(float(cfg.min_signal_score), threshold)
+    # The Champion's validated threshold is the only probability gate.
     return "STANDARD" if probability >= threshold else None
 
 
@@ -286,7 +286,17 @@ def run_cycle(state):
         or "invalid_samples_by_reason" not in prior_quality
         or not prior_quality.get("dataset_fingerprint")
     )
-    if closed or needs_training_report_refresh:
+    # Train once on first initialization, then only after each 10 newly closed signals.
+    # A rejected candidate never replaces the current Champion; it is retried after
+    # the next batch of 10 closed signals.
+    closed_samples_seen = len(state.get("closed_samples", []))
+    last_training_closed_count = int(prior_training.get(
+        "closed_samples_seen", prior_training.get("samples", 0)) or 0)
+    training_due = (
+        needs_training_report_refresh
+        or closed_samples_seen - last_training_closed_count >= 10
+    )
+    if training_due:
         tournament = ModelTournament(
             len(registry) + len(news_features), layers=cfg.model_layers,
             width=cfg.model_width, learning_rate=cfg.learning_rate,
@@ -298,7 +308,8 @@ def run_cycle(state):
         state["model_training"] = {
             **report,
             "trained_at": datetime.now(timezone.utc).isoformat(),
-            "feature_count": len(registry) + len(news_features)
+            "feature_count": len(registry) + len(news_features),
+            "closed_samples_seen": closed_samples_seen
         }
         if report.get("accepted"):
             state["model_artifact"] = artifact
