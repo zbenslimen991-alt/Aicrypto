@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 
 from aicrypto.engine import _open_signal_symbols, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule
-from aicrypto.paper import create_signal
+from aicrypto.paper import create_signal, update_signal, _net_return_at_price
 
 
 class TrainingScheduleTests(unittest.TestCase):
@@ -182,6 +182,39 @@ class FiveMinuteMonitoringTests(unittest.TestCase):
         signal = create_signal("BTC-USDT", "1H", {"ts": 123456789, "close": 100}, 0.8, [0.1])
         self.assertEqual(signal["created_ts"], 123456789)
         self.assertEqual(signal["last_processed_ts"], 123456789)
+
+    def test_take_profit_has_at_least_four_percent_net_after_all_costs(self):
+        signal = create_signal("BTC-USDT", "1H", {"ts": 123456789, "close": 100},
+                               0.8, [0.1], tp_pct=0.02, fee=0.001,
+                               slippage=0.0005, spread_pct=0.001,
+                               min_net_tp_pct=0.04)
+        net=_net_return_at_price(100,signal["tp"],0.001,0.001)
+        self.assertGreaterEqual(net,0.04-1e-10)
+
+    def test_trailing_starts_at_thirty_percent_net_tp_and_locks_one_percent_net(self):
+        from aicrypto.paper import _price_for_net_return
+        signal=create_signal("BTC-USDT","1H",{"ts":0,"close":100},0.8,[0.1],
+                             tp_pct=0.06,fee=0.001,slippage=0.0005,
+                             spread_pct=0.001,min_net_tp_pct=0.04)
+        target_net=_net_return_at_price(100,signal["tp"],0.001,0.001)
+        high=_price_for_net_return(100,target_net*0.30,0.001,0.001)
+        update_signal(signal,{"ts":300000,"open":100,"high":high,"low":100,"close":high},
+                      fee=0.001,slippage=0.0005,start=0.30,initial_lock=0.01,
+                      step=0.05,step_lock=0.05)
+        self.assertAlmostEqual(_net_return_at_price(100,signal["sl"],0.001,0.001),0.01,places=8)
+
+    def test_trailing_locks_five_percent_of_net_tp_per_five_percent_progress(self):
+        from aicrypto.paper import _price_for_net_return
+        signal=create_signal("BTC-USDT","1H",{"ts":0,"close":100},0.8,[0.1],
+                             tp_pct=0.06,fee=0.001,slippage=0.0005,
+                             spread_pct=0.001,min_net_tp_pct=0.04)
+        target_net=_net_return_at_price(100,signal["tp"],0.001,0.001)
+        high=_price_for_net_return(100,target_net*0.35,0.001,0.001)
+        update_signal(signal,{"ts":300000,"open":100,"high":high,"low":100,"close":high},
+                      fee=0.001,slippage=0.0005,start=0.30,initial_lock=0.01,
+                      step=0.05,step_lock=0.05)
+        expected=0.01+0.05*target_net
+        self.assertAlmostEqual(_net_return_at_price(100,signal["sl"],0.001,0.001),expected,places=8)
 
     def test_non_five_minute_signal_uses_each_new_five_minute_bar(self):
         signal = create_signal("BTC-USDT", "1H", {"ts": 300000, "close": 100}, 0.8, [0.1])
