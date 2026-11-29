@@ -12,6 +12,15 @@ class PaperTests(unittest.TestCase):
         update_signal(sig,next_bar,start=.30,initial_lock=.01,step=.05,step_lock=.05)
         self.assertGreaterEqual(sig["sl"],before)
 
+    def test_stop_gap_uses_adverse_open_fill_and_entry_cost(self):
+        sig=create_signal("BTC-USDT","5m",{"ts":1,"close":100},.8,[1.])
+        bar={"ts":2,"open":95,"high":96,"low":94,"close":95}
+        sample=update_signal(sig,bar,fee=.001,slippage=.0005)
+        self.assertEqual(sig["exit_reason"],"STOP_LOSS")
+        self.assertLess(sig["exit_price"],sig["sl"])
+        self.assertLess(sample["net_return"],-.05)
+        self.assertGreater(sig["entry_fill_estimate"],sig["entry"])
+
     def test_same_candle_is_not_processed_twice(self):
         sig=create_signal("BTC-USDT","5m",{"ts":1,"close":100},.8,[1.])
         bar={"ts":2,"open":100,"high":100.5,"low":99.5,"close":100}
