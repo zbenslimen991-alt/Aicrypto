@@ -257,8 +257,9 @@ def get_learning_samples(path, limit=10000):
         con = _connect(shard)
         try:
             found = con.execute(
-                "SELECT signal_id,features_json,label,net_return,closed_ts "
-                "FROM learning_samples ORDER BY closed_ts DESC,signal_id DESC LIMIT ?",
+                "SELECT ls.signal_id,ls.features_json,ls.label,ls.net_return,ls.closed_ts,s.payload_json "
+                "FROM learning_samples ls JOIN signals s ON s.signal_id=ls.signal_id "
+                "ORDER BY ls.closed_ts DESC,ls.signal_id DESC LIMIT ?",
                 (max(1, int(limit)),)
             ).fetchall()
             for row in found:
@@ -272,9 +273,11 @@ def get_learning_samples(path, limit=10000):
                                        for v in features)
                             or not math.isfinite(net_return)):
                         continue
+                    payload = json.loads(row["payload_json"] or "{}")
                     rows.append({"signal_id": row["signal_id"], "x": features,
                                  "label": label, "net_return": net_return,
-                                 "closed_ts": closed_ts})
+                                 "closed_ts": closed_ts,
+                                 "strategy_tags": payload.get("strategy_tags", [])})
                 except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
                     continue
         finally:
