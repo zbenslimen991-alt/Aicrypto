@@ -10,6 +10,7 @@ from .paper import create_signal,update_signal
 from .news import fetch_and_analyze,market_news_adjustment
 from .model import DeepSignalModel
 from .training import ModelTournament
+from .strategy_lab import backtest_pattern_strategies
 from .intelligence import (validate_mutations,build_ai_intelligence,market_correlations,market_regime,
                             market_memory,signal_quality,portfolio_risk_monitor)
 
@@ -36,6 +37,7 @@ def run_cycle(state):
         tickers={}
     market,errors=client.snapshot(symbols,cfg.timeframes,cfg.candle_limit)
     current_regime=market_regime(market)
+    strategy_lab_report=backtest_pattern_strategies(market,tickers,cfg.fee_rate,cfg.slippage_rate)
     registry=state.get("features") or build_registry(cfg.feature_count)
     if len(registry)<cfg.feature_count:registry=build_registry(cfg.feature_count)
     state["features"]=registry
@@ -173,6 +175,7 @@ def run_cycle(state):
     state["ai_intelligence"]["market_correlations"]=market_correlations(market)
     state["ai_intelligence"]["portfolio_risk"]=portfolio_risk_monitor(state.get("signals",[]),state["ai_intelligence"]["market_correlations"])
     state["ai_intelligence"]["market_regime"]=current_regime
+    state["ai_intelligence"]["strategy_lab"]=strategy_lab_report
     state["ai_intelligence"]["signal_quality_watchlist"]=sorted(quality_watchlist,key=lambda row:row["score"],reverse=True)[:100]
     state["stats"].update({"cycles":state["stats"].get("cycles",0)+1,"symbols_seen":len(symbols),
       "streams_seen":sum(len(v) for v in market.values()),"errors":len(errors),
