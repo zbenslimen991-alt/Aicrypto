@@ -144,7 +144,7 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(result["status"], "estimated")
         self.assertIsNotNone(result["top_of_book_spread_pct"])
         self.assertEqual(result["quote_volume_24h_usdt"], 100000)
-        self.assertIn("No order-book spread/depth data", result["limitations"])
+        self.assertIn("no order-book depth", result["limitations"][0])
 
     def test_portfolio_risk_is_explicitly_unweighted(self):
         rows = [{"status": "OPEN", "symbol": "BTC-USDT", "timeframe": "1H",
