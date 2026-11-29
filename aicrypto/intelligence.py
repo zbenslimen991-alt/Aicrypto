@@ -55,7 +55,16 @@ def risk_monitor(samples):
             continue
     daily_returns = {day: float(np.sum(values)) for day, values in daily.items()}
     latest_day = max(daily_returns) if daily_returns else None
+    warnings = []
+    if float(returns.mean()) < 0:
+        warnings.append("negative_expectancy")
+    if _profit_factor(returns) < 1.0:
+        warnings.append("profit_factor_below_1")
+    if daily_returns and min(daily_returns.values()) < 0:
+        warnings.append("negative_realized_day")
     return {
+        "performance_status": "warning" if warnings else "observed",
+        "warnings": warnings,
         "status": "observed",
         "closed_samples": int(len(returns)),
         "win_rate": float((returns > 0).mean()),
