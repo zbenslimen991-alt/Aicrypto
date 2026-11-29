@@ -18,6 +18,20 @@ class AdaptiveLearningTests(unittest.TestCase):
         self.assertLess(report["cohort_results"][0]["advisory_weight"], 1.0)
         self.assertEqual(report["policy"], "advisory_only_no_signal_or_champion_gating")
 
+    def test_every_closed_sample_is_counted_beyond_recent_and_baseline_windows(self):
+        rows=[]
+        for i in range(250):
+            ts=1_700_000_000+i*1000
+            rows.append({"signal_id":str(i),"entry_ts":ts,"closed_ts":ts+100,
+                         "net_return":0.002 if i%2 else -0.001,
+                         "strategy_tags":["PULLBACK"],"timeframe":"1H",
+                         "market_regime":"range"})
+        report=build_adaptive_learning(rows,recent_window=30,baseline_window=90,
+                                       min_recent=20,min_baseline=30)
+        self.assertEqual(report["input_samples"],250)
+        self.assertEqual(report["valid_unique_samples"],250)
+        self.assertEqual(report["samples_in_cohorts"],250)
+
     def test_handles_insufficient_history(self):
         report = build_adaptive_learning([])
         self.assertEqual(report["status"], "insufficient_history")
