@@ -12,6 +12,7 @@ from .model import DeepSignalModel
 from .training import ModelTournament
 from .decision_policy import train_decision_policy,select_strategy,predict_levels
 from .pattern_discovery import discover_feature_interactions
+from .adaptive_learning import build_adaptive_learning
 from .strategy_lab import backtest_pattern_strategies
 from .intelligence import (validate_mutations,build_ai_intelligence,market_correlations,market_regime,
                             market_memory,signal_quality,portfolio_risk_monitor)
@@ -362,6 +363,8 @@ def run_cycle(state):
     state["ai_intelligence"]["portfolio_risk"]=portfolio_risk_monitor(state.get("signals",[]),state["ai_intelligence"]["market_correlations"])
     state["ai_intelligence"]["market_regime"]=current_regime
     state["ai_intelligence"]["strategy_lab"]=strategy_lab_report
+    state["ai_intelligence"]["adaptive_learning"]=build_adaptive_learning(state.get("closed_samples",[]))
+    state["adaptive_learning"]=state["ai_intelligence"]["adaptive_learning"]
     state["ai_intelligence"]["pattern_discovery"]={
         "status":(state.get("pattern_discovery") or {}).get("status","insufficient_history"),
         "samples":(state.get("pattern_discovery") or {}).get("samples",0),
