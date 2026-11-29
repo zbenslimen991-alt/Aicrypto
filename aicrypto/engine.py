@@ -66,7 +66,7 @@ def _model_entry_tier(probability, artifact, quality, cfg):
 
 def _build_model_trade_plan(candles, timeframe, candidate_strategies, closed_samples, regime, features=None, policy=None):
     """Select a strategy from realized historical outcomes and derive volatility-aware levels."""
-    if len(candles) < 20:
+    if not candles:
         return None
     close = float(candles[-1]["close"])
     if not math.isfinite(close) or close <= 0:
