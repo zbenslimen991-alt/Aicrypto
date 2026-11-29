@@ -18,7 +18,11 @@ def _valid_rows(samples, expected_features=None, expected_schema_hash=None):
             continue
     # Old feature-schema samples can coexist in persisted history. Train each
     # head only on the dominant vector width to prevent ragged-array failures.
-    if expected_schema_hash is not None:\n        rows=[item for item in rows if item[0].get("feature_schema_hash")==expected_schema_hash]\n    if not rows:\n        return []\n    widths={}
+    if expected_schema_hash is not None:
+        rows=[item for item in rows if item[0].get("feature_schema_hash")==expected_schema_hash]
+    if not rows:
+        return []
+    widths={}
     for _,x,_ in rows:
         widths[len(x)]=widths.get(len(x),0)+1
     expected=int(expected_features) if expected_features is not None else max(widths,key=widths.get)
@@ -64,7 +68,9 @@ def train_decision_policy(samples, expected_features=None, expected_schema_hash=
         levels={"model":base64.b64encode(pickle.dumps(model,protocol=4)).decode("ascii"),
                 "samples":len(level_rows),"targets":["max_favorable_pct","max_adverse_pct",
                                                        "best_entry_pullback_pct"]}
-    return {"version":1,"input_size":(len(rows[0][1]) if rows else expected_features),\n            "feature_schema_hash":expected_schema_hash,\n            "strategies":strategies,"levels":levels,
+    return {"version":1,"input_size":(len(rows[0][1]) if rows else expected_features),
+            "feature_schema_hash":expected_schema_hash,
+            "strategies":strategies,"levels":levels,
             "trained_samples":len(rows),"strategy_heads":len(strategies)}
 
 def _load(encoded):
