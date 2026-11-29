@@ -120,7 +120,8 @@ def run_cycle(state):
         elif not state.get("model_artifact") and not model_connected:
             state["model_connected"] = False
 
-    raw_candidates=mutate_candidates(registry,cfg.mutation_batch_size,\n        generation=state["stats"].get("cycles",0),parents=state.get("mutation_archive",[]))
+    raw_candidates=mutate_candidates(registry,cfg.mutation_batch_size,
+        generation=state["stats"].get("cycles",0),parents=state.get("mutation_archive",[]))
     state["mutation_candidates"]=validate_mutations(
         registry,raw_candidates,state.get("closed_samples",[]),min_samples=150
     )
