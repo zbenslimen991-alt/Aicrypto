@@ -22,10 +22,11 @@ def run_cycle(state):
         news_data=fetch_and_analyze()
         state["news"]=news_data["news"]
         state["economic_events"]=news_data["economic_events"]
+        state["upcoming_economic_events"]=news_data.get("upcoming_economic_events",[])
         state["news_stats"]=news_data["news_stats"]
     except Exception as exc:
         log.exception("News ingestion failed: %s",exc)
-        state.setdefault("news",[]);state.setdefault("economic_events",[])
+        state.setdefault("news",[]);state.setdefault("economic_events",[]);state.setdefault("upcoming_economic_events",[])
         state.setdefault("news_stats",{})["last_error"]=str(exc)[:300]
     news_adjustment,news_features=market_news_adjustment(state.get("news",[]),state.get("economic_events",[]))
     client=OKXClient(cfg.base_url,cfg.timeout,cfg.workers)
