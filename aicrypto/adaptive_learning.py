@@ -19,11 +19,17 @@ def build_adaptive_learning(samples, min_recent=20, min_baseline=30,
                             recent_window=30, baseline_window=90):
     """Compare recent outcomes with a disjoint chronological baseline per cohort."""
     cohorts, seen = defaultdict(list), set()
+    input_samples = sum(1 for row in (samples or []) if isinstance(row, dict))
+    duplicate_samples = 0
+    invalid_samples = 0
+    valid_unique_samples = 0
+    samples_without_strategy = 0
     for row in samples or []:
         if not isinstance(row, dict):
             continue
         sid = row.get("signal_id")
         if sid and sid in seen:
+            duplicate_samples += 1
             continue
         try:
             ret, entry_ts, closed_ts = float(row["net_return"]), int(row["entry_ts"]), int(row["closed_ts"])
@@ -31,11 +37,16 @@ def build_adaptive_learning(samples, min_recent=20, min_baseline=30,
                 continue
             if sid:
                 seen.add(sid)
-            for strategy in set(str(x) for x in (row.get("strategy_tags") or []) if x):
+            valid_unique_samples += 1
+            tags = set(str(x) for x in (row.get("strategy_tags") or []) if x)
+            if not tags:
+                samples_without_strategy += 1
+            for strategy in tags:
                 key = (strategy, str(row.get("timeframe") or "unknown"),
                        str(row.get("market_regime") or "unknown"))
                 cohorts[key].append((entry_ts, closed_ts, ret, str(sid or "")))
         except (KeyError, TypeError, ValueError, OverflowError):
+            invalid_samples += 1
             continue
 
     results = []
@@ -58,11 +69,17 @@ def build_adaptive_learning(samples, min_recent=20, min_baseline=30,
                 "performance_improved" if shift > 0.5 else "stable")
         results.append(item)
     results.sort(key=lambda x: (x["status"] == "collecting_history", x["advisory_weight"]))
-    return {"version": 1, "status": "observed" if results else "insufficient_history",
+    return {"version": 2, "status": "observed" if results else "insufficient_history",
+            "input_samples": input_samples,
+            "valid_unique_samples": valid_unique_samples,
+            "duplicate_samples": duplicate_samples,
+            "invalid_samples": invalid_samples,
+            "samples_without_strategy": samples_without_strategy,
+            "samples_in_cohorts": sum(len(rows) for rows in cohorts.values()),
             "cohorts": len(results),
             "degraded_cohorts": sum(x["status"] == "performance_degraded" for x in results),
             "improved_cohorts": sum(x["status"] == "performance_improved" for x in results),
-            "cohort_results": results[:100],
+            "cohort_results": results,
             "policy": "advisory_only_no_signal_or_champion_gating",
             "windows": {"recent": recent_window, "baseline": baseline_window,
                         "minimum_recent": min_recent, "minimum_baseline": min_baseline}}
