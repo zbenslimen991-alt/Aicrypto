@@ -559,6 +559,36 @@ def portfolio_risk_monitor(open_signals, correlations=None):
         if a in active and b in active:
             correlated.append({"symbol_a": a, "symbol_b": b,
                                "correlation": _finite(pair.get("correlation"))})
+    pair_corr = {}
+    for pair in (correlations or {}).get("high_correlation_pairs", []):
+        a, b = pair.get("symbol_a"), pair.get("symbol_b")
+        value = abs(_finite(pair.get("correlation")))
+        pair_corr[(a, b)] = value
+        pair_corr[(b, a)] = value
+    raw_weights = []
+    for row in rows:
+        symbol = str(row.get("symbol", "unknown"))
+        quality = row.get("signal_quality") or {}
+        memory = row.get("market_memory") or {}
+        volatility = min(0.05, max(0.005, _finite(quality.get("realized_volatility_20"), 0.01)))
+        score = min(1.0, max(0.01, _finite(row.get("score"), 0.01)))
+        memory_factor = 0.75 + 0.5 * min(1.0, max(0.0, _finite(memory.get("weighted_win_rate"), 0.5)))
+        flags = len(quality.get("quality_flags") or [])
+        peer_corr = [value for (a, b), value in pair_corr.items()
+                     if a == symbol and b != symbol and b in active]
+        correlation_penalty = 1.0 + (float(np.mean(peer_corr)) if peer_corr else 0.0)
+        raw_weights.append((row, score / volatility * memory_factor
+                            / (1.0 + 0.15 * flags) / correlation_penalty,
+                            correlation_penalty))
+    total_weight = sum(item[1] for item in raw_weights)
+    allocation = [
+        {"symbol": str(row.get("symbol", "unknown")),
+         "timeframe": str(row.get("timeframe", "unknown")),
+         "relative_weight_pct": float(weight / total_weight * 100.0) if total_weight else 0.0,
+         "correlation_penalty": float(penalty)}
+        for row, weight, penalty in raw_weights
+    ]
+    allocation.sort(key=lambda item: item["relative_weight_pct"], reverse=True)
     return {
         "status": "observed" if rows else "no_open_signals",
         "open_signals": len(rows),
@@ -568,6 +598,8 @@ def portfolio_risk_monitor(open_signals, correlations=None):
         "max_signals_on_one_symbol": max(by_symbol.values()) if by_symbol else 0,
         "unweighted_stop_distance_sum_pct": float(sum(stop_distances)),
         "highly_correlated_open_pairs": correlated,
+        "relative_allocation_advisory": allocation,
+        "allocation_note": "Relative ranking only; not an absolute USDT size or live risk budget.",
         "limitations": ["No position quantity/notional is stored; this is not monetary portfolio risk",
                        "Correlation is based on recent candle returns"]
     }
