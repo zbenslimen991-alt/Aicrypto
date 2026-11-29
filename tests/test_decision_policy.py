@@ -59,7 +59,7 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
 class SignalExcursionLabelTests(unittest.TestCase):
     def test_closed_signal_contains_supervised_excursion_targets(self):
         signal=create_signal("BTC-USDT","1H",{"ts":1,"close":100.0},0.8,[0.1],
-                             tp_pct=0.02,sl_pct=0.02)
+                             tp_pct=0.02,sl_pct=0.02,min_net_tp_pct=0.0)
         sample=update_signal(signal,{"ts":2,"open":100.0,"high":103.0,
                                      "low":99.0,"close":102.5},
                              fee=0.0,slippage=0.0)
