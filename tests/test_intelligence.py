@@ -40,6 +40,14 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(result["status"], "drift_detected")
         self.assertEqual(result["drifted_features"][0]["feature"], "alpha_5_raw")
 
+    def test_outcome_drift_detects_recent_performance_degradation(self):
+        rows = [{"closed_ts": i, "x": [0.0, 1.0],
+                 "net_return": .01 if i < 250 else -.02}
+                for i in range(300)]
+        result = model_drift(rows, self.registry)
+        self.assertEqual(result["outcome_drift"]["status"], "performance_degraded")
+        self.assertLess(result["outcome_drift"]["standardized_return_shift"], 0)
+
     def test_genetic_candidate_requires_walk_forward_evidence(self):
         candidate = {
             "id": "mutation-alpha-difference-beta",
