@@ -16,6 +16,31 @@ from .intelligence import (validate_mutations,build_ai_intelligence,market_corre
 
 log=logging.getLogger(__name__)
 
+
+def _quality_entry_tier(quality, score, cfg):
+    """Return STANDARD/CAUTIOUS only when all hard execution gates remain safe."""
+    decision = quality.get("decision")
+    if decision == "pass" and score >= cfg.min_signal_score:
+        return "STANDARD"
+    if decision != "watch" or score < cfg.watch_min_signal_score:
+        return None
+    if float(quality.get("quality_score", 0.0)) < cfg.watch_min_quality_score:
+        return None
+    spread = quality.get("top_of_book_spread_pct")
+    quote_volume = quality.get("quote_volume_24h_usdt")
+    if spread is None or float(spread) > cfg.max_signal_spread_pct:
+        return None
+    if quote_volume is None or float(quote_volume) < cfg.min_quote_volume_24h:
+        return None
+    if (quality.get("trend") or {}).get("status") == "bearish":
+        return None
+    if (quality.get("higher_timeframe") or {}).get("status") == "bearish":
+        return None
+    volatility = quality.get("realized_volatility_20")
+    if volatility is None or float(volatility) >= 0.05:
+        return None
+    return "CAUTIOUS"
+
 def run_cycle(state):
     cfg=SETTINGS
     try:
@@ -73,15 +98,20 @@ def run_cycle(state):
                 max_spread_pct=cfg.max_signal_spread_pct)
             raw_score=float(score)
             score=raw_score*(.75+.25*float(quality.get("quality_score",0.0))/100.0)
+            entry_tier=_quality_entry_tier(quality,float(score),cfg)
             quality_watchlist.append({"symbol":symbol,"timeframe":tf,"raw_score":raw_score,
                                       "score":float(score),"decision":quality.get("decision","reject"),
+                                      "entry_eligibility":entry_tier or "BLOCKED",
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
-            if (key not in open_keys and quality.get("decision")=="pass"
-                    and score>=cfg.min_signal_score and active<cfg.max_open_signals):
+            if (key not in open_keys and entry_tier is not None
+                    and active<cfg.max_open_signals):
                 signal=create_signal(symbol,tf,candles[-1],score,vector,
                     spread_pct=quality.get("top_of_book_spread_pct") or 0.0)
+                signal["entry_tier"]=entry_tier
+                signal["quality_decision"]=quality.get("decision","reject")
+                signal["quality_warnings"]=list(quality.get("quality_flags") or [])
                 entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
                 signal["strategy_tags"]=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")}) or ["NO_PATTERN"]
                 signal["market_regime"]=current_regime.get("regime","unknown")
