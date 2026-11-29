@@ -328,12 +328,10 @@ $('futureList').innerHTML=(d.future_developments||[]).map(x=>'<div class="item">
 async function load(){
  let payload=null;
  try{
-  // Prefer the live repository snapshot: GitHub Pages serves a deployed
-  // artifact and may keep an older data.json until the next site deployment.
+  // Read only the live repository file. Never fall back to a potentially stale
+  // GitHub Pages copy: if this request fails, show an explicit source error.
   const candidates=[
-   'https://raw.githubusercontent.com/zbenslimen991-alt/Aicrypto/main/docs/data.json',
-   new URL('data.json',window.location.href).href,
-   new URL('/Aicrypto/data.json',window.location.origin).href
+   'https://raw.githubusercontent.com/zbenslimen991-alt/Aicrypto/main/docs/data.json'
   ];
   let lastFetchError=null;
   for(const base of candidates){
@@ -348,7 +346,7 @@ async function load(){
   }
   if(!payload)throw new Error('FETCH: '+String(lastFetchError?.message||lastFetchError||'échec inconnu'));
  }catch(error){
-  $('connection').textContent='Erreur chargement JSON : '+String(error.message||error).slice(0,140);
+  $('connection').textContent='Source directe docs/data.json indisponible : '+String(error.message||error).slice(0,120);
   if(!DATA){
    $('openTable').innerHTML='<div class="empty">Échec du chargement des données : '+safe(error.message||error)+'</div>';
    $('geneticMutationTable').innerHTML='<div class="empty">Échec du chargement des mutations : '+safe(error.message||error)+'</div>';
