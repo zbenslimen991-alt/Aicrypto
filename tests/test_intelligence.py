@@ -111,6 +111,17 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(validation["valid_unique_samples"],147)
         self.assertEqual(result[0]["status"],"pending_data")
 
+    def test_invalid_row_does_not_hide_later_valid_duplicate(self):
+        rows=[{**self.samples[0],"signal_id":"same","label":None},
+              {**self.samples[1],"signal_id":"same"}]
+        candidate={"id":"invalid-duplicate","base":"alpha","other":"beta","window":5,
+                   "operation":"difference","transform":"raw"}
+        result=validate_mutations(self.registry,[candidate],rows,min_samples=1)
+        validation=result[0]["walk_forward"]["validation"]
+        self.assertEqual(validation["invalid_samples"],1)
+        self.assertEqual(validation["duplicate_samples"],0)
+        self.assertEqual(validation["valid_unique_samples"],1)
+
     def test_mutations_require_explicit_binary_label(self):
         rows=[{**row,"label":None if i==0 else row["label"]} for i,row in enumerate(self.samples)]
         candidate={"id":"label-test","base":"alpha","other":"beta","window":5,
