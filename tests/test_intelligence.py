@@ -3,7 +3,7 @@ import numpy as np
 
 from aicrypto.intelligence import (
     build_ai_intelligence, market_correlations, market_regime, model_drift,
-    performance_by_regime, risk_monitor, strategy_arena, validate_mutations,
+    performance_by_regime, performance_by_timeframe, risk_monitor, strategy_arena, validate_mutations,
 )
 
 
@@ -88,6 +88,12 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual({x["regime"] for x in result["regimes"]},
                          {"bullish_trend", "bearish_trend"})
 
+    def test_performance_by_timeframe_uses_closed_labels(self):
+        rows = [{"timeframe": "5m", "net_return": .01},
+                {"timeframe": "1H", "net_return": -.02}]
+        result = performance_by_timeframe(rows)
+        self.assertEqual({x["timeframe"] for x in result["timeframes"]}, {"5m", "1H"})
+
     def test_ai_report_contains_all_diagnostic_tracks(self):
         report = build_ai_intelligence(self.samples, self.registry, {}, [])
         self.assertIn("risk_monitor", report)
@@ -96,6 +102,7 @@ class IntelligenceTests(unittest.TestCase):
         self.assertIn("genetic_evolution", report)
         self.assertIn("model_diagnostics", report)
         self.assertIn("regime_performance", report)
+        self.assertIn("timeframe_performance", report)
 
 
 if __name__ == "__main__":
