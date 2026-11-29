@@ -118,7 +118,19 @@ class ModelTournament:
         }
         # Sort by actual close timestamp before any split. Legacy rows without timestamps
         # retain their stored order; canonical SQLite rows always carry closed_ts.
-        source_rows = list(samples or [])
+        all_source_rows = list(samples or [])
+        expected_schema_hash = (hashlib.sha256("|".join(self.feature_names).encode("utf-8")).hexdigest()[:20]
+                                if self.feature_names else None)
+        incompatible_schema_samples = sum(
+            1 for row in all_source_rows
+            if expected_schema_hash is not None and isinstance(row, dict)
+            and row.get("feature_schema_hash") != expected_schema_hash
+        )
+        # Keep every closed signal in SQLite/adaptive history, but only train a live
+        # feature model on rows whose feature IDs match the current inference schema.
+        source_rows = ([row for row in all_source_rows
+                        if isinstance(row, dict) and row.get("feature_schema_hash") == expected_schema_hash]
+                       if expected_schema_hash is not None else all_source_rows)
         has_timestamps = bool(source_rows) and all(
             isinstance(row, dict) and row.get("closed_ts") is not None for row in source_rows
         )
@@ -172,12 +184,13 @@ class ModelTournament:
                 continue
         n = len(clean)
         sample_ids = [str(row.get("signal_id", "")) for row in source_rows if isinstance(row, dict)]
-        schema_hashes = sorted({str(row.get("feature_schema_hash")) for row in source_rows
+        schema_hashes = sorted({str(row.get("feature_schema_hash")) for row in all_source_rows
                                 if isinstance(row, dict) and row.get("feature_schema_hash")})
         dataset_fingerprint = hashlib.sha256(("|".join(sample_ids) + ":" + "|".join(schema_hashes)).encode("utf-8")).hexdigest()[:20]
-        expected_schema_hash = (hashlib.sha256("|".join(self.feature_names).encode("utf-8")).hexdigest()[:20]
-                                if self.feature_names else None)
-        data_quality = {"input_samples": len(source_rows), "valid_samples": n,
+        data_quality = {"input_samples": len(all_source_rows),
+                        "schema_compatible_samples": len(source_rows),
+                        "schema_incompatible_samples": incompatible_schema_samples,
+                        "valid_samples": n,
                         "duplicate_signal_ids": duplicate_ids,
                         "invalid_samples_by_reason": invalid_reasons,
                         "chronological_order": "entry_ts_ascending" if has_entry_timestamps else ("closed_ts_ascending" if has_timestamps else "legacy_input_order"),
@@ -186,10 +199,7 @@ class ModelTournament:
                         "expected_feature_schema_hash": expected_schema_hash,
                         "purging": "entry_close_overlap_purge" if has_entry_timestamps else "unavailable_legacy_timestamps",
                         "purged_train_samples": 0, "purged_tune_samples": 0}
-        if len(schema_hashes) > 1:
-            return {"accepted": False, "reason": "mixed_feature_schema_versions",
-                    "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
-        if schema_hashes and expected_schema_hash and schema_hashes[0] != expected_schema_hash:
+        if expected_schema_hash is not None and not source_rows and incompatible_schema_samples:
             return {"accepted": False, "reason": "stale_feature_schema",
                     "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
         if n < 100 or len({x[1] for x in clean}) < 2:
