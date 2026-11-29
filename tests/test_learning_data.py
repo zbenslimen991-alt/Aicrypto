@@ -25,7 +25,8 @@ class LearningDataTests(unittest.TestCase):
                         "entry,take_profit,stop_loss,initial_stop_loss,score,payload_json) "
                         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                         (signal_id, "BTC-USDT", "5m", "CLOSED", 1, closed_ts,
-                         100.0, 103.0, 98.0, 98.0, 0.8, "{}")
+                         100.0, 103.0, 98.0, 98.0, 0.8,
+                         '{"strategy_tags":["hammer_candidate"]}' if signal_id == "middle" else "{}")
                     )
                     con.execute(
                         "INSERT INTO learning_samples(signal_id,features_json,label,net_return,closed_ts) "
@@ -36,6 +37,7 @@ class LearningDataTests(unittest.TestCase):
             self.assertEqual([row["signal_id"] for row in samples],
                              ["early", "middle", "late"])
             self.assertEqual([row["closed_ts"] for row in samples], [100, 200, 300])
+            self.assertEqual(samples[1]["strategy_tags"], ["hammer_candidate"])
 
     def test_profit_factor_is_always_json_finite(self):
         self.assertEqual(_pf([0.01, 0.02]), 999.0)
