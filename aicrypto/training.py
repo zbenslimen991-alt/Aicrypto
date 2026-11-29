@@ -198,7 +198,9 @@ class ModelTournament:
                         "feature_schema_hashes": schema_hashes,
                         "expected_feature_schema_hash": expected_schema_hash,
                         "purging": "entry_close_overlap_purge" if has_entry_timestamps else "unavailable_legacy_timestamps",
-                        "purged_train_samples": 0, "purged_tune_samples": 0}
+                        "purged_train_samples": 0, "purged_tune_samples": 0,
+                        "purged_calibration_samples": 0, "calibration_samples": 0,
+                        "selection_samples": 0, "time_boundaries": {}}
         if expected_schema_hash is not None and not source_rows and incompatible_schema_samples:
             return {"accepted": False, "reason": "stale_feature_schema",
                     "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
