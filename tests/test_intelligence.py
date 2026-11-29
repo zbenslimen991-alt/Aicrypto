@@ -142,18 +142,48 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(result["similar_samples"], 10)
         self.assertIn("weighted_average_return", result)
 
-    def test_signal_quality_marks_estimates_and_limits(self):
-        candles = []
-        for i in range(25):
-            close = 100.0 + i * .1
-            candles.append({"open": close, "high": close * 1.002,
-                            "low": close * .998, "close": close, "volume": 1000})
-        result = signal_quality(candles, ticker={"bid": 99.9, "ask": 100.1, "quote_volume_24h": 100000})
+    def _quality_candles(self, rising=True):
+        rows = []
+        for i in range(60):
+            close = 100.0 * (1.008 ** i) if rising else 100.0 * (0.992 ** i)
+            rows.append({"open": close * .999, "high": close * 1.002,
+                         "low": close * .998, "close": close, "volume": 10000})
+        return rows
+
+    def test_signal_quality_scores_friction_and_market_limits(self):
+        candles = self._quality_candles()
+        higher = {"1H": self._quality_candles()}
+        result = signal_quality(candles, ticker={"bid": 99.99, "ask": 100.01,
+            "quote_volume_24h": 10_000_000}, higher_timeframes=higher, timeframe="5m")
         self.assertEqual(result["status"], "estimated")
-        self.assertIsNotNone(result["top_of_book_spread_pct"])
-        self.assertEqual(result["quote_volume_24h_usdt"], 100000)
-        self.assertAlmostEqual(result["estimated_round_trip_friction_pct"], .005, places=6)
+        self.assertEqual(result["decision"], "pass")
+        self.assertGreaterEqual(result["quality_score"], 65)
+        self.assertEqual(result["higher_timeframe"]["status"], "bullish")
+        self.assertIn("higher_timeframe", result["component_scores"])
+        self.assertAlmostEqual(result["estimated_round_trip_friction_pct"], .003, places=5)
         self.assertIn("no order-book depth", result["limitations"][0])
+
+    def test_signal_quality_rejects_wide_spread_and_bearish_higher_timeframe(self):
+        candles = self._quality_candles()
+        wide_spread = signal_quality(candles, ticker={"bid": 99.0, "ask": 101.0,
+            "quote_volume_24h": 10_000_000}, higher_timeframes={"1H": self._quality_candles()},
+            timeframe="5m")
+        self.assertEqual(wide_spread["decision"], "reject")
+        self.assertIn("spread_above_limit", wide_spread["gate_reasons"])
+
+        bearish = signal_quality(candles, ticker={"bid": 99.99, "ask": 100.01,
+            "quote_volume_24h": 10_000_000}, higher_timeframes={"1H": self._quality_candles(False)},
+            timeframe="5m")
+        self.assertEqual(bearish["decision"], "reject")
+        self.assertIn("higher_timeframe_bearish", bearish["gate_reasons"])
+
+    def test_signal_quality_rejects_low_liquidity_and_insufficient_candles(self):
+        candles = self._quality_candles()
+        low_liquidity = signal_quality(candles, ticker={"bid": 99.99, "ask": 100.01,
+            "quote_volume_24h": 1000}, higher_timeframes={"1H": self._quality_candles()},
+            timeframe="5m")
+        self.assertIn("insufficient_24h_quote_volume", low_liquidity["gate_reasons"])
+        self.assertEqual(signal_quality(candles[:20])["decision"], "reject")
 
     def test_portfolio_risk_is_explicitly_unweighted(self):
         rows = [{"status": "OPEN", "symbol": "BTC-USDT", "timeframe": "1H",
