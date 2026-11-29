@@ -27,7 +27,7 @@ class PaperTests(unittest.TestCase):
             (sig["entry_fill_estimate"]*(1+sig["fee_rate"])) - 1.0)
 
     def test_observed_spread_is_charged_on_both_sides(self):
-        no_spread=create_signal("BTC-USDT","5m",{"ts":1,"close":100},.8,[1.])
+        no_spread=create_signal("BTC-USDT","5m",{"ts":1,"close":100},.8,[1.],min_net_tp_pct=0.0)
         with_spread=create_signal("BTC-USDT","5m",{"ts":1,"close":100},.8,[1.],
                                   spread_pct=.002,min_net_tp_pct=0.0)
         bar={"ts":2,"open":103,"high":104,"low":102.5,"close":103.5}
