@@ -107,8 +107,26 @@ def model_drift(samples, registry=None, recent_window=50, baseline_window=200):
             "standardized_shift": float(standardized[i])}
            for i in order[:10] if standardized[i] >= 0.5]
     drifted = int((standardized >= 1.0).sum())
+    baseline_returns = np.asarray([_finite(row.get("net_return"), float("nan")) for row in baseline], dtype=float)
+    recent_returns = np.asarray([_finite(row.get("net_return"), float("nan")) for row in recent], dtype=float)
+    baseline_returns = baseline_returns[np.isfinite(baseline_returns)]
+    recent_returns = recent_returns[np.isfinite(recent_returns)]
+    outcome_drift = {"status": "insufficient_data"}
+    if len(baseline_returns) >= 20 and len(recent_returns) >= 20:
+        baseline_mean = float(baseline_returns.mean())
+        recent_mean = float(recent_returns.mean())
+        shift = (recent_mean - baseline_mean) / max(float(baseline_returns.std()), 1e-6)
+        outcome_drift = {
+            "status": "performance_degraded" if shift < -0.5 else ("performance_improved" if shift > 0.5 else "stable"),
+            "baseline_average_return": baseline_mean,
+            "recent_average_return": recent_mean,
+            "standardized_return_shift": float(shift),
+            "baseline_win_rate": float((baseline_returns > 0).mean()),
+            "recent_win_rate": float((recent_returns > 0).mean())
+        }
     return {
         "status": "drift_detected" if drifted else "stable",
+        "outcome_drift": outcome_drift,
         "baseline_samples": int(len(baseline)),
         "recent_samples": int(len(recent)),
         "features_checked": int(width),
