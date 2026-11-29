@@ -334,11 +334,28 @@ class ModelTournament:
 
         # Accept only when the untouched test set has enough selected trades and
         # demonstrates positive net expectancy and PF above 1 after fees/slippage.
-        accepted = (test_metrics["trades"] >= 10
-                    and test_metrics["average_return"] is not None
-                    and test_metrics["average_return"] > 0
-                    and test_metrics["profit_factor"] > 1.05
-                    and (test_metrics["auc"] or 0) > .52)
+        passes_quality_gates = (test_metrics["trades"] >= 10
+                                and test_metrics["average_return"] is not None
+                                and test_metrics["average_return"] > 0
+                                and test_metrics["profit_factor"] > 1.05
+                                and (test_metrics["auc"] or 0) > .52)
+        previous_metrics = (previous or {}).get("validation_metrics") or {}
+        comparison_available = all(
+            previous_metrics.get(key) is not None
+            for key in ("average_return", "profit_factor", "auc")
+        )
+        candidate_rank = (
+            float(test_metrics["average_return"] or -1e9),
+            float(test_metrics["profit_factor"] or 0.0),
+            float(test_metrics["auc"] or 0.0)
+        )
+        previous_rank = (
+            float(previous_metrics.get("average_return", -1e9)),
+            float(previous_metrics.get("profit_factor", 0.0)),
+            float(previous_metrics.get("auc", 0.0))
+        )
+        champion_improved = (not comparison_available) or candidate_rank > previous_rank
+        accepted = passes_quality_gates and champion_improved
         report = {
             "samples": n, "data_quality": data_quality, "train_samples": len(train), "tune_samples": len(tune),
             "test_samples": len(test), "auc": aucs, "gate_auc": gate_auc,
@@ -350,6 +367,14 @@ class ModelTournament:
                 "test": float(yte.mean())
             },
             "accepted": accepted,
+            "passes_quality_gates": passes_quality_gates,
+            "champion_comparison": {
+                "available": comparison_available,
+                "ranking": ["average_return", "profit_factor", "auc"],
+                "candidate_rank": list(candidate_rank),
+                "previous_rank": list(previous_rank) if comparison_available else None,
+                "improved": champion_improved
+            },
             "decision": "accepted" if accepted else "candidate_rejected_champion_preserved",
             "validation": model_config["validation"],
             "model_config": model_config,
@@ -364,7 +389,13 @@ class ModelTournament:
             "ensemble_gbm_weight": best_ensemble_weight,
             "gbm_pickle": base64.b64encode(pickle.dumps(gbm, protocol=4)).decode("ascii"),
             "nn_state": nn.state_dict(),
-            "input_size": self.input_size, "calibration": best_calibration
+            "input_size": self.input_size, "calibration": best_calibration,
+            "validation_metrics": {
+                "average_return": test_metrics["average_return"],
+                "profit_factor": test_metrics["profit_factor"],
+                "auc": test_metrics["auc"],
+                "trades": test_metrics["trades"]
+            }
         }
         return report, artifact
 
