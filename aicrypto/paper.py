@@ -1,5 +1,15 @@
 """Paper-only signal lifecycle. Stop moves monotonically in the profitable direction."""
+import math
 import uuid
+
+
+def _finite_rate(value, default=0.0):
+    try:
+        rate=float(value)
+        return max(0.0, min(0.99, rate)) if math.isfinite(rate) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+
 
 def create_signal(symbol,timeframe,candle,score,features,tp_pct=.03,sl_pct=.015,spread_pct=0.0):
     entry=candle["close"]
@@ -7,6 +17,7 @@ def create_signal(symbol,timeframe,candle,score,features,tp_pct=.03,sl_pct=.015,
       "last_processed_ts":candle["ts"],"entry":entry,"tp":entry*(1+tp_pct),
       "sl":entry*(1-sl_pct),"initial_sl":entry*(1-sl_pct),
       "status":"OPEN","score":float(score),"features":features.tolist() if hasattr(features,"tolist") else list(features),"high_watermark":entry,"lowest_price_seen":entry,"highest_price_seen":entry,"estimated_spread_pct":max(0.0,float(spread_pct or 0.0))}
+
 
 def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,step=.05,step_lock=.05):
     if sig["status"]!="OPEN" or candle["ts"]<=sig.get("last_processed_ts",sig["created_ts"]):return None
@@ -18,24 +29,53 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
     # Track the full post-entry excursion path for future supervised level learning.
     sig["lowest_price_seen"]=min(float(sig.get("lowest_price_seen",entry)),float(candle["low"]))
     sig["highest_price_seen"]=max(float(sig.get("highest_price_seen",entry)),float(candle["high"]))
-    reason=None; price=None
-    half_spread=max(0.0,float(sig.get("estimated_spread_pct",0.0)))/2.0
-    exit_cost=min(0.99,max(0.0,float(slippage))+half_spread)
-    entry_cost=min(0.99,max(0.0,float(slippage))+half_spread)
+    reason=None; reference_exit=None
+    half_spread=_finite_rate(sig.get("estimated_spread_pct",0.0))/2.0
+    slip_rate=_finite_rate(slippage)
+    # Keep the combined execution adjustment bounded while retaining a transparent
+    # split between slippage and the observed half-spread on each side.
+    side_cost=min(.99,slip_rate+half_spread)
+    effective_slippage=min(slip_rate,side_cost)
+    effective_spread=max(0.0,side_cost-effective_slippage)
+    fee_rate=_finite_rate(fee)
     if candle["low"]<=old_sl:
         reason="TRAILING_STOP" if old_sl>sig["initial_sl"] else "STOP_LOSS"
         # A stop-market order can fill worse than its stop after a gap down.
-        stop_fill=min(float(old_sl),float(candle.get("open",old_sl)))
-        price=stop_fill*(1-exit_cost)
+        reference_exit=min(float(old_sl),float(candle.get("open",old_sl)))
     elif candle["high"]>=tp:
-        reason="TAKE_PROFIT"; price=tp*(1-exit_cost)
+        reason="TAKE_PROFIT"
+        reference_exit=float(tp)
     if reason:
-        # Include estimated entry and exit slippage plus both trading fees.
-        entry_fill=entry*(1+entry_cost)
-        net=price/entry_fill-1-2*fee
-        sig.update({"status":"CLOSED","exit_reason":reason,"exit_price":price,
-                    "entry_fill_estimate":entry_fill,"exit_slippage_rate":slippage,
-                    "closed_ts":candle["ts"],"net_return":net,"label":int(net>0)})
+        # Model adverse execution on both sides, then charge fees on the actual
+        # executed notionals. This is more accurate than subtracting 2*fee from
+        # the price return, especially when entry/exit prices differ materially.
+        entry_fill=float(entry)*(1.0+side_cost)
+        exit_fill=max(0.0,float(reference_exit)*(1.0-side_cost))
+        net=(exit_fill*(1.0-fee_rate))/(entry_fill*(1.0+fee_rate))-1.0
+        entry_slippage_cost=effective_slippage
+        exit_slippage_cost=(float(reference_exit)/float(entry))*effective_slippage
+        entry_spread_cost=effective_spread
+        exit_spread_cost=(float(reference_exit)/float(entry))*effective_spread
+        entry_fee_cost=(entry_fill*fee_rate)/float(entry)
+        exit_fee_cost=(exit_fill*fee_rate)/float(entry)
+        gross=float(reference_exit)/float(entry)-1.0
+        sig.update({
+            "status":"CLOSED","exit_reason":reason,"exit_price":exit_fill,
+            "gross_exit_price":float(reference_exit),
+            "entry_fill_estimate":entry_fill,
+            "fee_rate":fee_rate,"slippage_rate":slip_rate,
+            "entry_slippage_cost_pct":entry_slippage_cost,
+            "exit_slippage_cost_pct":exit_slippage_cost,
+            "entry_spread_cost_pct":entry_spread_cost,
+            "exit_spread_cost_pct":exit_spread_cost,
+            "entry_fee_cost_pct":entry_fee_cost,
+            "exit_fee_cost_pct":exit_fee_cost,
+            "spread_cost_pct":entry_spread_cost+exit_spread_cost,
+            "fee_cost_pct":entry_fee_cost+exit_fee_cost,
+            "execution_cost_pct":(entry_fill-float(entry))/float(entry)+(float(reference_exit)-exit_fill)/float(entry),
+            "gross_return":gross,"total_cost_pct":gross-net,
+            "closed_ts":candle["ts"],"net_return":net,"label":int(net>0)
+        })
         entry_price=float(entry)
         sample={"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"],"closed_ts":int(candle["ts"]),"entry_ts":int(sig.get("created_ts",0)),"strategy_tags":sig.get("strategy_tags",[]),"market_regime":sig.get("market_regime"),"timeframe":sig.get("timeframe"),"max_favorable_pct":max(0.0,float(sig.get("highest_price_seen",entry))/entry_price-1.0),"max_adverse_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"best_entry_pullback_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"feature_schema_hash":sig.get("feature_schema_hash")}
         return sample
