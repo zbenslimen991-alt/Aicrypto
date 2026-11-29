@@ -149,7 +149,7 @@ def _split_calibration_selection(tune_rows, min_calibration=20, min_selection=5,
         "purged_calibration_samples": len(calibration_raw) - len(calibration),
         "selection_samples": len(selection),
         "calibration_end_close": max((row[4] for row in calibration), default=None),
-        "selection_start": min((row[3] for row in selection), default=None),
+        "selection_start": min((row[4] for row in selection), default=None),
         "selection_end_close": max((row[4] for row in selection), default=None)
     }
 
