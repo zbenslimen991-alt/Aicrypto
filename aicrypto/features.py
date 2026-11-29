@@ -84,24 +84,45 @@ def vectorize(rows,registry):
         out.append(x if math.isfinite(x) else 0.)
     return np.asarray(out,dtype=np.float32)
 
-def mutate_candidates(registry,batch_size=50,generation=0):
-    """Create reproducible, unpromoted feature candidates; validation is a later gate."""
+def mutate_candidates(registry,batch_size=50,generation=0,parents=None):
+    """Create reproducible mutations, recombining validated parents without auto-promotion."""
     if not registry:
         registry=build_registry()
     transforms=("raw","abs","signed_log","tanh")
     ops=("mul","difference","sum","ratio","signed_max")
     candidates=[]
     seed=len(registry)+max(0,int(generation))*max(1,int(batch_size))
+    parent_pool=[p for p in (parents or [])
+                 if p.get("status")=="validated_candidate" and p.get("base") in BASES
+                 and p.get("other") in BASES]
     for i in range(max(0,int(batch_size))):
-        left=BASES[(seed+i*7)%len(BASES)]
-        right=BASES[(seed+i*13+3)%len(BASES)]
-        window=WINDOWS[(seed+i*5)%len(WINDOWS)]
-        op=ops[(seed+i)%len(ops)]
-        transform=transforms[(seed+i//len(ops))%len(transforms)]
-        candidates.append({
-            "id":f"mutation_{seed+i}_{left}_{op}_{right}_{window}",
-            "base":left,"other":right,"operation":op,"window":window,
-            "transform":transform,"origin":"genetic_mutation",
+        parent=None
+        if parent_pool:
+            parent=parent_pool[i % len(parent_pool)]
+            base=str(parent["base"])
+            other=str(parent["other"])
+            if i % 2:
+                base,other=other,base
+            parent_window=int(parent.get("window",WINDOWS[0]))
+            window_index=WINDOWS.index(parent_window) if parent_window in WINDOWS else 0
+            window=WINDOWS[(window_index + 1 + (i // max(1,len(parent_pool)))) % len(WINDOWS)]
+            old_op=parent.get("operation","mul")
+            op=ops[(ops.index(old_op) + 1 + i) % len(ops)] if old_op in ops else ops[i % len(ops)]
+            old_transform=parent.get("transform","raw")
+            transform=transforms[(transforms.index(old_transform) + 1 + i) % len(transforms)] if old_transform in transforms else transforms[i % len(transforms)]
+        else:
+            base=BASES[(seed+i*7)%len(BASES)]
+            other=BASES[(seed+i*13+3)%len(BASES)]
+            window=WINDOWS[(seed+i*5)%len(WINDOWS)]
+            op=ops[(seed+i)%len(ops)]
+            transform=transforms[(seed+i//len(ops))%len(transforms)]
+        candidate={
+            "id":f"mutation_g{int(generation)}_{seed+i}_{base}_{op}_{other}_{window}",
+            "base":base,"other":other,"operation":op,"window":window,
+            "transform":transform,"origin":"genetic_recombination" if parent else "genetic_mutation",
+            "parent_id":parent.get("id") if parent else None,
+            "generation":int(generation),
             "status":"candidate","requires_walk_forward_validation":True
-        })
+        }
+        candidates.append(candidate)
     return candidates
