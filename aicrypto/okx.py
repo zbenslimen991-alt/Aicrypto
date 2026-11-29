@@ -73,6 +73,7 @@ class OKXClient:
                 continue
             try:
                 result[symbol] = {
+                    "last": float(row.get("last") or 0.0),
                     "bid": float(row.get("bidPx") or 0.0),
                     "ask": float(row.get("askPx") or 0.0),
                     "quote_volume_24h": float(row.get("volCcy24h") or 0.0)
