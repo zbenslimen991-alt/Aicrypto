@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from aicrypto.database import db_session, get_learning_samples, get_signal_counts, persist_signals
+from aicrypto.database import get_dashboard_snapshot, get_learning_samples, get_signal_counts, persist_signals
 from aicrypto.db_maintenance import rebalance_database
 
 
@@ -24,13 +24,9 @@ class DatabaseRebalanceTests(unittest.TestCase):
                     "label": 1,
                 })
             persist_signals(path, signals)
-            with db_session(path) as con:
-                before_events = con.execute(
-                    "SELECT COUNT(*) FROM signal_events"
-                ).fetchone()[0]
-                before_samples = con.execute(
-                    "SELECT COUNT(*) FROM learning_samples"
-                ).fetchone()[0]
+            before_snapshot = get_dashboard_snapshot(path)
+            before_events = before_snapshot["events"]
+            before_samples = before_snapshot["samples"]
             with patch("aicrypto.db_maintenance.TARGET_ESTIMATED_BYTES", 1), \
                  patch("aicrypto.db_maintenance.MAX_FINAL_BYTES", 10_000_000), \
                  patch("aicrypto.db_maintenance._size_bytes", return_value=2):
@@ -41,14 +37,16 @@ class DatabaseRebalanceTests(unittest.TestCase):
             self.assertFalse(rebalance_database(path)["migrated"])
             self.assertEqual(get_signal_counts(path), {"CLOSED": 4})
             self.assertEqual(len(get_learning_samples(path)), 4)
-            with db_session(path) as con:
-                self.assertEqual(con.execute(
-                    "SELECT COUNT(*) FROM signal_events"
-                ).fetchone()[0], before_events)
-                self.assertEqual(con.execute(
-                    "SELECT COUNT(*) FROM learning_samples"
-                ).fetchone()[0], before_samples)
-                self.assertEqual(con.execute("PRAGMA foreign_key_check").fetchall(), [])
+            after_snapshot = get_dashboard_snapshot(path)
+            self.assertEqual(after_snapshot["events"], before_events)
+            self.assertEqual(after_snapshot["samples"], before_samples)
+            for shard in Path(tmp).glob("aicrypto*.sqlite"):
+                import sqlite3
+                con = sqlite3.connect(shard)
+                try:
+                    self.assertEqual(con.execute("PRAGMA foreign_key_check").fetchall(), [])
+                finally:
+                    con.close()
 
 
 if __name__ == "__main__":
