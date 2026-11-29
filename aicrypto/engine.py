@@ -39,7 +39,8 @@ def run_cycle(state):
     for symbol,frames in market.items():
         for tf,candles in frames.items():
             if len(candles)<30:continue
-            for pat in detect_patterns(candles,cfg.pattern_window):
+            pattern_hits=detect_patterns(candles,cfg.pattern_window)
+            for pat in pattern_hits:
                 key=f"{symbol}:{tf}:{pat['name']}"
                 if key not in state["patterns"]:state["patterns"].append(key)
             base_vector=vectorize(candles,registry)
@@ -55,6 +56,7 @@ def run_cycle(state):
             active=sum(x["status"]=="OPEN" for x in state["signals"])
             if key not in open_keys and score>=cfg.min_signal_score and active<cfg.max_open_signals:
                 signal=create_signal(symbol,tf,candles[-1],score,vector)
+                signal["strategy_tags"]=sorted({str(pat.get("name")) for pat in pattern_hits if pat.get("name")}) or ["NO_PATTERN"]
                 signal["news_context"]={"adjustment":round(news_adjustment,6),"features":news_features,
                     "model_probability":model_probability,
                     "news_items_24h":len(state.get("news",[])),"economic_events_24h":len(state.get("economic_events",[]))}
