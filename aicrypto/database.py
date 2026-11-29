@@ -4,6 +4,7 @@ Signals and their events/learning samples always stay in the same shard.
 The public API reads across every shard as one logical database.
 """
 import json
+import math
 import sqlite3
 from pathlib import Path
 from contextlib import contextmanager
@@ -267,9 +268,9 @@ def get_learning_samples(path, limit=10000):
                     net_return = float(row["net_return"])
                     closed_ts = int(row["closed_ts"])
                     if (not isinstance(features, list) or label not in (0, 1)
-                            or not all(isinstance(v, (int, float)) and __import__("math").isfinite(v)
+                            or not all(isinstance(v, (int, float)) and math.isfinite(v)
                                        for v in features)
-                            or not __import__("math").isfinite(net_return)):
+                            or not math.isfinite(net_return)):
                         continue
                     rows.append({"signal_id": row["signal_id"], "x": features,
                                  "label": label, "net_return": net_return,
