@@ -52,6 +52,23 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(result[0]["walk_forward"]["status"], "passed")
         self.assertEqual(len(result[0]["walk_forward"]["folds"]), 3)
 
+
+    def test_mutation_walk_forward_purges_overlapping_outcomes(self):
+        rows = []
+        for i, row in enumerate(self.samples):
+            rows.append({**row, "entry_ts": (i + 1) * 1000,
+                         "closed_ts": (i + 1) * 1000 + 2500})
+        candidate = {
+            "id": "mutation-alpha-difference-beta",
+            "base": "alpha", "other": "beta", "window": 5,
+            "operation": "difference", "transform": "raw",
+            "status": "candidate"
+        }
+        result = validate_mutations(self.registry, [candidate], rows)
+        self.assertEqual(len(result[0]["walk_forward"]["folds"]), 3)
+        self.assertTrue(all(fold["purged_train_samples"] > 0
+                            for fold in result[0]["walk_forward"]["folds"]))
+
     def test_strategy_arena_does_not_invent_missing_labels(self):
         result = strategy_arena(self.samples)
         self.assertEqual(result["status"], "awaiting_strategy_labels")
@@ -112,8 +129,10 @@ class IntelligenceTests(unittest.TestCase):
             close = 100.0 + i * .1
             candles.append({"open": close, "high": close * 1.002,
                             "low": close * .998, "close": close, "volume": 1000})
-        result = signal_quality(candles)
+        result = signal_quality(candles, ticker={"bid": 99.9, "ask": 100.1, "quote_volume_24h": 100000})
         self.assertEqual(result["status"], "estimated")
+        self.assertIsNotNone(result["top_of_book_spread_pct"])
+        self.assertEqual(result["quote_volume_24h_usdt"], 100000)
         self.assertIn("No order-book spread/depth data", result["limitations"])
 
     def test_portfolio_risk_is_explicitly_unweighted(self):
