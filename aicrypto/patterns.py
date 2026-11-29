@@ -18,3 +18,13 @@ def detect_patterns(candles,window=20):
     for sig,n in counts.items():
         if n>=2: found.append({"name":f"shape_{sig[0]}_{sig[1]}","candidate":True,"count":n})
     return found
+
+ 
+def detect_entry_patterns(candles, window=20):
+    """Return only non-aggregate patterns formed by the latest closed candle."""
+    rows = (candles or [])[-window:]
+    if not rows:
+        return []
+    last_index = len(rows) - 1
+    return [item for item in detect_patterns(candles, window)
+            if item.get("index") == last_index and not item.get("candidate")]
