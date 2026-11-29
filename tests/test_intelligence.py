@@ -2,8 +2,8 @@ import unittest
 import numpy as np
 
 from aicrypto.intelligence import (
-    build_ai_intelligence, model_drift, risk_monitor, strategy_arena,
-    validate_mutations,
+    build_ai_intelligence, market_correlations, market_regime, model_drift,
+    performance_by_regime, risk_monitor, strategy_arena, validate_mutations,
 )
 
 
@@ -58,6 +58,35 @@ class IntelligenceTests(unittest.TestCase):
                       {**self.samples[1], "strategy_tags": ["HAMMER"]}]
         names = {row["strategy"] for row in strategy_arena(attributed)["strategies"]}
         self.assertEqual(names, {"TREND", "HAMMER"})
+
+    def test_market_regime_detects_bullish_benchmark(self):
+        candles = []
+        for i in range(80):
+            close = 100.0 * (1.001 ** i)
+            candles.append({"open": close, "high": close * 1.001,
+                            "low": close * .999, "close": close, "volume": 1000})
+        result = market_regime({"BTC-USDT": {"1H": candles}})
+        self.assertEqual(result["regime"], "bullish_trend")
+
+    def test_market_correlation_monitor_finds_correlated_pairs(self):
+        x = np.sin(np.arange(80) / 5.0) * .01
+        series_a = np.cumprod(1.0 + x) * 100
+        series_b = np.cumprod(1.0 + x * .95) * 50
+        def candles(values):
+            return [{"close": float(v), "volume": 1000} for v in values]
+        result = market_correlations({
+            "BTC-USDT": {"1H": candles(series_a)},
+            "ETH-USDT": {"1H": candles(series_b)}
+        }, lookback=60)
+        self.assertEqual(result["status"], "observed")
+        self.assertGreater(abs(result["high_correlation_pairs"][0]["correlation"]), .99)
+
+    def test_performance_by_regime_uses_entry_labels(self):
+        rows = [{"market_regime": "bullish_trend", "net_return": .01},
+                {"market_regime": "bearish_trend", "net_return": -.02}]
+        result = performance_by_regime(rows)
+        self.assertEqual({x["regime"] for x in result["regimes"]},
+                         {"bullish_trend", "bearish_trend"})
 
     def test_ai_report_contains_all_diagnostic_tracks(self):
         report = build_ai_intelligence(self.samples, self.registry, {}, [])
