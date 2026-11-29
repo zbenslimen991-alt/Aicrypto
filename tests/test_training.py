@@ -8,17 +8,17 @@ class TournamentTests(unittest.TestCase):
     def test_time_split_and_report_are_generated(self):
         rng = np.random.default_rng(12)
         rows = []
-        for i in range(150):
+        for i in range(300):
             x = rng.normal(size=8).astype(float)
             label = int(x[0] + .25*x[1] > 0)
             ret = .012 if label else -.009
             rows.append({"x": x.tolist(), "label": label, "net_return": ret,
-                         "signal_id": str(i)})
+                         "signal_id": str(i), "entry_ts": (i+1)*1000, "closed_ts": (i+1)*1000+100})
         report, artifact = ModelTournament(8, layers=2, width=4).run(rows)
-        self.assertEqual(report["validation"], "chronological_60_20_20")
-        self.assertEqual(report["train_samples"], 90)
-        self.assertEqual(report["tune_samples"], 30)
-        self.assertEqual(report["test_samples"], 30)
+        self.assertEqual(report["validation"], "purged_chronological_60_20_20")
+        self.assertEqual(report["train_samples"], 180)
+        self.assertEqual(report["tune_samples"], 60)
+        self.assertEqual(report["test_samples"], 60)
         self.assertIn("gbm", report["auc"])
         self.assertIn("nn", report["auc"])
         self.assertIn("ens", report["auc"])
@@ -48,7 +48,7 @@ class TournamentTests(unittest.TestCase):
     def test_overlapping_trade_labels_are_purged(self):
         rng = np.random.default_rng(21)
         rows = []
-        for i in range(200):
+        for i in range(300):
             x = rng.normal(size=6).astype(float)
             label = i % 2
             rows.append({"x": x.tolist(), "label": label,
@@ -59,6 +59,11 @@ class TournamentTests(unittest.TestCase):
         self.assertEqual(report["data_quality"]["purging"], "entry_close_overlap_purge")
         self.assertGreater(report["data_quality"]["purged_train_samples"], 0)
         self.assertGreater(report["data_quality"]["purged_tune_samples"], 0)
+        self.assertGreater(report["data_quality"]["purged_calibration_samples"], 0)
+        b=report["data_quality"]["time_boundaries"]
+        self.assertLess(b["train_end_close"],b["tune_start"])
+        self.assertLess(b["calibration_end_close"],b["selection_start"])
+        self.assertLess(b["selection_end_close"],b["test_start"])
         self.assertTrue(report["data_quality"]["dataset_fingerprint"])
 
     def test_feature_schema_mismatch_is_rejected(self):
@@ -89,7 +94,7 @@ class TournamentTests(unittest.TestCase):
             })
         report, artifact = ModelTournament(2, layers=2, width=3).run(rows)
         self.assertFalse(report["accepted"])
-        self.assertEqual(report["reason"], "insufficient_validation_partitions")
+        self.assertEqual(report["reason"], "insufficient_purged_calibration_or_selection_partition")
         self.assertEqual(report["data_quality"]["effective_tune_samples"], 0)
         self.assertEqual(artifact, {})
 
