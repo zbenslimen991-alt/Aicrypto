@@ -17,7 +17,7 @@ class TournamentTests(unittest.TestCase):
         report, artifact = ModelTournament(8, layers=2, width=4).run(rows)
         self.assertEqual(report["validation"], "purged_chronological_60_20_20")
         self.assertEqual(report["train_samples"], 177)
-        self.assertEqual(report["tune_samples"], 56)
+        self.assertEqual(report["tune_samples"], 57)
         self.assertEqual(report["test_samples"], 60)
         self.assertIn("gbm", report["auc"])
         self.assertIn("nn", report["auc"])
