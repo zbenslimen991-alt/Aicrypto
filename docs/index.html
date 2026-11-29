@@ -174,7 +174,7 @@ function renderEconomicCountdown(){
   const impact=x.impact==='high'?'bad':x.impact==='medium'?'warn':'muted';
   const when=new Date(x.event_at).toLocaleString('fr-FR',{timeZone:'Africa/Tunis',hourCycle:'h23',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   return '<div class="item"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap"><strong><a href="'+safeUrl(x.url||'https://www.forexfactory.com/calendar')+'" target="_blank" rel="noopener noreferrer" style="color:var(--text);text-decoration:none">'+safe(x.title)+'</a></strong><span class="'+impact+'">'+safe((x.impact||'low').toUpperCase())+'</span></div><small>'+safe(x.currency||x.country||'')+' · '+when+' (Tunisie) · '+safe(x.source||'Calendrier économique')+'</small><div class="metric-row"><span class="muted">Temps restant</span><strong class="good" data-economic-countdown="'+safe(x.id)+'">'+countdownText(Date.parse(x.event_at)-now)+'</strong></div>'+(x.forecast||x.previous?'<p>Prévision : '+safe(x.forecast||'—')+' · Précédente : '+safe(x.previous||'—')+'</p>':'')+'</div>';
- }).join('')||'<div class="empty">Aucun événement économique programmé خلال الساعات الـ24 القادمة، أو تعذر تحميل التقويم حالياً.</div>';
+ }).join('')||'<div class="empty">Aucun événement économique programmé dans les prochaines 24 heures, ou calendrier temporairement indisponible.</div>';
 }
 function countdownText(ms){
  if(!Number.isFinite(ms)||ms<=0)return'Publié';
