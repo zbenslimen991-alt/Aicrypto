@@ -360,5 +360,5 @@ window.addEventListener('popstate',()=>{
 window.addEventListener('hashchange',()=>showTab(location.hash.slice(1),false));
 showTab(location.hash.slice(1)||document.querySelector('.nav.active')?.dataset.tab||'overview',false);
 $('refresh').addEventListener('click',load);$('closedSearch').addEventListener('input',e=>{if(!DATA)return;const q=e.target.value.toLowerCase();$('closedTable').innerHTML=table((DATA.closed_signals||[]).filter(x=>(x.symbol||'').toLowerCase().includes(q)),true)});
-load();setInterval(load,60000);setInterval(updateDataFreshness,30000);setInterval(renderEconomicCountdown,1000);
+load();setInterval(load,600000);setInterval(updateDataFreshness,30000);setInterval(renderEconomicCountdown,1000);
 </script></body></html>
