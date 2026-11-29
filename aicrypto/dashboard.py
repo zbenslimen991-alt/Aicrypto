@@ -13,6 +13,13 @@ def _safe_float(value, default=0.0):
         return default
 
 
+def _json_safe(value):
+    if isinstance(value,dict):return {str(k):_json_safe(v) for k,v in value.items()}
+    if isinstance(value,(list,tuple)):return [_json_safe(v) for v in value]
+    if isinstance(value,float):return value if value==value and abs(value)!=float("inf") else None
+    return value
+
+
 def _recent_rows(rows, now=None):
     now=now or datetime.now(timezone.utc)
     cutoff=now.timestamp()-86400
@@ -133,6 +140,6 @@ def export_dashboard(db_path, output_path, state):
     }
     p=Path(output_path);p.parent.mkdir(parents=True,exist_ok=True)
     tmp=p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload,ensure_ascii=False,separators=(",",":"),allow_nan=False),encoding="utf-8")
+    tmp.write_text(json.dumps(_json_safe(payload),ensure_ascii=False,separators=(",",":"),allow_nan=False),encoding="utf-8")
     tmp.replace(p)
     return payload
