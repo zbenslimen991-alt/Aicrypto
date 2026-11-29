@@ -25,18 +25,25 @@ def _pf(returns):
 
 
 def _metrics(y, p, returns, threshold):
-    mask = np.asarray(p) >= threshold
+    p = np.asarray(p, dtype=float)
+    y = np.asarray(y, dtype=int)
+    mask = p >= threshold
     selected = np.asarray(returns, dtype=float)[mask]
+    calibration_error = 0.0
+    for lo, hi in zip(np.linspace(0.0, 0.9, 10), np.linspace(0.1, 1.0, 10)):
+        in_bin = (p >= lo) & (p < hi if hi < 1.0 else p <= hi)
+        if np.any(in_bin):
+            calibration_error += float(in_bin.mean()) * abs(float(p[in_bin].mean()) - float(y[in_bin].mean()))
     return {
         "auc": _auc(y, p),
-        "brier": float(brier_score_loss(y, np.clip(p, 1e-6, 1-1e-6))),\n        "expected_calibration_error": float(sum(\n            (np.mean((p >= lo) & (p < hi))) * abs(float(np.mean(p[(p >= lo) & (p < hi)])) - float(np.mean(np.asarray(y)[(p >= lo) & (p < hi)])))\n            for lo, hi in zip(np.linspace(0.0, 0.9, 10), np.linspace(0.1, 1.0, 10))\n            if np.any((p >= lo) & (p < hi))\n        )),
+        "brier": float(brier_score_loss(y, np.clip(p, 1e-6, 1-1e-6))),
+        "expected_calibration_error": float(calibration_error),
         "threshold": float(threshold),
         "trades": int(mask.sum()),
         "average_return": float(selected.mean()) if len(selected) else None,
         "profit_factor": _pf(selected) if len(selected) else 0.0,
         "win_rate": float((selected > 0).mean()) if len(selected) else None,
     }
-
 
 def _best_threshold(y, p, returns):
     best = None
@@ -85,7 +92,18 @@ class ModelTournament:
         has_timestamps = bool(source_rows) and all(
             isinstance(row, dict) and row.get("closed_ts") is not None for row in source_rows
         )
-        if has_timestamps:
+        def _valid_ts(value):
+            try:
+                return int(value) > 0
+            except (TypeError, ValueError, OverflowError):
+                return False
+        has_entry_timestamps = bool(source_rows) and all(
+            isinstance(row, dict) and _valid_ts(row.get("entry_ts"))
+            and _valid_ts(row.get("closed_ts")) for row in source_rows
+        )
+        if has_entry_timestamps:
+            source_rows.sort(key=lambda row: (int(row["entry_ts"]), str(row.get("signal_id", ""))))
+        elif has_timestamps:
             source_rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
         seen_ids = set()
         duplicate_ids = 0
@@ -105,20 +123,39 @@ class ModelTournament:
                     continue
                 if y not in (0, 1) or not np.isfinite(ret):
                     continue
-                entry_ts = int(row.get("entry_ts") or 0) if has_entry_timestamps else 0\n                closed_ts = int(row.get("closed_ts") or 0) if has_entry_timestamps else 0\n                clean.append((x, y, ret, entry_ts, closed_ts))
+                entry_ts = int(row.get("entry_ts") or 0) if has_entry_timestamps else 0
+                closed_ts = int(row.get("closed_ts") or 0) if has_entry_timestamps else 0
+                clean.append((x, y, ret, entry_ts, closed_ts))
             except (KeyError, TypeError, ValueError, OverflowError):
                 continue
         n = len(clean)
+        sample_ids = [str(row.get("signal_id", "")) for row in source_rows if isinstance(row, dict)]
+        dataset_fingerprint = hashlib.sha256("|".join(sample_ids).encode("utf-8")).hexdigest()[:20]
         data_quality = {"input_samples": len(source_rows), "valid_samples": n,
                         "duplicate_signal_ids": duplicate_ids,
-                        "chronological_order": "closed_ts_ascending" if has_timestamps else "legacy_input_order"}
+                        "chronological_order": "entry_ts_ascending" if has_entry_timestamps else ("closed_ts_ascending" if has_timestamps else "legacy_input_order"),
+                        "dataset_fingerprint": dataset_fingerprint,
+                        "purging": "entry_close_overlap_purge" if has_entry_timestamps else "unavailable_legacy_timestamps",
+                        "purged_train_samples": 0, "purged_tune_samples": 0}
         if n < 100 or len({x[1] for x in clean}) < 2:
             return {"accepted": False, "reason": "need_at_least_100_valid_closed_signals",
                     "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
 
-        # Strict chronological 60/20/20; never shuffle before splitting.
+        # Chronological 60/20/20. Purge any trade whose outcome was not known
+        # before the next partition's first entry, preventing overlapping-label leakage.
         a, b = int(n * .60), int(n * .80)
-        train, tune, test = clean[:a], clean[a:b], clean[b:]
+        train_raw, tune_raw, test = clean[:a], clean[a:b], clean[b:]
+        train, tune = train_raw, tune_raw
+        if has_entry_timestamps and tune_raw and test:
+            tune_start = min(row[3] for row in tune_raw)
+            test_start = min(row[3] for row in test)
+            train = [row for row in train_raw if row[4] < tune_start]
+            tune = [row for row in tune_raw if row[4] < test_start]
+            data_quality["purged_train_samples"] = len(train_raw) - len(train)
+            data_quality["purged_tune_samples"] = len(tune_raw) - len(tune)
+        data_quality["effective_train_samples"] = len(train)
+        data_quality["effective_tune_samples"] = len(tune)
+        data_quality["effective_test_samples"] = len(test)
         if min(len(set(x[1] for x in part)) for part in (train, tune, test)) < 2:
             return {"accepted": False, "reason": "each_time_split_needs_both_classes",
                     "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
