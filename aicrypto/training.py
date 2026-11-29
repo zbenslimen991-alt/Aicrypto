@@ -116,7 +116,7 @@ def _split_calibration_selection(tune_rows, min_calibration=20, min_selection=5,
         selection = rows[split:]
         if len(selection) < min_selection:
             continue
-        selection_start = min(row[3] for row in selection)
+        selection_start = min(row[4] for row in selection)
         calibration_indices = [
             i for i, row in enumerate(calibration_raw)
             if (row[4] <= selection_start - int(gap_ms) if gap_ms else row[4] < selection_start)
@@ -213,7 +213,7 @@ class ModelTournament:
         )
         if has_entry_timestamps:
             model_config["validation"] = "purged_chronological_60_20_20"
-            source_rows.sort(key=lambda row: (int(row["entry_ts"]), str(row.get("signal_id", ""))))
+            source_rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
         elif has_timestamps:
             source_rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
         seen_ids = set()
@@ -265,11 +265,11 @@ class ModelTournament:
                         "valid_samples": n,
                         "duplicate_signal_ids": duplicate_ids,
                         "invalid_samples_by_reason": invalid_reasons,
-                        "chronological_order": "entry_ts_ascending" if has_entry_timestamps else ("closed_ts_ascending" if has_timestamps else "legacy_input_order"),
+                        "chronological_order": "closed_ts_ascending" if has_timestamps else "legacy_input_order",
                         "dataset_fingerprint": dataset_fingerprint,
                         "feature_schema_hashes": schema_hashes,
                         "expected_feature_schema_hash": expected_schema_hash,
-                        "purging": "entry_close_overlap_purge" if has_entry_timestamps else "unavailable_legacy_timestamps",
+                        "purging": "closed_ts_four_hour_embargo" if has_entry_timestamps else "unavailable_legacy_timestamps",
                         "purged_train_samples": 0, "purged_tune_samples": 0,
                         "purged_calibration_samples": 0, "calibration_samples": 0,
                         "temporal_gap_ms": TEMPORAL_GAP_MS,
@@ -288,7 +288,7 @@ class ModelTournament:
         train,tune=train_raw,tune_raw
         calibration,selection,calibration_indices=[],[],[]
         if tune_raw and test:
-            tune_start=min(r[3] for r in tune_raw);test_start=min(r[3] for r in test)
+            tune_start=min(r[4] for r in tune_raw);test_start=min(r[4] for r in test)
             train=[r for r in train_raw if r[4] <= tune_start - TEMPORAL_GAP_MS];tune=[r for r in tune_raw if r[4] <= test_start - TEMPORAL_GAP_MS]
             data_quality["purged_train_samples"]=len(train_raw)-len(train);data_quality["purged_tune_samples"]=len(tune_raw)-len(tune)
             calibration_raw,calibration,selection,calibration_indices,tune_split_report = _split_calibration_selection(tune, gap_ms=TEMPORAL_GAP_MS)
@@ -297,16 +297,16 @@ class ModelTournament:
             data_quality["calibration_samples"] = len(calibration)
             data_quality["selection_samples"] = len(selection)
             data_quality["time_boundaries"] = {
-                "train_start": train[0][3] if train else None,
+                "train_start": train[0][4] if train else None,
                 "train_end_close": max((r[4] for r in train), default=None),
-                "train_to_tune_gap_ms": (tune[0][3] - max((r[4] for r in train), default=tune[0][3])) if train and tune else None,
-                "tune_start": tune[0][3] if tune else None,
+                "train_to_tune_gap_ms": (tune[0][4] - max((r[4] for r in train), default=tune[0][4])) if train and tune else None,
+                "tune_start": tune[0][4] if tune else None,
                 "calibration_end_close": max((r[4] for r in calibration), default=None),
                 "calibration_to_selection_gap_ms": (min((r[3] for r in selection), default=0) - max((r[4] for r in calibration), default=0)) if calibration and selection else None,
-                "selection_start": selection[0][3] if selection else None,
+                "selection_start": selection[0][4] if selection else None,
                 "selection_end_close": max((r[4] for r in selection), default=None),
-                "selection_to_test_gap_ms": (test[0][3] - max((r[4] for r in selection), default=test[0][3])) if selection and test else None,
-                "test_start": test[0][3] if test else None,
+                "selection_to_test_gap_ms": (test[0][4] - max((r[4] for r in selection), default=test[0][4])) if selection and test else None,
+                "test_start": test[0][4] if test else None,
                 "test_end_close": max((r[4] for r in test), default=None)
             }
         data_quality["effective_train_samples"]=len(train);data_quality["effective_tune_samples"]=len(tune);data_quality["effective_test_samples"]=len(test)
