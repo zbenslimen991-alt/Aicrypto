@@ -1,5 +1,5 @@
 import unittest
-from aicrypto.paper import create_signal,update_signal,_net_return_at_price
+from aicrypto.paper import create_signal,update_signal,_net_return_at_price,_price_for_net_return,refresh_open_signal_levels
 
 
 class PaperTests(unittest.TestCase):
@@ -77,6 +77,22 @@ class PaperTests(unittest.TestCase):
         old=sig["sl"]
         update_signal(sig,bar)
         self.assertEqual(sig["sl"],old)
+
+    def test_legacy_open_signal_is_upgraded_to_net_tp_and_trailing(self):
+        sig=create_signal("OLD-USDT","5m",{"ts":1,"close":100},.8,[1.],
+                          tp_pct=.02,sl_pct=.02,spread_pct=.002,min_net_tp_pct=0.0)
+        sig["high_watermark"]=104.0
+        old_tp=sig["tp"]
+        changed=refresh_open_signal_levels(sig,fee=.001,slippage=.0005,
+            min_net_tp_pct=.04,start=.30,initial_lock=.01,step=.05,step_lock=.05)
+        required_tp=_price_for_net_return(100,.04,.001,.0015)
+        self.assertTrue(changed)
+        self.assertGreaterEqual(sig["tp"],required_tp)
+        self.assertGreater(sig["tp"],old_tp)
+        self.assertGreaterEqual(sig["tp_net_target_pct"],.04-1e-9)
+        self.assertGreaterEqual(sig["trailing_progress_ratio"],.30)
+        self.assertGreaterEqual(_net_return_at_price(100,sig["sl"],.001,.0015),.01-1e-9)
+        self.assertGreaterEqual(sig["trailing_locked_net_pct"],.01-1e-9)
 
 
 if __name__=="__main__":
