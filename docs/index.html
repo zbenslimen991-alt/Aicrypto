@@ -240,7 +240,7 @@ async function load(){
   $('geneticMutationTable').innerHTML='<div class="empty">Erreur JavaScript pendant le rendu. Consultez le détail affiché dans le tableau principal.</div>';
  }
 }
-function showTab(tab){
+function showTab(tab,addHistory=true){
  const target=document.getElementById(tab);
  if(!target||!target.classList.contains('section'))return false;
  document.querySelectorAll('main .section').forEach(section=>{
@@ -255,7 +255,11 @@ function showTab(tab){
   button.setAttribute('aria-selected',active?'true':'false');
   button.setAttribute('aria-current',active?'page':'false');
  });
- if(location.hash!=='#'+tab) history.replaceState(null,'','#'+tab);
+ if(location.hash!=='#'+tab){
+  const nextUrl=new URL(location.href);nextUrl.hash=tab;
+  if(addHistory)history.pushState({tab},'',nextUrl);
+  else history.replaceState({tab},'',nextUrl);
+ }
  return true;
 }
 const menuToggle=$('menuToggle'),menuOverlay=$('menuOverlay');
@@ -273,8 +277,12 @@ if(sideNavigation){
   showTab(button.dataset.tab);closeMenu();
  });
 }
-window.addEventListener('hashchange',()=>showTab(location.hash.slice(1)));
-showTab(location.hash.slice(1)||document.querySelector('.nav.active')?.dataset.tab||'overview');
+window.addEventListener('popstate',()=>{
+ if(document.body.classList.contains('menu-open'))closeMenu();
+ showTab(location.hash.slice(1)||'overview',false);
+});
+window.addEventListener('hashchange',()=>showTab(location.hash.slice(1),false));
+showTab(location.hash.slice(1)||document.querySelector('.nav.active')?.dataset.tab||'overview',false);
 $('refresh').addEventListener('click',load);$('closedSearch').addEventListener('input',e=>{if(!DATA)return;const q=e.target.value.toLowerCase();$('closedTable').innerHTML=table((DATA.closed_signals||[]).filter(x=>(x.symbol||'').toLowerCase().includes(q)),true)});
 load();setInterval(load,60000);
 </script></body></html>
