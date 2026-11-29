@@ -338,19 +338,21 @@ class ModelTournament:
     def predict(artifact, x, nn_model):
         name = artifact.get("selected_model", "nn")
         weight = float(artifact.get("ensemble_gbm_weight", 0.0))
-        nn_p = nn_model.predict(x)
+        nn_probability = float(nn_model.predict(x))
         if name == "nn":
-            return nn_p
-        try:
-            encoded = artifact["gbm_pickle"]
-            gbm = _GBM_CACHE.get(encoded)
-            if gbm is None:
-                gbm = pickle.loads(base64.b64decode(encoded))
-                _GBM_CACHE[encoded] = gbm
-            gbm_p = float(gbm.predict_proba(np.asarray(x, dtype=np.float32).reshape(1, -1))[0, 1])
-            return gbm_p if name == "gbm" else weight * gbm_p + (1-weight) * nn_p
-        except Exception:
-            raw_probability = nn_p
+            raw_probability = nn_probability
         else:
-            raw_probability = gbm_p if name == "gbm" else weight * gbm_p + (1-weight) * nn_p
+            try:
+                encoded = artifact["gbm_pickle"]
+                gbm = _GBM_CACHE.get(encoded)
+                if gbm is None:
+                    gbm = pickle.loads(base64.b64decode(encoded))
+                    _GBM_CACHE[encoded] = gbm
+                gbm_probability = float(gbm.predict_proba(
+                    np.asarray(x, dtype=np.float32).reshape(1, -1)
+                )[0, 1])
+                raw_probability = (gbm_probability if name == "gbm"
+                                   else weight * gbm_probability + (1-weight) * nn_probability)
+            except Exception:
+                raw_probability = nn_probability
         return float(_apply_calibration(raw_probability, artifact.get("calibration", {})))
