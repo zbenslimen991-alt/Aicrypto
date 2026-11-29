@@ -370,4 +370,9 @@ class ModelTournament:
                                    else weight * gbm_probability + (1-weight) * nn_probability)
             except Exception:
                 raw_probability = nn_probability
-        return float(_apply_calibration(raw_probability, artifact.get("calibration", {})))
+                calibration = {}
+            else:
+                calibration = artifact.get("calibration", {})
+        if name == "nn":
+            calibration = artifact.get("calibration", {})
+        return float(_apply_calibration(raw_probability, calibration))
