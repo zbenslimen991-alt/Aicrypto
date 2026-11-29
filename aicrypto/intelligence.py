@@ -299,7 +299,8 @@ def build_ai_intelligence(samples, registry=None, training=None, mutations=None,
             "accepted": bool((training or {}).get("accepted", False)),
             "test": (training or {}).get("test", {}),
             "data_quality": (training or {}).get("data_quality", {}),
-            "explainability": (training or {}).get("explainability", {})
+            "explainability": (training or {}).get("explainability", {}),
+            "calibration": (training or {}).get("calibration", {})
         }
     }
 
