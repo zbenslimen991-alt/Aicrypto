@@ -76,6 +76,65 @@ def _model_entry_tier(probability, artifact, quality, cfg):
         return None
     return "CAUTIOUS"
 
+
+def _build_model_trade_plan(candles, timeframe, candidate_strategies, closed_samples, regime):
+    """Select a strategy from realized historical outcomes and derive volatility-aware levels."""
+    if len(candles) < 20:
+        return None
+    close = float(candles[-1]["close"])
+    if not math.isfinite(close) or close <= 0:
+        return None
+    ranges = []
+    for bar, previous in zip(candles[-15:], candles[-16:-1]):
+        ranges.append(max(float(bar["high"])-float(bar["low"]),
+                          abs(float(bar["high"])-float(previous["close"])),
+                          abs(float(bar["low"])-float(previous["close"]))))
+    atr = float(np.mean(ranges)) if ranges else 0.0
+    if not math.isfinite(atr) or atr <= 0:
+        return None
+    candidates = list(dict.fromkeys(str(x) for x in (candidate_strategies or []) if x))
+    if not candidates:
+        candidates = (["TREND_FOLLOW", "PULLBACK"] if regime in ("bullish_trend", "uptrend")
+                      else ["BREAKOUT", "RANGE_BOUNCE"])
+    stats = {}
+    for name in candidates:
+        rows = [x for x in (closed_samples or []) if name in (x.get("strategy_tags") or [])
+                and x.get("timeframe") == timeframe
+                and (not x.get("market_regime") or x.get("market_regime") == regime)]
+        if len(rows) < 8:
+            continue
+        returns = [float(x.get("net_return", 0.0)) for x in rows if math.isfinite(float(x.get("net_return", 0.0)))]
+        if len(returns) < 8:
+            continue
+        wins = [x for x in returns if x > 0]
+        losses = [-x for x in returns if x < 0]
+        pf = sum(wins) / max(sum(losses), 1e-12)
+        expectancy = float(np.mean(returns))
+        if expectancy > 0 and pf > 1.0:
+            stats[name] = {"trades": len(returns), "expectancy": expectancy, "profit_factor": pf}
+    if stats:
+        selected = max(stats, key=lambda name: (stats[name]["expectancy"], stats[name]["profit_factor"], stats[name]["trades"]))
+        source = "historical_strategy_selection"
+    else:
+        selected = candidates[0]
+        source = "regime_fallback"
+    risk_distance = max(atr * 1.5, close * 0.003)
+    rr = 2.0
+    if regime in ("high_volatility", "volatile", "uncertain"):
+        risk_distance = max(atr * 1.2, close * 0.003)
+        rr = 1.8
+    stop = close - risk_distance
+    target = close + risk_distance * rr
+    zone_width = atr * 0.15
+    return {
+        "strategy": selected, "strategy_source": source, "strategy_stats": stats.get(selected),
+        "entry": close, "entry_zone_low": max(0.0, close-zone_width),
+        "entry_zone_high": close+zone_width, "entry_preferred": close,
+        "atr": atr, "stop_loss": stop, "take_profit": target,
+        "risk_reward": rr, "risk_pct": risk_distance/close
+    }
+
+
 def _advance_signals_on_5m(signals, market, cfg):
     """Advance every open signal with each confirmed 5m candle after its entry."""
     closed = []
@@ -171,9 +230,28 @@ def run_cycle(state):
             active=sum(x["status"]=="OPEN" for x in state["signals"])
             if (key not in open_keys and entry_tier is not None
                     and active<cfg.max_open_signals):
+                entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
+                candidate_strategies=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")})
+                trade_plan=_build_model_trade_plan(
+                    candles,tf,candidate_strategies,state.get("closed_samples",[]),
+                    current_regime.get("regime","unknown")
+                )
+                if not trade_plan:
+                    continue
                 signal=create_signal(symbol,tf,candles[-1],score,vector,
+                    tp_pct=(trade_plan["take_profit"]/trade_plan["entry"])-1.0,
+                    sl_pct=1.0-(trade_plan["stop_loss"]/trade_plan["entry"]),
                     spread_pct=quality.get("top_of_book_spread_pct") or 0.0)
                 signal["monitor_timeframe"]="5m"
+                signal["entry_zone_low"]=trade_plan["entry_zone_low"]
+                signal["entry_zone_high"]=trade_plan["entry_zone_high"]
+                signal["entry_preferred"]=trade_plan["entry_preferred"]
+                signal["atr_at_entry"]=trade_plan["atr"]
+                signal["risk_reward"]=trade_plan["risk_reward"]
+                signal["risk_pct"]=trade_plan["risk_pct"]
+                signal["strategy_selected"]=trade_plan["strategy"]
+                signal["strategy_selection_source"]=trade_plan["strategy_source"]
+                signal["strategy_selection_stats"]=trade_plan["strategy_stats"]
                 signal["entry_tier"]=entry_tier
                 signal["decision_source"]="validated_champion_model"
                 signal["model_probability"]=float(model_probability)
@@ -181,8 +259,7 @@ def run_cycle(state):
                 signal["technical_score_diagnostic"]=float(technical_score)
                 signal["quality_decision"]=quality.get("decision","reject")
                 signal["quality_warnings"]=list(quality.get("quality_flags") or [])
-                entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
-                signal["strategy_tags"]=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")}) or ["NO_PATTERN"]
+                signal["strategy_tags"]=[trade_plan["strategy"]]
                 signal["market_regime"]=current_regime.get("regime","unknown")
                 signal["feature_schema_hash"]=feature_schema_hash
                 signal["signal_quality"]=quality
