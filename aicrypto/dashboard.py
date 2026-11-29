@@ -101,8 +101,12 @@ def export_dashboard(db_path, output_path, state):
         "news_sources_configured":state.get("news_stats",{}).get("configured_sources",100),
         "economic_sources_configured":state.get("news_stats",{}).get("economic_sources",10),
         "news_sources_successful":state.get("news_stats",{}).get("successful_sources",0),
-        "model_training":state.get("model_training",{})
+        "model_training":state.get("model_training",{}),
+        "model_drift":state.get("ai_intelligence",{}).get("model_drift",{}),
+        "risk_monitor":state.get("ai_intelligence",{}).get("risk_monitor",{}),
+        "genetic_evolution":state.get("ai_intelligence",{}).get("genetic_evolution",{})
       },
+      "ai_intelligence":state.get("ai_intelligence",{}),
       "ai_evolution":{
         "cycles":stats.get("cycles",0),"closed_samples":samples,
         "features":len(features),"active_features":active_features,
