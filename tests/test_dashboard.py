@@ -11,7 +11,7 @@ class DashboardTests(unittest.TestCase):
         html_path = Path(__file__).resolve().parents[1] / "docs" / "index.html"
         html = html_path.read_text(encoding="utf-8")
         ids = set(re.findall(r'\bid="([^"]+)"', html))
-        references = set(re.findall(r"\$\('([^']+)'\\)", html))
+        references = set(re.findall(r"\$\('([^']+)'\)", html))
         self.assertFalse(references - ids, "Missing dashboard element IDs: " + repr(sorted(references - ids)))
 
     def test_export_contains_open_and_latest_closed_signals(self):
