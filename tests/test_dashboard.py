@@ -14,6 +14,33 @@ class DashboardTests(unittest.TestCase):
         references = set(re.findall(r"\$\('([^']+)'\)", html))
         self.assertFalse(references - ids, "Missing dashboard element IDs: " + repr(sorted(references - ids)))
 
+    def test_export_compacts_dashboard_payload_below_one_mib(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); db=root/"signals.sqlite"; out=root/"docs"/"data.json"
+            initialize(db)
+            base={"symbol":"BTC-USDT","timeframe":"5m","created_ts":100,"last_processed_ts":200,
+                  "entry":100.0,"tp":103.0,"sl":98.0,"initial_sl":98.0,"score":0.8,
+                  "features":[0.1]*5000}
+            closed={**base,"id":"closed-1","status":"CLOSED","closed_ts":200,
+                    "exit_price":102.0,"exit_reason":"TAKE_PROFIT","net_return":0.018,"label":1}
+            persist_signals(db,[closed])
+            state={
+                "stats":{"cycles":4},
+                "features":[],
+                "patterns":[],
+                "ai_intelligence":{"signal_quality_watchlist":[
+                    {"symbol":"BTC-USDT","debug_blob":"x"*12000} for _ in range(500)
+                ]},
+                "ai_history":[{"selected_model":"candidate","notes":"y"*12000} for _ in range(500)]
+            }
+            data=export_dashboard(db,out,state)
+            raw=out.read_bytes()
+            self.assertLess(len(raw),1024*1024)
+            self.assertEqual(len(data["closed_signals"]),1)
+            self.assertNotIn("features",data["closed_signals"][0])
+            self.assertLessEqual(len(data["ai_intelligence"]["signal_quality_watchlist"]),30)
+            self.assertLessEqual(len(data["ai_evolution"]["history"]),30)
+
     def test_export_contains_open_and_latest_closed_signals(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); db=root/"signals.sqlite"; out=root/"docs"/"data.json"
