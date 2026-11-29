@@ -37,7 +37,7 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
                     "entry_fill_estimate":entry_fill,"exit_slippage_rate":slippage,
                     "closed_ts":candle["ts"],"net_return":net,"label":int(net>0)})
         entry_price=float(entry)
-        sample={"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"],"closed_ts":int(candle["ts"]),"entry_ts":int(sig.get("created_ts",0)),"strategy_tags":sig.get("strategy_tags",[]),"market_regime":sig.get("market_regime"),"timeframe":sig.get("timeframe"),"max_favorable_pct":max(0.0,float(sig.get("highest_price_seen",entry))/entry_price-1.0),"max_adverse_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"best_entry_pullback_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price)}
+        sample={"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"],"closed_ts":int(candle["ts"]),"entry_ts":int(sig.get("created_ts",0)),"strategy_tags":sig.get("strategy_tags",[]),"market_regime":sig.get("market_regime"),"timeframe":sig.get("timeframe"),"max_favorable_pct":max(0.0,float(sig.get("highest_price_seen",entry))/entry_price-1.0),"max_adverse_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"best_entry_pullback_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"feature_schema_hash":sig.get("feature_schema_hash")}
         return sample
     high=max(sig.get("high_watermark",entry),candle["high"]); sig["high_watermark"]=high
     progress=max(0.,min(1.,(high-entry)/max(distance,1e-12)))
