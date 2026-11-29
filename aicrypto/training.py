@@ -118,7 +118,8 @@ def _split_calibration_selection(tune_rows, min_calibration=20, min_selection=5,
             continue
         selection_start = min(row[3] for row in selection)
         calibration_indices = [
-            i for i, row in enumerate(calibration_raw) if row[4] <= selection_start - int(gap_ms)
+            i for i, row in enumerate(calibration_raw)
+            if (row[4] <= selection_start - int(gap_ms) if gap_ms else row[4] < selection_start)
         ]
         calibration = [calibration_raw[i] for i in calibration_indices]
         if len(calibration) < min_calibration:
