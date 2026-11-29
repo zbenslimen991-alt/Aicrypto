@@ -412,7 +412,7 @@ def performance_by_timeframe(samples):
     return {"status": "observed" if result else "awaiting_timeframe_labels", "timeframes": result}
 
 
-def market_memory(current_features, samples, neighbors=25, max_history=1500, max_features=256):
+def market_memory(current_features, samples, neighbors=25, max_history=1500, max_features=256,\n                  market_regime=None, timeframe=None):
     """Find similar previously closed observations; descriptive only, never an entry gate."""
     try:
         current = np.asarray(current_features, dtype=float).reshape(-1)
@@ -422,6 +422,15 @@ def market_memory(current_features, samples, neighbors=25, max_history=1500, max
         return {"status": "invalid_current_features", "similar_samples": 0}
     rows = [row for row in (samples or []) if isinstance(row, dict)
             and isinstance(row.get("x"), (list, tuple)) and len(row["x"]) == len(current)]
+    cohort = "all_history"
+    if timeframe:
+        scoped = [row for row in rows if row.get("timeframe") == timeframe
+                  and (not market_regime or row.get("market_regime") == market_regime)]
+        if len(scoped) >= 10:
+            rows, cohort = scoped, "same_timeframe_and_regime"
+        elif len([row for row in rows if row.get("timeframe") == timeframe]) >= 10:
+            rows = [row for row in rows if row.get("timeframe") == timeframe]
+            cohort = "same_timeframe_fallback"
     if len(rows) > max_history:
         rows = rows[-max_history:]
     if len(rows) < 10:
@@ -447,7 +456,7 @@ def market_memory(current_features, samples, neighbors=25, max_history=1500, max
     weight_sum = float(weights.sum())
     return {
         "status": "observed",
-        "method": "standardized_nearest_historical_features",
+        "method": "standardized_nearest_historical_features",\n        "cohort": cohort,
         "history_samples": len(rows),
         "similar_samples": int(count),
         "features_compared": int(width),
@@ -488,6 +497,13 @@ def signal_quality(candles, fee_rate=0.001, slippage_rate=0.0005,
         net_risk = stop_loss_pct + friction
         net_rr = net_reward / net_risk if net_risk > 0 else None
         avg_turnover = float(np.mean(quote_turnover[:-1]))
+        bid = _finite((ticker or {}).get("bid"))
+        ask = _finite((ticker or {}).get("ask"))
+        spread_pct = ((ask - bid) / ((ask + bid) / 2.0)
+                      if bid > 0 and ask >= bid and ask > 0 else None)
+        quote_volume_24h = _finite((ticker or {}).get("quote_volume_24h"), float("nan"))
+        if not math.isfinite(quote_volume_24h) or quote_volume_24h <= 0:
+            quote_volume_24h = None
         flags = []
         if volume_ratio is not None and volume_ratio < 0.5:
             flags.append("low_relative_volume")
@@ -495,10 +511,14 @@ def signal_quality(candles, fee_rate=0.001, slippage_rate=0.0005,
             flags.append("high_realized_volatility")
         if friction >= take_profit_pct * 0.25:
             flags.append("high_cost_vs_target")
+        if spread_pct is not None and spread_pct > 0.003:
+            flags.append("wide_top_of_book_spread")
         return {
             "status": "estimated",
-            "liquidity_proxy": "mean_close_times_base_volume_20_candles",
-            "average_quote_turnover_usdt": avg_turnover,
+            "liquidity_proxy": "ticker_24h_quote_volume_and_candle_turnover",
+            "average_quote_turnover_usdt_20_candles": avg_turnover,
+            "quote_volume_24h_usdt": quote_volume_24h,
+            "top_of_book_spread_pct": spread_pct,
             "latest_volume_ratio": volume_ratio,
             "realized_volatility_20": float(np.std(returns)),
             "average_candle_range_pct_20": float(np.mean((highs - lows) / closes)),
