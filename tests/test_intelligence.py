@@ -76,6 +76,9 @@ class IntelligenceTests(unittest.TestCase):
                       {**self.samples[1], "strategy_tags": ["HAMMER"]}]
         names = {row["strategy"] for row in strategy_arena(attributed)["strategies"]}
         self.assertEqual(names, {"TREND", "HAMMER"})
+        combo = [{**self.samples[0], "strategy_tags": ["HAMMER", "ENGULFING"]}]
+        combo_names = {row["strategy"] for row in strategy_arena(combo)["strategies"]}
+        self.assertIn("ENGULFING + HAMMER", combo_names)
 
     def test_market_regime_detects_bullish_benchmark(self):
         candles = []
