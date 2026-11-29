@@ -80,7 +80,9 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           SNAPSHOT="$(mktemp -d)"
           cp -a state/runtime.json state/aicrypto*.sqlite docs/data.json "$SNAPSHOT/"
-          cp -a state/runtime.json.part* "$SNAPSHOT/"
+          for part in state/runtime.json.part*; do
+            [ -e "$part" ] && cp -a "$part" "$SNAPSHOT/"
+          done
           # Reapply the completed scan snapshot on top of the newest code commit.
           # The scanner concurrency group guarantees only one writer to this state.
           for attempt in 1 2 3; do
@@ -88,7 +90,10 @@ jobs:
             git reset --hard origin/main
             mkdir -p state docs
             cp -a "$SNAPSHOT/runtime.json" state/runtime.json
-            cp -a "$SNAPSHOT"/runtime.json.part* state/
+            rm -f state/runtime.json.part*
+            for part in "$SNAPSHOT"/runtime.json.part*; do
+              [ -e "$part" ] && cp -a "$part" state/
+            done
             cp -a "$SNAPSHOT"/aicrypto*.sqlite state/
             cp -a "$SNAPSHOT/data.json" docs/data.json
             git add state/runtime.json state/runtime.json.part* state/aicrypto*.sqlite docs/data.json
