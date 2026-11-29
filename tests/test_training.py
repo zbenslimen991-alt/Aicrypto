@@ -72,6 +72,27 @@ class TournamentTests(unittest.TestCase):
         self.assertEqual(report["reason"], "stale_feature_schema")
         self.assertEqual(artifact, {})
 
+    def test_empty_purged_validation_partition_returns_without_crashing(self):
+        rows = []
+        for i in range(10):
+            entry_ts = (i + 1) * 1000
+            # Preserve both training classes, but purge every tune sample
+            # because its outcome overlaps the start of the test partition.
+            closed_ts = entry_ts + (1 if i < 6 else 100000)
+            rows.append({
+                "x": [float(i), float(i % 2)],
+                "label": i % 2,
+                "net_return": .01 if i % 2 else -.008,
+                "signal_id": str(i),
+                "entry_ts": entry_ts,
+                "closed_ts": closed_ts
+            })
+        report, artifact = ModelTournament(2, layers=2, width=3).run(rows)
+        self.assertFalse(report["accepted"])
+        self.assertEqual(report["reason"], "insufficient_validation_partitions")
+        self.assertEqual(report["data_quality"]["effective_tune_samples"], 0)
+        self.assertEqual(artifact, {})
+
     def test_small_dataset_is_not_blocked_by_arbitrary_100_sample_floor(self):
         rows = [{"x": [float(i), 1.0], "label": i % 2,
                  "net_return": .01 if i % 2 else -.008}
