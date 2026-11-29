@@ -2,8 +2,8 @@ import unittest
 import numpy as np
 
 from aicrypto.intelligence import (
-    build_ai_intelligence, market_correlations, market_regime, model_drift,
-    performance_by_regime, performance_by_timeframe, risk_monitor, strategy_arena, validate_mutations,
+    build_ai_intelligence, market_correlations, market_memory, market_regime, model_drift,
+    performance_by_regime, performance_by_timeframe, portfolio_risk_monitor, risk_monitor,\n    signal_quality, strategy_arena, validate_mutations,
 )
 
 
@@ -94,7 +94,37 @@ class IntelligenceTests(unittest.TestCase):
         result = performance_by_timeframe(rows)
         self.assertEqual({x["timeframe"] for x in result["timeframes"]}, {"5m", "1H"})
 
-    def test_ai_report_contains_all_diagnostic_tracks(self):
+
+    def test_market_memory_uses_only_historical_closed_samples(self):
+        rows = []
+        for i in range(30):
+            rows.append({"signal_id": str(i), "x": [float(i), float(i % 3)],
+                         "label": int(i % 2), "net_return": .01 if i % 2 else -.01})
+        result = market_memory([29.0, 2.0], rows, neighbors=10)
+        self.assertEqual(result["status"], "observed")
+        self.assertEqual(result["similar_samples"], 10)
+        self.assertIn("weighted_average_return", result)
+
+    def test_signal_quality_marks_estimates_and_limits(self):
+        candles = []
+        for i in range(25):
+            close = 100.0 + i * .1
+            candles.append({"open": close, "high": close * 1.002,
+                            "low": close * .998, "close": close, "volume": 1000})
+        result = signal_quality(candles)
+        self.assertEqual(result["status"], "estimated")
+        self.assertIn("No order-book spread/depth data", result["limitations"])
+
+    def test_portfolio_risk_is_explicitly_unweighted(self):
+        rows = [{"status": "OPEN", "symbol": "BTC-USDT", "timeframe": "1H",
+                 "entry": 100.0, "sl": 98.0},
+                {"status": "OPEN", "symbol": "ETH-USDT", "timeframe": "1H",
+                 "entry": 50.0, "sl": 49.0}]
+        result = portfolio_risk_monitor(rows)
+        self.assertEqual(result["open_signals"], 2)
+        self.assertEqual(result["distinct_symbols"], 2)
+        self.assertIn("not monetary portfolio risk", result["limitations"][0])
+\n    def test_ai_report_contains_all_diagnostic_tracks(self):
         report = build_ai_intelligence(self.samples, self.registry, {}, [])
         self.assertIn("risk_monitor", report)
         self.assertIn("model_drift", report)
@@ -102,7 +132,7 @@ class IntelligenceTests(unittest.TestCase):
         self.assertIn("genetic_evolution", report)
         self.assertIn("model_diagnostics", report)
         self.assertIn("regime_performance", report)
-        self.assertIn("timeframe_performance", report)
+        self.assertIn("timeframe_performance", report)\n        self.assertIn("portfolio_risk", report)
 
 
 if __name__ == "__main__":
