@@ -477,7 +477,7 @@ def market_memory(current_features, samples, neighbors=25, max_history=1500, max
 
 
 def signal_quality(candles, fee_rate=0.001, slippage_rate=0.0005,
-                   take_profit_pct=0.03, stop_loss_pct=0.015):
+                   take_profit_pct=0.03, stop_loss_pct=0.015, ticker=None):
     """Estimate candle-based liquidity/volatility and friction; not an order-book quote."""
     if not candles or len(candles) < 21:
         return {"status": "insufficient_market_data"}
