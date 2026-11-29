@@ -10,7 +10,8 @@ from .paper import create_signal,update_signal
 from .news import fetch_and_analyze,market_news_adjustment
 from .model import DeepSignalModel
 from .training import ModelTournament
-from .intelligence import (validate_mutations,build_ai_intelligence,market_correlations,market_regime,\n                            market_memory,signal_quality,portfolio_risk_monitor)
+from .intelligence import (validate_mutations,build_ai_intelligence,market_correlations,market_regime,
+                            market_memory,signal_quality,portfolio_risk_monitor)
 
 log=logging.getLogger(__name__)
 
@@ -58,7 +59,9 @@ def run_cycle(state):
             if key not in open_keys and score>=cfg.min_signal_score and active<cfg.max_open_signals:
                 signal=create_signal(symbol,tf,candles[-1],score,vector)
                 signal["strategy_tags"]=sorted({str(pat.get("name")) for pat in pattern_hits if pat.get("name")}) or ["NO_PATTERN"]
-                signal["market_regime"]=current_regime.get("regime","unknown")\n                signal["signal_quality"]=signal_quality(candles,cfg.fee_rate,cfg.slippage_rate)\n                signal["market_memory"]=market_memory(vector,state.get("closed_samples",[]))
+                signal["market_regime"]=current_regime.get("regime","unknown")
+                signal["signal_quality"]=signal_quality(candles,cfg.fee_rate,cfg.slippage_rate)
+                signal["market_memory"]=market_memory(vector,state.get("closed_samples",[]))
                 signal["news_context"]={"adjustment":round(news_adjustment,6),"features":news_features,
                     "model_probability":model_probability,
                     "news_items_24h":len(state.get("news",[])),"economic_events_24h":len(state.get("economic_events",[]))}
@@ -132,7 +135,8 @@ def run_cycle(state):
         state.get("closed_samples",[]),registry,state.get("model_training",{}),
         state.get("mutation_candidates",[])
     )
-    state["ai_intelligence"]["market_correlations"]=market_correlations(market)\n    state["ai_intelligence"]["portfolio_risk"]=portfolio_risk_monitor(state.get("signals",[]),state["ai_intelligence"]["market_correlations"])
+    state["ai_intelligence"]["market_correlations"]=market_correlations(market)
+    state["ai_intelligence"]["portfolio_risk"]=portfolio_risk_monitor(state.get("signals",[]),state["ai_intelligence"]["market_correlations"])
     state["ai_intelligence"]["market_regime"]=current_regime
     state["stats"].update({"cycles":state["stats"].get("cycles",0)+1,"symbols_seen":len(symbols),
       "streams_seen":sum(len(v) for v in market.values()),"errors":len(errors),
