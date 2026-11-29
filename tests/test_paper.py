@@ -21,6 +21,15 @@ class PaperTests(unittest.TestCase):
         self.assertLess(sample["net_return"],-.05)
         self.assertGreater(sig["entry_fill_estimate"],sig["entry"])
 
+    def test_observed_spread_is_charged_on_both_sides(self):
+        no_spread=create_signal("BTC-USDT","5m",{"ts":1,"close":100},.8,[1.])
+        with_spread=create_signal("BTC-USDT","5m",{"ts":1,"close":100},.8,[1.],
+                                  spread_pct=.002)
+        bar={"ts":2,"open":103,"high":104,"low":102.5,"close":103.5}
+        a=update_signal(no_spread,bar)
+        b=update_signal(with_spread,bar)
+        self.assertLess(b["net_return"],a["net_return"])
+
     def test_same_candle_is_not_processed_twice(self):
         sig=create_signal("BTC-USDT","5m",{"ts":1,"close":100},.8,[1.])
         bar={"ts":2,"open":100,"high":100.5,"low":99.5,"close":100}
