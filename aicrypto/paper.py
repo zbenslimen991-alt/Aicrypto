@@ -25,7 +25,7 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
         net=price/entry-1-2*fee
         sig.update({"status":"CLOSED","exit_reason":reason,"exit_price":price,
                     "closed_ts":candle["ts"],"net_return":net,"label":int(net>0)})
-        return {"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"],"closed_ts":int(candle["ts"]),"strategy_tags":sig.get("strategy_tags",[]),"market_regime":sig.get("market_regime")}
+        return {"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"],"closed_ts":int(candle["ts"]),"strategy_tags":sig.get("strategy_tags",[]),"market_regime":sig.get("market_regime"),"timeframe":sig.get("timeframe")}
     high=max(sig.get("high_watermark",entry),candle["high"]); sig["high_watermark"]=high
     progress=max(0.,min(1.,(high-entry)/max(distance,1e-12)))
     if progress+1e-12>=start:
