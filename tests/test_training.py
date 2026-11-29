@@ -16,8 +16,8 @@ class TournamentTests(unittest.TestCase):
                          "signal_id": str(i), "entry_ts": (i+1)*1000, "closed_ts": (i+1)*1000+100})
         report, artifact = ModelTournament(8, layers=2, width=4).run(rows)
         self.assertEqual(report["validation"], "purged_chronological_60_20_20")
-        self.assertEqual(report["train_samples"], 180)
-        self.assertEqual(report["tune_samples"], 60)
+        self.assertEqual(report["train_samples"], 166)
+        self.assertEqual(report["tune_samples"], 45)
         self.assertEqual(report["test_samples"], 60)
         self.assertIn("gbm", report["auc"])
         self.assertIn("nn", report["auc"])
@@ -84,6 +84,28 @@ class TournamentTests(unittest.TestCase):
         self.assertLess(max(r[4] for r in calibration), min(r[3] for r in selection))
         self.assertEqual(report["calibration_samples"], len(calibration))
         self.assertEqual(report["selection_samples"], len(selection))
+
+
+    def test_fixed_four_hour_embargo_between_partitions(self):
+        rng = np.random.default_rng(44)
+        rows = []
+        for i in range(300):
+            x = rng.normal(size=6).astype(float)
+            label = int(x[0] > 0)
+            entry = (i + 1) * 1000
+            rows.append({
+                "x": x.tolist(), "label": label,
+                "net_return": .012 if label else -.009,
+                "signal_id": f"gap-{i}", "entry_ts": entry,
+                "closed_ts": entry + 100
+            })
+        report, _ = ModelTournament(6, layers=2, width=4).run(rows)
+        dq = report["data_quality"]
+        self.assertEqual(dq["temporal_gap_seconds"], 4 * 60 * 60)
+        boundaries = dq["time_boundaries"]
+        self.assertGreaterEqual(boundaries["tune_start"] - boundaries["train_end_close"], 4 * 60 * 60)
+        self.assertGreaterEqual(boundaries["test_start"] - boundaries["selection_end_close"], 4 * 60 * 60)
+        self.assertGreaterEqual(boundaries["selection_start"] - boundaries["calibration_end_close"], 4 * 60 * 60)
 
     def test_feature_schema_mismatch_is_rejected(self):
         rows = [{"x": [float(i), 1.0], "label": i % 2,
