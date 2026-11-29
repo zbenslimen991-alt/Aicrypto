@@ -266,8 +266,11 @@ def run_cycle(state):
     # The newest chronological holdout is never used to choose features or thresholds.
     prior_patterns=state.get("pattern_discovery") or {}
     if closed or not prior_patterns or prior_patterns.get("feature_schema_hash") != feature_schema_hash:
+        # Interaction discovery requires identical feature semantics, not merely equal vector width.
+        pattern_samples=[row for row in state.get("closed_samples",[])
+                         if isinstance(row,dict) and row.get("feature_schema_hash")==feature_schema_hash]
         state["pattern_discovery"]=discover_feature_interactions(
-            state.get("closed_samples",[]), feature_names,
+            pattern_samples, feature_names,
             max_features=18, min_total_samples=120,
             min_train=20, min_validation=8, min_test=12, max_patterns=12
         )
@@ -380,6 +383,9 @@ def run_cycle(state):
     state["ai_intelligence"]["decision_policy"]={
         "version":(state.get("decision_policy") or {}).get("version",1),
         "trained_samples":(state.get("decision_policy") or {}).get("trained_samples",0),
+        "input_samples":(state.get("decision_policy") or {}).get("input_samples",0),
+        "duplicate_samples":(state.get("decision_policy") or {}).get("duplicate_samples",0),
+        "schema_incompatible_samples":(state.get("decision_policy") or {}).get("schema_incompatible_samples",0),
         "strategy_heads":(state.get("decision_policy") or {}).get("strategy_heads",0),
         "level_model_samples":((state.get("decision_policy") or {}).get("levels") or {}).get("samples",0),
         "trained_at":(state.get("decision_policy") or {}).get("trained_at"),
