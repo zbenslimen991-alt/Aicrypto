@@ -11,6 +11,7 @@ from .news import fetch_and_analyze,market_news_adjustment
 from .model import DeepSignalModel
 from .training import ModelTournament
 from .decision_policy import train_decision_policy,select_strategy,predict_levels
+from .pattern_discovery import discover_feature_interactions
 from .strategy_lab import backtest_pattern_strategies
 from .intelligence import (validate_mutations,build_ai_intelligence,market_correlations,market_regime,
                             market_memory,signal_quality,portfolio_risk_monitor)
@@ -260,6 +261,18 @@ def run_cycle(state):
         )
         state["decision_policy"]["trained_at"]=datetime.now(timezone.utc).isoformat()
 
+    # Deep Pattern Discovery: discover feature interactions on closed outcomes only.
+    # The newest chronological holdout is never used to choose features or thresholds.
+    prior_patterns=state.get("pattern_discovery") or {}
+    if closed or not prior_patterns or prior_patterns.get("feature_schema_hash") != feature_schema_hash:
+        state["pattern_discovery"]=discover_feature_interactions(
+            state.get("closed_samples",[]), feature_names,
+            max_features=18, min_total_samples=120,
+            min_train=20, min_validation=8, min_test=12, max_patterns=12
+        )
+        state["pattern_discovery"]["feature_schema_hash"]=feature_schema_hash
+        state["pattern_discovery"]["updated_at"]=datetime.now(timezone.utc).isoformat()
+
     # Run a chronological model tournament after new closed signals arrive.
     # The newest 20% remains untouched until the final test report is produced.
     prior_training=state.get("model_training") or {}
@@ -349,6 +362,18 @@ def run_cycle(state):
     state["ai_intelligence"]["portfolio_risk"]=portfolio_risk_monitor(state.get("signals",[]),state["ai_intelligence"]["market_correlations"])
     state["ai_intelligence"]["market_regime"]=current_regime
     state["ai_intelligence"]["strategy_lab"]=strategy_lab_report
+    state["ai_intelligence"]["pattern_discovery"]={
+        "status":(state.get("pattern_discovery") or {}).get("status","insufficient_history"),
+        "samples":(state.get("pattern_discovery") or {}).get("samples",0),
+        "features_examined":(state.get("pattern_discovery") or {}).get("features_examined",0),
+        "candidate_patterns":(state.get("pattern_discovery") or {}).get("candidate_patterns",0),
+        "validated_patterns":(state.get("pattern_discovery") or {}).get("validated_patterns",[]),
+        "winning_patterns":(state.get("pattern_discovery") or {}).get("winning_patterns",[]),
+        "loss_patterns":(state.get("pattern_discovery") or {}).get("loss_patterns",[]),
+        "test_baseline":(state.get("pattern_discovery") or {}).get("test_baseline"),
+        "validation":(state.get("pattern_discovery") or {}).get("validation"),
+        "updated_at":(state.get("pattern_discovery") or {}).get("updated_at")
+    }
     state["ai_intelligence"]["decision_policy"]={
         "version":(state.get("decision_policy") or {}).get("version",1),
         "trained_samples":(state.get("decision_policy") or {}).get("trained_samples",0),
