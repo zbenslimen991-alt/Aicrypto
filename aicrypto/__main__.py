@@ -15,7 +15,7 @@ def main():
     state=load_state(path,SETTINGS.initial_equity)
     # SQLite is the canonical, all-shard source for closed learning samples.
     # Keep the JSON copy only as a backwards-compatible fallback for older installations.
-    durable_samples=get_learning_samples(db_path,limit=10000)
+    durable_samples=get_learning_samples(db_path)
     if durable_samples:
         state["closed_samples"]=durable_samples
     state=run_cycle(state)
