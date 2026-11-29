@@ -1,6 +1,8 @@
 """Public OKX market-data access only."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
+import threading
+import time
 import requests
 
 log = logging.getLogger(__name__)
@@ -10,14 +12,51 @@ class OKXClient:
         self.base_url, self.timeout, self.workers = base_url.rstrip("/"), timeout, workers
         self.session = requests.Session()
         self.session.headers["User-Agent"] = "Aicrypto-PaperResearch/0.1"
+        self._rate_lock = threading.Lock()
+        self._next_request_at = 0.0
+        self._request_interval = 0.06
+
+    def _pace_request(self):
+        with self._rate_lock:
+            now = time.monotonic()
+            wait = max(0.0, self._next_request_at - now)
+            self._next_request_at = max(now, self._next_request_at) + self._request_interval
+        if wait > 0:
+            time.sleep(wait)
 
     def _get(self, path, params):
-        response = self.session.get(self.base_url + path, params=params, timeout=self.timeout)
-        response.raise_for_status()
-        payload = response.json()
-        if payload.get("code") != "0":
-            raise RuntimeError(f"OKX error {payload.get('code')}: {payload.get('msg')}")
-        return payload.get("data", [])
+        last_error = None
+        for attempt in range(4):
+            self._pace_request()
+            try:
+                response = self.session.get(self.base_url + path, params=params, timeout=self.timeout)
+                status = int(response.status_code)
+                if (status == 429 or status >= 500) and attempt < 3:
+                    try:
+                        retry_after = float(response.headers.get("Retry-After", 0.0))
+                    except (TypeError, ValueError):
+                        retry_after = 0.0
+                    time.sleep(max(retry_after, 0.5 * (2 ** attempt)))
+                    continue
+                response.raise_for_status()
+                payload = response.json()
+                code = str(payload.get("code"))
+                if code != "0":
+                    message = f"OKX error {code}: {payload.get('msg')}"
+                    if code == "50011" and attempt < 3:
+                        time.sleep(0.5 * (2 ** attempt))
+                        last_error = RuntimeError(message)
+                        continue
+                    raise RuntimeError(message)
+                return payload.get("data", [])
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                last_error = exc
+                if attempt >= 3:
+                    raise
+                time.sleep(0.5 * (2 ** attempt))
+        if last_error:
+            raise last_error
+        raise RuntimeError("OKX request failed after retries")
 
     def instruments(self):
         rows = self._get("/api/v5/public/instruments", {"instType": "SPOT"})
@@ -63,3 +102,22 @@ class OKXClient:
                 except Exception as exc: errors.append({"symbol":s,"timeframe":t,"error":str(exc)[:200]})
         log.info("Loaded %d streams; %d errors",sum(map(len,data.values())),len(errors))
         return data,errors
+
+def summarize_api_errors(errors):
+    """Group scanner request failures into actionable categories."""
+    result = {}
+    for item in errors or []:
+        message = str((item or {}).get("error", "")).lower()
+        if "429" in message or "50011" in message or "rate limit" in message or "too many" in message:
+            category = "rate_limited"
+        elif "timeout" in message or "timed out" in message:
+            category = "timeout"
+        elif "connection" in message or "reset" in message:
+            category = "connection"
+        elif "500" in message or "502" in message or "503" in message or "504" in message:
+            category = "upstream_server"
+        else:
+            category = "other"
+        result[category] = result.get(category, 0) + 1
+    return result
+
