@@ -37,6 +37,7 @@ class LearningDataTests(unittest.TestCase):
             self.assertEqual([row["signal_id"] for row in samples],
                              ["early", "middle", "late"])
             self.assertEqual([row["closed_ts"] for row in samples], [100, 200, 300])
+            self.assertEqual([row["entry_ts"] for row in samples], [1, 1, 1])
             self.assertEqual(samples[1]["strategy_tags"], ["hammer_candidate"])
 
     def test_database_health_checks_all_shards(self):
