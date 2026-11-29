@@ -208,7 +208,8 @@ class ModelTournament:
                               "top_features": importance_rows[:10]}
         aucs = {"gbm": _auc(yte, pg_te), "nn": _auc(yte, pn_te),
                 "ens": _auc(yte, .5*pg_te + .5*pn_te)}
-        gate_auc = aucs.get(best_name) if best_name != "ens" else aucs["ens"]
+        # Gate AUC must describe the exact selected prediction stream (including its blend weight).
+        gate_auc = test_metrics["auc"]
 
         # Accept only when the untouched test set has enough selected trades and
         # demonstrates positive net expectancy and PF above 1 after fees/slippage.
