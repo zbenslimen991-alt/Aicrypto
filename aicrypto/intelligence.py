@@ -210,10 +210,14 @@ def strategy_arena(samples):
     """Compare only strategies with explicit stored labels; do not invent attribution."""
     groups = {}
     for row in samples or []:
+        tags = row.get("strategy_tags") or []
+        if not isinstance(tags, (list, tuple)):
+            tags = [tags]
         name = row.get("strategy") or row.get("strategy_id")
-        if not name:
-            continue
-        groups.setdefault(str(name), []).append(_finite(row.get("net_return")))
+        if name:
+            tags = list(tags) + [name]
+        for tag in sorted({str(item) for item in tags if item}):
+            groups.setdefault(tag, []).append(_finite(row.get("net_return")))
     if not groups:
         return {"status": "awaiting_strategy_labels", "strategies": [],
                 "note": "Closed-signal records do not yet contain strategy attribution."}
@@ -225,7 +229,9 @@ def strategy_arena(samples):
                         "average_return": float(arr.mean()),
                         "profit_factor": float(_profit_factor(arr))})
     results.sort(key=lambda item: (item["average_return"], item["profit_factor"]), reverse=True)
-    return {"status": "observed", "strategies": results}
+    return {"status": "observed", "attribution": "entry_pattern_cohorts",
+            "note": "Pattern cohorts at signal entry; not isolated strategy backtests.",
+            "strategies": results}
 
 
 def build_ai_intelligence(samples, registry=None, training=None, mutations=None):
