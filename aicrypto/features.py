@@ -84,14 +84,14 @@ def vectorize(rows,registry):
         out.append(x if math.isfinite(x) else 0.)
     return np.asarray(out,dtype=np.float32)
 
-def mutate_candidates(registry,batch_size=50):
+def mutate_candidates(registry,batch_size=50,generation=0):
     """Create reproducible, unpromoted feature candidates; validation is a later gate."""
     if not registry:
         registry=build_registry()
     transforms=("raw","abs","signed_log","tanh")
     ops=("mul","difference","sum","ratio","signed_max")
     candidates=[]
-    seed=len(registry)
+    seed=len(registry)+max(0,int(generation))*max(1,int(batch_size))
     for i in range(max(0,int(batch_size))):
         left=BASES[(seed+i*7)%len(BASES)]
         right=BASES[(seed+i*13+3)%len(BASES)]
