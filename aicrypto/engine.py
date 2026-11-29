@@ -293,7 +293,9 @@ def run_cycle(state):
                 signal=create_signal(symbol,tf,entry_snapshot,score,vector,
                     tp_pct=(trade_plan["take_profit"]/trade_plan["entry"])-1.0,
                     sl_pct=1.0-(trade_plan["stop_loss"]/trade_plan["entry"]),
-                    spread_pct=quality.get("top_of_book_spread_pct") or 0.0)
+                    spread_pct=quality.get("top_of_book_spread_pct") or 0.0,
+                    fee=cfg.fee_rate,slippage=cfg.slippage_rate,
+                    min_net_tp_pct=cfg.min_net_tp_pct)
                 signal["monitor_timeframe"]="5m"
                 signal["entry_zone_low"]=trade_plan["entry_zone_low"]
                 signal["entry_zone_high"]=trade_plan["entry_zone_high"]
