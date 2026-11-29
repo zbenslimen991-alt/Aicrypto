@@ -18,6 +18,7 @@ class PaperTests(unittest.TestCase):
         bar={"ts":2,"open":95,"high":96,"low":94,"close":95}
         sample=update_signal(sig,bar,fee=.001,slippage=.0005)
         self.assertEqual(sig["exit_reason"],"STOP_LOSS")
+        self.assertEqual(sig["closed_ts"],300002)
         self.assertLess(sig["exit_price"],sig["sl"])
         self.assertLess(sample["net_return"],-.05)
         self.assertGreater(sig["entry_fill_estimate"],sig["entry"])
