@@ -38,7 +38,7 @@ class DatabaseRebalanceTests(unittest.TestCase):
                 self.assertTrue(result["migrated"])
                 self.assertEqual(result["before"]["signals"], 4)
                 self.assertEqual(result["after"], result["before"])
-                self.assertFalse(rebalance_database(path)["migrated"])
+            self.assertFalse(rebalance_database(path)["migrated"])
             self.assertEqual(get_signal_counts(path), {"CLOSED": 4})
             self.assertEqual(len(get_learning_samples(path)), 4)
             with db_session(path) as con:
