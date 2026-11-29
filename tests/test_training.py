@@ -103,9 +103,9 @@ class TournamentTests(unittest.TestCase):
         dq = report["data_quality"]
         self.assertEqual(dq["temporal_gap_ms"], 4 * 60 * 60 * 1000)
         boundaries = dq["time_boundaries"]
-        self.assertGreaterEqual(boundaries["tune_start"] - boundaries["train_end_close"], 4 * 60 * 60)
-        self.assertGreaterEqual(boundaries["test_start"] - boundaries["selection_end_close"], 4 * 60 * 60)
-        self.assertGreaterEqual(boundaries["selection_start"] - boundaries["calibration_end_close"], 4 * 60 * 60)
+        self.assertGreaterEqual(boundaries["tune_start"] - boundaries["train_end_close"], 4 * 60 * 60 * 1000)
+        self.assertGreaterEqual(boundaries["test_start"] - boundaries["selection_end_close"], 4 * 60 * 60 * 1000)
+        self.assertGreaterEqual(boundaries["selection_start"] - boundaries["calibration_end_close"], 4 * 60 * 60 * 1000)
 
     def test_feature_schema_mismatch_is_rejected(self):
         rows = [{"x": [float(i), 1.0], "label": i % 2,
