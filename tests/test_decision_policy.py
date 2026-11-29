@@ -10,8 +10,8 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
         rows=[]
         for i in range(count):
             x=[float(i)/count, float(i%7)/7.0, float(i%5)/5.0]
-            for name,base in (("alpha",0.025),("beta",0.006)):
-                ret=base + (0.01 if i%2 else -0.004) + x[0]*0.002
+            for name,base in (("alpha",0.008),("beta",0.001)):
+                ret=base + (0.02 if i%2 else -0.015) + x[0]*0.002
                 rows.append({
                     "x":x,"net_return":ret,"label":int(ret>0),
                     "strategy_tags":[name],"timeframe":"1H",
