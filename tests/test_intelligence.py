@@ -161,7 +161,7 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(result["higher_timeframe"]["status"], "bullish")
         self.assertIn("higher_timeframe", result["component_scores"])
         self.assertAlmostEqual(result["estimated_round_trip_friction_pct"], .0032, places=5)
-        self.assertIn("no order-book depth", result["limitations"][0])
+        self.assertIn("full order-book depth is not available", result["limitations"][0])
 
     def test_signal_quality_rejects_wide_spread_and_bearish_higher_timeframe(self):
         candles = self._quality_candles()
