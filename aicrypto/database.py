@@ -244,6 +244,51 @@ def get_dashboard_snapshot(path):
     return aggregate
 
 
+
+def database_health(path):
+    """Check integrity, schema version and shard sizes without changing stored rows."""
+    reports = []
+    for shard in _shard_paths(path):
+        if not shard.exists():
+            continue
+        try:
+            size = _size_bytes(shard)
+            con = _connect(shard)
+            try:
+                integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
+                fk_errors = len(con.execute("PRAGMA foreign_key_check").fetchall())
+                version_row = con.execute(
+                    "SELECT value FROM schema_meta WHERE key='version'"
+                ).fetchone()
+                version = int(version_row[0]) if version_row else 0
+                signals = int(con.execute("SELECT COUNT(*) FROM signals").fetchone()[0])
+                samples = int(con.execute("SELECT COUNT(*) FROM learning_samples").fetchone()[0])
+            finally:
+                con.close()
+            reports.append({
+                "file": shard.name, "integrity": str(integrity),
+                "foreign_key_errors": fk_errors, "schema_version": version,
+                "signals": signals, "learning_samples": samples,
+                "size_bytes": int(size),
+                "within_size_limit": size <= MAX_DB_SIZE_BYTES
+            })
+        except Exception as exc:
+            reports.append({"file": shard.name, "integrity": "error",
+                            "error": str(exc)[:240], "within_size_limit": False})
+    healthy = bool(reports) and all(
+        row.get("integrity") == "ok" and row.get("foreign_key_errors") == 0
+        and row.get("schema_version") == SCHEMA_VERSION
+        and row.get("within_size_limit") for row in reports
+    )
+    return {
+        "status": "healthy" if healthy else ("no_database" if not reports else "warning"),
+        "shards_checked": len(reports),
+        "total_size_bytes": int(sum(row.get("size_bytes", 0) for row in reports)),
+        "max_shard_size_bytes": int(max((row.get("size_bytes", 0) for row in reports), default=0)),
+        "shards": reports
+    }
+
+
 def get_signal_counts(path):
     return get_dashboard_snapshot(path)["counts"]
 
