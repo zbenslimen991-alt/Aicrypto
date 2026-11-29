@@ -30,6 +30,15 @@ class PaperTests(unittest.TestCase):
         b=update_signal(with_spread,bar)
         self.assertLess(b["net_return"],a["net_return"])
 
+    def test_extreme_spread_never_creates_negative_execution_price(self):
+        sig=create_signal("ALT-USDT","5m",{"ts":1,"close":100},.8,[1.],
+                          spread_pct=3.0)
+        bar={"ts":2,"open":103,"high":104,"low":102.5,"close":103.5}
+        sample=update_signal(sig,bar)
+        self.assertGreaterEqual(sig["exit_price"],0.0)
+        self.assertGreaterEqual(sig["entry_fill_estimate"],sig["entry"])
+        self.assertTrue(abs(sample["net_return"])<10)
+
     def test_same_candle_is_not_processed_twice(self):
         sig=create_signal("BTC-USDT","5m",{"ts":1,"close":100},.8,[1.])
         bar={"ts":2,"open":100,"high":100.5,"low":99.5,"close":100}
