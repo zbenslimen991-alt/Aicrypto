@@ -250,8 +250,12 @@ def run_cycle(state):
     state.setdefault("closed_samples",[]).extend(closed)
     state["closed_samples"]=state["closed_samples"][-10000:]
     # Separate supervised heads: expected strategy return + future price excursions.
-    if closed or not state.get("decision_policy"):
-        state["decision_policy"]=train_decision_policy(state["closed_samples"])
+    policy_input_size=len(registry)+len(news_features)
+    current_policy=state.get("decision_policy") or {}
+    if closed or not current_policy or current_policy.get("input_size") != policy_input_size:
+        state["decision_policy"]=train_decision_policy(
+            state["closed_samples"], expected_features=policy_input_size
+        )
         state["decision_policy"]["trained_at"]=datetime.now(timezone.utc).isoformat()
 
     # Run a chronological model tournament after new closed signals arrive.
