@@ -8,8 +8,16 @@ _CACHE = {}
 
 def _valid_rows(samples, expected_features=None, expected_schema_hash=None):
     rows=[]
+    seen_ids=set()
     for row in samples or []:
         try:
+            if not isinstance(row, dict):
+                continue
+            sid=row.get("signal_id")
+            if sid is not None and sid in seen_ids:
+                continue
+            if sid is not None:
+                seen_ids.add(sid)
             x=np.asarray(row["x"],dtype=np.float32).reshape(-1)
             ret=float(row["net_return"])
             if x.size and np.isfinite(x).all() and np.isfinite(ret):
@@ -30,7 +38,13 @@ def _valid_rows(samples, expected_features=None, expected_schema_hash=None):
 
 def train_decision_policy(samples, expected_features=None, expected_schema_hash=None):
     """Fit expected-return strategy heads and excursion/entry-pullback regression."""
-    rows=_valid_rows(samples, expected_features, expected_schema_hash)
+    source_samples=list(samples or [])
+    rows=_valid_rows(source_samples, expected_features, expected_schema_hash)
+    unique_ids=[row.get("signal_id") for row in source_samples if isinstance(row,dict) and row.get("signal_id") is not None]
+    duplicate_samples=max(0,len(unique_ids)-len(set(unique_ids)))
+    schema_excluded_samples=(sum(1 for row in source_samples if isinstance(row,dict)
+                                 and expected_schema_hash is not None
+                                 and row.get("feature_schema_hash") != expected_schema_hash))
     strategies={}
     contexts=sorted({(tag,str(row.get("timeframe") or "unknown"),
                        str(row.get("market_regime") or "unknown"))
@@ -75,10 +89,13 @@ def train_decision_policy(samples, expected_features=None, expected_schema_hash=
         levels={"model":base64.b64encode(pickle.dumps(model,protocol=4)).decode("ascii"),
                 "samples":len(level_rows),"targets":["max_favorable_pct","max_adverse_pct",
                                                        "best_entry_pullback_pct"]}
-    return {"version":1,"input_size":(len(rows[0][1]) if rows else expected_features),
+    return {"version":2,"input_size":(len(rows[0][1]) if rows else expected_features),
+            "input_samples":len(source_samples),"trained_samples":len(rows),
+            "duplicate_samples":duplicate_samples,
+            "schema_incompatible_samples":schema_excluded_samples,
             "feature_schema_hash":expected_schema_hash,
             "strategies":strategies,"levels":levels,
-            "trained_samples":len(rows),"strategy_heads":len(strategies)}
+            "strategy_heads":len(strategies)}
 
 def _load(encoded):
     if encoded not in _CACHE:
