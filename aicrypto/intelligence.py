@@ -513,64 +513,170 @@ def market_memory(current_features, samples, neighbors=25, max_history=1500, max
     }
 
 
+def timeframe_confirmation(frames, timeframe):
+    """Compare a signal with all available higher-timeframe closed candles."""
+    order = {"5m": 0, "15m": 1, "1H": 2, "4H": 3, "1D": 4}
+    rank = order.get(str(timeframe))
+    if rank is None:
+        return {"status": "unknown", "score": 50.0, "checked": []}
+    checked = []
+    for tf, candles in (frames or {}).items():
+        if order.get(str(tf), -1) <= rank or not candles or len(candles) < 25:
+            continue
+        try:
+            closes = np.asarray([float(row["close"]) for row in candles[-30:]], dtype=float)
+            if not np.isfinite(closes).all() or np.any(closes <= 0):
+                continue
+            fast, slow = float(closes[-9:].mean()), float(closes[-21:].mean())
+            momentum = float(closes[-1] / closes[-6] - 1.0)
+            status = ("bullish" if fast > slow and closes[-1] > slow and momentum > 0
+                      else "bearish" if fast < slow and closes[-1] < slow and momentum < 0
+                      else "neutral")
+            checked.append({"timeframe": str(tf), "status": status,
+                            "momentum_pct": round(momentum * 100.0, 4)})
+        except (KeyError, TypeError, ValueError, OverflowError, ZeroDivisionError):
+            continue
+    if not checked:
+        return {"status": "unknown", "score": 50.0, "checked": []}
+    bull = sum(row["status"] == "bullish" for row in checked)
+    bear = sum(row["status"] == "bearish" for row in checked)
+    neutral = len(checked) - bull - bear
+    status = "bullish" if bull > bear else "bearish" if bear > bull else "mixed"
+    return {"status": status, "score": 100.0 * (bull + .5 * neutral) / len(checked),
+            "checked": checked}
+
+
 def signal_quality(candles, fee_rate=0.001, slippage_rate=0.0005,
-                   take_profit_pct=0.03, stop_loss_pct=0.015, ticker=None):
-    """Estimate candle-based liquidity/volatility and friction; not an order-book quote."""
-    if not candles or len(candles) < 21:
-        return {"status": "insufficient_market_data"}
+                   take_profit_pct=0.03, stop_loss_pct=0.015, ticker=None,
+                   higher_timeframes=None, timeframe="5m",
+                   min_quality_score=65.0, min_quote_volume_24h=50000.0,
+                   max_spread_pct=0.005):
+    """Score long-entry quality and return explicit pass/watch/reject gate diagnostics."""
+    if not candles or len(candles) < 30:
+        return {"status": "insufficient_market_data", "decision": "reject",
+                "quality_score": 0.0, "gate_reasons": ["insufficient_closed_candles"]}
     try:
-        recent = candles[-21:]
+        recent = candles[-51:]
+        opens = np.asarray([float(row["open"]) for row in recent], dtype=float)
         closes = np.asarray([float(row["close"]) for row in recent], dtype=float)
         highs = np.asarray([float(row["high"]) for row in recent], dtype=float)
         lows = np.asarray([float(row["low"]) for row in recent], dtype=float)
         volumes = np.asarray([float(row["volume"]) for row in recent], dtype=float)
-        if (not np.isfinite(np.concatenate((closes, highs, lows, volumes))).all()
-                or np.any(closes <= 0) or np.any(volumes < 0)):
-            return {"status": "invalid_market_data"}
-        returns = np.diff(closes) / closes[:-1]
-        quote_turnover = closes * volumes
-        baseline_volume = float(np.median(volumes[:-1]))
+        all_values = np.concatenate((opens, closes, highs, lows, volumes))
+        if (not np.isfinite(all_values).all() or np.any(closes <= 0) or np.any(opens <= 0)
+                or np.any(volumes < 0) or np.any(highs < np.maximum(opens, closes))
+                or np.any(lows > np.minimum(opens, closes))):
+            return {"status": "invalid_market_data", "decision": "reject",
+                    "quality_score": 0.0, "gate_reasons": ["invalid_ohlcv_values"]}
+
+        returns = np.diff(closes) / np.maximum(closes[:-1], 1e-12)
+        momentum = {period: float(closes[-1] / closes[-period-1] - 1.0)
+                    for period in (5, 10, 20)}
+        ema_fast, ema_slow = float(closes[-9:].mean()), float(closes[-21:].mean())
+        trend_bullish = ema_fast > ema_slow and closes[-1] > ema_slow and momentum[20] > 0
+        trend_bearish = ema_fast < ema_slow and closes[-1] < ema_slow and momentum[20] < 0
+        path = float(np.abs(np.diff(closes[-21:])).sum())
+        efficiency = abs(float(closes[-1] - closes[-21])) / max(path, 1e-12)
+        trend_score = 100.0 if trend_bullish else 0.0 if trend_bearish else 45.0
+        momentum_score = 100.0 * sum(v > 0 for v in momentum.values()) / 3.0
+
+        baseline_volume = float(np.median(volumes[-21:-1]))
         volume_ratio = float(volumes[-1] / baseline_volume) if baseline_volume > 0 else None
-        avg_turnover = float(np.mean(quote_turnover[:-1]))
-        bid = _finite((ticker or {}).get("bid"))
-        ask = _finite((ticker or {}).get("ask"))
+        volume_score = (50.0 if volume_ratio is None else 100.0 if volume_ratio >= 1.5
+                        else 80.0 if volume_ratio >= 1.0 else 60.0 if volume_ratio >= .65
+                        else 30.0 if volume_ratio >= .4 else 0.0)
+
+        candle_range = max(float(highs[-1] - lows[-1]), 1e-12)
+        close_location = float((closes[-1] - lows[-1]) / candle_range)
+        body_pct = float((closes[-1] - opens[-1]) / opens[-1])
+        candle_score = (100.0 if close_location >= .75 and body_pct > 0 else
+                        65.0 if close_location >= .60 and body_pct >= 0 else
+                        35.0 if close_location >= .45 else 0.0)
+
+        realized_volatility = float(np.std(returns[-20:]))
+        average_range_pct = float(np.mean((highs[-20:] - lows[-20:]) / closes[-20:]))
+        volatility_score = (100.0 if .001 <= realized_volatility <= .02 else
+                            65.0 if realized_volatility < .03 else
+                            25.0 if realized_volatility < .05 else 0.0)
+
+        avg_turnover = float(np.mean(closes[-20:] * volumes[-20:]))
+        bid, ask = _finite((ticker or {}).get("bid")), _finite((ticker or {}).get("ask"))
         spread_pct = ((ask - bid) / ((ask + bid) / 2.0)
                       if bid > 0 and ask >= bid and ask > 0 else None)
-        spread_cost = spread_pct or 0.0
-        friction = 2.0 * (max(0.0, fee_rate) + max(0.0, slippage_rate)) + spread_cost
-        net_reward = take_profit_pct - friction
-        net_risk = stop_loss_pct + friction
+        quote_volume = _finite((ticker or {}).get("quote_volume_24h"), float("nan"))
+        if not math.isfinite(quote_volume) or quote_volume <= 0:
+            quote_volume = None
+        volume_liquidity = (100.0 if quote_volume is not None and quote_volume >= 1_000_000 else
+                            75.0 if quote_volume is not None and quote_volume >= 250_000 else
+                            50.0 if quote_volume is not None and quote_volume >= min_quote_volume_24h else
+                            20.0 if quote_volume is not None else
+                            45.0 if avg_turnover >= 10_000 else 20.0)
+        spread_score = (100.0 if spread_pct is None or spread_pct <= .0005 else
+                        75.0 if spread_pct <= .0015 else
+                        40.0 if spread_pct <= .003 else 0.0)
+        liquidity_score = .65 * volume_liquidity + .35 * spread_score
+        htf = timeframe_confirmation(higher_timeframes or {}, timeframe)
+        friction = 2.0 * (max(0.0, fee_rate) + max(0.0, slippage_rate)) + (spread_pct or 0.0)
+        net_reward, net_risk = take_profit_pct - friction, stop_loss_pct + friction
         net_rr = net_reward / net_risk if net_risk > 0 else None
-        quote_volume_24h = _finite((ticker or {}).get("quote_volume_24h"), float("nan"))
-        if not math.isfinite(quote_volume_24h) or quote_volume_24h <= 0:
-            quote_volume_24h = None
-        flags = []
-        if volume_ratio is not None and volume_ratio < 0.5:
+
+        quality_score = (trend_score * .20 + momentum_score * .15 + volume_score * .10
+                         + candle_score * .10 + volatility_score * .10
+                         + liquidity_score * .20 + htf["score"] * .15)
+        flags, reasons = [], []
+        if not trend_bullish:
+            flags.append("trend_not_confirmed")
+        if volume_ratio is not None and volume_ratio < .5:
             flags.append("low_relative_volume")
-        if float(np.std(returns)) > 0.025:
+        if realized_volatility > .03:
             flags.append("high_realized_volatility")
-        if friction >= take_profit_pct * 0.25:
-            flags.append("high_cost_vs_target")
-        if spread_pct is not None and spread_pct > 0.003:
-            flags.append("wide_top_of_book_spread")
+        if htf["status"] in ("mixed", "unknown"):
+            flags.append("higher_timeframe_not_confirmed")
+        if trend_bearish:
+            reasons.append("bearish_local_trend")
+        if htf["status"] == "bearish":
+            reasons.append("higher_timeframe_bearish")
+        if spread_pct is not None and spread_pct > max_spread_pct:
+            reasons.append("spread_above_limit")
+        if quote_volume is not None and quote_volume < min_quote_volume_24h:
+            reasons.append("insufficient_24h_quote_volume")
+        if net_rr is None or net_rr < 1.25:
+            reasons.append("net_reward_risk_below_1_25")
+        if friction >= take_profit_pct * .40:
+            reasons.append("execution_cost_too_high")
+        if realized_volatility >= .05:
+            reasons.append("extreme_realized_volatility")
+        if quality_score < float(min_quality_score):
+            reasons.append("quality_score_below_minimum")
+        decision = "reject" if reasons else (
+            "watch" if flags else "pass"
+        )
         return {
-            "status": "estimated",
-            "liquidity_proxy": "ticker_24h_quote_volume_and_candle_turnover",
+            "status": "estimated", "decision": decision,
+            "quality_score": round(float(quality_score), 2),
+            "component_scores": {"trend": round(trend_score, 2),
+                "momentum": round(momentum_score, 2), "volume": round(volume_score, 2),
+                "candle": round(candle_score, 2), "volatility": round(volatility_score, 2),
+                "liquidity": round(liquidity_score, 2), "higher_timeframe": round(htf["score"], 2)},
+            "trend": {"status": "bullish" if trend_bullish else "bearish" if trend_bearish else "mixed",
+                "ema_fast": ema_fast, "ema_slow": ema_slow, "efficiency_ratio": round(efficiency, 4)},
+            "momentum_pct": {str(k): round(v * 100.0, 4) for k, v in momentum.items()},
+            "latest_volume_ratio": volume_ratio, "close_location": round(close_location, 4),
+            "realized_volatility_20": realized_volatility,
+            "average_candle_range_pct_20": average_range_pct,
             "average_quote_turnover_usdt_20_candles": avg_turnover,
-            "quote_volume_24h_usdt": quote_volume_24h,
-            "top_of_book_spread_pct": spread_pct,
-            "latest_volume_ratio": volume_ratio,
-            "realized_volatility_20": float(np.std(returns)),
-            "average_candle_range_pct_20": float(np.mean((highs - lows) / closes)),
+            "quote_volume_24h_usdt": quote_volume, "top_of_book_spread_pct": spread_pct,
+            "higher_timeframe": htf,
             "estimated_round_trip_friction_pct": friction,
-            "estimated_net_reward_pct": net_reward,
-            "estimated_net_risk_pct": net_risk,
-            "estimated_net_reward_risk": net_rr,
-            "quality_flags": flags,
-            "limitations": ["Top-of-book only; no order-book depth, queue position or partial-fill model", "Slippage is a configured estimate", "Latency is not simulated"]
+            "estimated_net_reward_pct": net_reward, "estimated_net_risk_pct": net_risk,
+            "estimated_net_reward_risk": net_rr, "quality_flags": flags, "gate_reasons": reasons,
+            "limitations": ["Liquidity uses ticker/candle proxies; full order-book depth is not available",
+                            "Slippage and fixed target/stop distances are estimates",
+                            "Latency, queue position and partial fills are not simulated"]
         }
-    except (KeyError, TypeError, ValueError, OverflowError):
-        return {"status": "invalid_market_data"}
+    except (KeyError, TypeError, ValueError, OverflowError, ZeroDivisionError):
+        return {"status": "invalid_market_data", "decision": "reject",
+                "quality_score": 0.0, "gate_reasons": ["invalid_ohlcv_values"]}
 
 
 def portfolio_risk_monitor(open_signals, correlations=None):
