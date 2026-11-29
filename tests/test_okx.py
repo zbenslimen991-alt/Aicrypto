@@ -1,9 +1,43 @@
 import unittest
 
-from aicrypto.okx import summarize_api_errors
+from unittest.mock import patch
+
+from aicrypto.okx import OKXClient, summarize_api_errors
 
 
 class OKXDiagnosticsTests(unittest.TestCase):
+
+    def test_public_request_retries_http_429(self):
+        class FakeResponse:
+            def __init__(self, status, payload):
+                self.status_code = status
+                self.headers = {}
+                self._payload = payload
+            def raise_for_status(self):
+                if self.status_code >= 400:
+                    import requests
+                    raise requests.HTTPError("429 Too Many Requests")
+            def json(self):
+                return self._payload
+
+        class FakeSession:
+            def __init__(self):
+                self.calls = 0
+            def get(self, *args, **kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    return FakeResponse(429, {})
+                return FakeResponse(200, {"code": "0", "data": [{"ok": True}]})
+
+        client = OKXClient("https://example.invalid")
+        fake = FakeSession()
+        client.session = fake
+        client._pace_request = lambda: None
+        with patch("aicrypto.okx.time.sleep", lambda *_: None):
+            result = client._get("/test", {})
+        self.assertEqual(result, [{"ok": True}])
+        self.assertEqual(fake.calls, 2)
+
     def test_api_errors_are_grouped_by_actionable_category(self):
         errors = [
             {"error": "429 Too Many Requests"},
