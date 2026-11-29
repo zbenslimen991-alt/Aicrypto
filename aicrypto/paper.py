@@ -11,12 +11,38 @@ def _finite_rate(value, default=0.0):
         return default
 
 
-def create_signal(symbol,timeframe,candle,score,features,tp_pct=.03,sl_pct=.015,spread_pct=0.0):
-    entry=candle["close"]
+def _execution_side_cost(slippage, spread_pct):
+    return min(.99, _finite_rate(slippage) + _finite_rate(spread_pct) / 2.0)
+
+
+def _net_return_at_price(entry, reference_price, fee, side_cost):
+    entry_fill=float(entry)*(1.0+side_cost)
+    exit_fill=max(0.0,float(reference_price)*(1.0-side_cost))
+    fee_rate=_finite_rate(fee)
+    return (exit_fill*(1.0-fee_rate))/(entry_fill*(1.0+fee_rate))-1.0
+
+
+def _price_for_net_return(entry, net_return, fee, side_cost):
+    fee_rate=_finite_rate(fee)
+    denominator=(1.0-side_cost)*(1.0-fee_rate)
+    if denominator <= 0:
+        return float("inf")
+    return (float(entry)*(1.0+side_cost)*(1.0+fee_rate)*(1.0+float(net_return)))/denominator
+
+
+def create_signal(symbol,timeframe,candle,score,features,tp_pct=.03,sl_pct=.015,spread_pct=0.0,
+                  fee=.001,slippage=.0005,min_net_tp_pct=.04):
+    entry=float(candle["close"])
+    spread=max(0.0,float(spread_pct or 0.0))
+    side_cost=_execution_side_cost(slippage,spread)
+    planned_tp=entry*(1.0+max(0.0,float(tp_pct)))
+    min_net_tp=_price_for_net_return(entry,max(.0,float(min_net_tp_pct)),fee,side_cost)
+    tp=max(planned_tp,min_net_tp)
     return {"id":str(uuid.uuid4()),"symbol":symbol,"timeframe":timeframe,"created_ts":candle["ts"],
-      "last_processed_ts":candle["ts"],"entry":entry,"tp":entry*(1+tp_pct),
+      "last_processed_ts":candle["ts"],"entry":entry,"tp":tp,
+      "tp_min_net_pct":max(.0,float(min_net_tp_pct)),
       "sl":entry*(1-sl_pct),"initial_sl":entry*(1-sl_pct),
-      "status":"OPEN","score":float(score),"features":features.tolist() if hasattr(features,"tolist") else list(features),"high_watermark":entry,"lowest_price_seen":entry,"highest_price_seen":entry,"estimated_spread_pct":max(0.0,float(spread_pct or 0.0))}
+      "status":"OPEN","score":float(score),"features":features.tolist() if hasattr(features,"tolist") else list(features),"high_watermark":entry,"lowest_price_seen":entry,"highest_price_seen":entry,"estimated_spread_pct":spread,"estimated_fee_rate":_finite_rate(fee),"estimated_slippage_rate":_finite_rate(slippage)}
 
 
 def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,step=.05,step_lock=.05):
@@ -80,8 +106,14 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
         sample={"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"],"closed_ts":int(sig["closed_ts"]),"entry_ts":int(sig.get("created_ts",0)),"strategy_tags":sig.get("strategy_tags",[]),"market_regime":sig.get("market_regime"),"timeframe":sig.get("timeframe"),"max_favorable_pct":max(0.0,float(sig.get("highest_price_seen",entry))/entry_price-1.0),"max_adverse_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"best_entry_pullback_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"feature_schema_hash":sig.get("feature_schema_hash")}
         return sample
     high=max(sig.get("high_watermark",entry),candle["high"]); sig["high_watermark"]=high
-    progress=max(0.,min(1.,(high-entry)/max(distance,1e-12)))
+    target_net=max(0.0,_net_return_at_price(entry,tp,fee_rate,side_cost))
+    high_net=_net_return_at_price(entry,high,fee_rate,side_cost)
+    progress=max(0.0,min(1.0,high_net/max(target_net,1e-12)))
     if progress+1e-12>=start:
-        steps=int((progress-start+1e-12)//step)
-        sig["sl"]=max(old_sl,entry+distance*(initial_lock+steps*step_lock))
+        steps=int((progress-start+1e-12)//max(step,1e-12))
+        locked_net=max(0.0,float(initial_lock))+steps*max(0.0,float(step_lock))*target_net
+        desired_sl=_price_for_net_return(entry,locked_net,fee_rate,side_cost)
+        sig["sl"]=max(old_sl,desired_sl)
+        sig["trailing_progress_net_pct"]=high_net
+        sig["trailing_locked_net_pct"]=locked_net
     return None
