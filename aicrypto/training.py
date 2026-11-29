@@ -269,11 +269,13 @@ class ModelTournament:
             importance_rows = []
             def selected_predict(matrix):
                 if best_name == "gbm":
-                    return gbm.predict_proba(matrix)[:, 1]
-                if best_name == "nn":
-                    return np.asarray([nn.predict(row) for row in matrix])
-                return (best_ensemble_weight * gbm.predict_proba(matrix)[:, 1]
-                        + (1-best_ensemble_weight) * np.asarray([nn.predict(row) for row in matrix]))
+                    raw = gbm.predict_proba(matrix)[:, 1]
+                elif best_name == "nn":
+                    raw = np.asarray([nn.predict(row) for row in matrix])
+                else:
+                    raw = (best_ensemble_weight * gbm.predict_proba(matrix)[:, 1]
+                           + (1-best_ensemble_weight) * np.asarray([nn.predict(row) for row in matrix]))
+                return _apply_calibration(raw, best_calibration)
             for feature_index in variance_order:
                 drops = []
                 for _ in range(2):
