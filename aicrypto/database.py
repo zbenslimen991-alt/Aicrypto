@@ -302,7 +302,7 @@ def get_learning_samples(path, limit=10000):
         con = _connect(shard)
         try:
             found = con.execute(
-                "SELECT ls.signal_id,ls.features_json,ls.label,ls.net_return,ls.closed_ts,s.payload_json,s.timeframe "
+                "SELECT ls.signal_id,ls.features_json,ls.label,ls.net_return,ls.closed_ts,s.payload_json,s.timeframe,s.created_ts "
                 "FROM learning_samples ls JOIN signals s ON s.signal_id=ls.signal_id "
                 "ORDER BY ls.closed_ts DESC,ls.signal_id DESC LIMIT ?",
                 (max(1, int(limit)),)
@@ -322,7 +322,7 @@ def get_learning_samples(path, limit=10000):
                     rows.append({"signal_id": row["signal_id"], "x": features,
                                  "label": label, "net_return": net_return,
                                  "closed_ts": closed_ts,
-                                 "entry_ts": int(payload.get("created_ts", 0) or 0),
+                                 "entry_ts": int(row["created_ts"] or 0),
                                  "strategy_tags": payload.get("strategy_tags", []),
                                  "market_regime": payload.get("market_regime"),
                                  "timeframe": row["timeframe"],
