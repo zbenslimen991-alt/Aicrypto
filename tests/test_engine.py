@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _quality_entry_tier, _advance_signals_on_5m
+from aicrypto.engine import _quality_entry_tier, _model_entry_tier, _advance_signals_on_5m
 from aicrypto.paper import create_signal
 
 
@@ -48,6 +48,40 @@ class QualityEntryTierTests(unittest.TestCase):
     def test_watch_with_extreme_volatility_is_blocked(self):
         quality = {**self.watch, "realized_volatility_20": 0.05}
         self.assertIsNone(_quality_entry_tier(quality, 0.70, self.cfg))
+
+
+class ModelAuthorityTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = SimpleNamespace(
+            min_signal_score=0.56,
+            watch_min_signal_score=0.50,
+            watch_min_quality_score=52.0,
+            max_signal_spread_pct=0.005,
+            min_quote_volume_24h=3000.0,
+        )
+        self.quality = {
+            "decision": "pass", "quality_score": 75.0,
+            "top_of_book_spread_pct": 0.001,
+            "quote_volume_24h_usdt": 100000.0,
+            "trend": {"status": "bullish"},
+            "higher_timeframe": {"status": "mixed"},
+            "realized_volatility_20": 0.02,
+        }
+
+    def test_champion_probability_controls_open_decision(self):
+        artifact = {"threshold": 0.70}
+        self.assertIsNone(_model_entry_tier(0.69, artifact, self.quality, self.cfg))
+        self.assertEqual(_model_entry_tier(0.70, artifact, self.quality, self.cfg), "STANDARD")
+
+    def test_no_validated_model_means_no_signal(self):
+        self.assertIsNone(_model_entry_tier(None, {}, self.quality, self.cfg))
+        self.assertIsNone(_model_entry_tier(0.99, None, self.quality, self.cfg))
+
+    def test_model_cannot_override_spread_or_liquidity_safety(self):
+        artifact = {"threshold": 0.60}
+        bad_quality = {**self.quality, "decision": "watch",
+                       "top_of_book_spread_pct": 0.02}
+        self.assertIsNone(_model_entry_tier(0.95, artifact, bad_quality, self.cfg))
 
 
 class FiveMinuteMonitoringTests(unittest.TestCase):
