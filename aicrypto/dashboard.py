@@ -111,7 +111,9 @@ def export_dashboard(db_path, output_path, state):
         "cycles":stats.get("cycles",0),"closed_samples":samples,
         "features":len(features),"active_features":active_features,
         "patterns":patterns[-100:],"mutation_candidates":state.get("mutation_candidates",[])[:100],
-        "history":state.get("ai_history",[])[-100:]
+        "history":state.get("ai_history",[])[-100:],
+        "mutation_archive":state.get("mutation_archive",[])[:100],
+        "mutation_history":state.get("mutation_history",[])[-100:]
       },
       "future_developments":state.get("future_developments",[
         {"title":"Connexion effective du réseau profond 50 couches","status":"Connecté" if state.get("model_connected") else "En attente de 30 signaux clôturés"},
