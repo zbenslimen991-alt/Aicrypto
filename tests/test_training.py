@@ -100,10 +100,12 @@ class TournamentTests(unittest.TestCase):
 
     def test_small_dataset_is_not_blocked_by_arbitrary_100_sample_floor(self):
         rows = [{"x": [float(i), 1.0], "label": i % 2,
-                 "net_return": .01 if i % 2 else -.008}
+                 "net_return": .01 if i % 2 else -.008, "signal_id": str(i),
+                 "entry_ts": (i+1)*1000, "closed_ts": (i+1)*1000+100}
                 for i in range(40)]
         report, artifact = ModelTournament(2, layers=2, width=3).run(rows)
         self.assertNotEqual(report.get("reason"), "need_at_least_100_valid_closed_signals")
+        self.assertEqual(report.get("reason"), "insufficient_purged_calibration_or_selection_partition")
         self.assertIsInstance(report["accepted"], bool)
         if not report["accepted"]:
             self.assertEqual(artifact, {})
