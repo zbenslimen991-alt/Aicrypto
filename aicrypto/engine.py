@@ -228,7 +228,7 @@ def run_cycle(state):
                           learning_rate=cfg.learning_rate)
     model_connected=model.load_state_dict(state.get("model_weights",{})) and bool(state.get("model_connected",False))
     state["model_connected"]=model_connected
-    closed=[];quality_watchlist=[]
+    closed=[];quality_watchlist=[];pending_signal_candidates=[]
     # Enforce one active signal per asset, regardless of timeframe.
     open_symbols=_open_signal_symbols(state["signals"])
     for symbol,frames in market.items():
@@ -285,63 +285,119 @@ def run_cycle(state):
                     current_regime.get("regime","unknown"), features=vector,
                     policy=state.get("decision_policy",{})
                 )
-                if not trade_plan:
-                    continue
-                # Use the current market price and the exact decision time,
-                # rather than the timestamp/close of the previous completed candle.
-                ticker=tickers.get(symbol) or {}
-                try:
-                    live_price=float(ticker.get("last") or 0.0)
-                    if not math.isfinite(live_price) or live_price<=0:
-                        bid=float(ticker.get("bid") or 0.0)
-                        ask=float(ticker.get("ask") or 0.0)
-                        live_price=(bid+ask)/2.0 if bid>0 and ask>0 else float(candles[-1]["close"])
-                except (TypeError,ValueError,OverflowError):
-                    live_price=float(candles[-1]["close"])
-                entry_ts=int(datetime.now(timezone.utc).timestamp()*1000)
-                entry_snapshot={"ts":entry_ts,"close":live_price}
-                signal=create_signal(symbol,tf,entry_snapshot,score,vector,
-                    tp_pct=(trade_plan["take_profit"]/trade_plan["entry"])-1.0,
-                    sl_pct=1.0-(trade_plan["stop_loss"]/trade_plan["entry"]),
-                    spread_pct=quality.get("top_of_book_spread_pct") or 0.0,
-                    fee=cfg.fee_rate,slippage=cfg.slippage_rate,
-                    min_net_tp_pct=cfg.min_net_tp_pct)
-                signal["monitor_timeframe"]="5m"
-                signal["entry_zone_low"]=trade_plan["entry_zone_low"]
-                signal["entry_zone_high"]=trade_plan["entry_zone_high"]
-                signal["entry_preferred"]=trade_plan["entry_preferred"]
-                signal["atr_at_entry"]=trade_plan["atr"]
-                signal["risk_reward"]=trade_plan["risk_reward"]
-                signal["risk_pct"]=trade_plan["risk_pct"]
-                signal["plan_source"]=trade_plan.get("plan_source","atr_fallback")
-                signal["predicted_favorable_pct"]=trade_plan.get("predicted_favorable_pct")
-                signal["predicted_adverse_pct"]=trade_plan.get("predicted_adverse_pct")
-                signal["predicted_pullback_pct"]=trade_plan.get("predicted_pullback_pct")
-                signal["strategy_selected"]=trade_plan["strategy"]
-                signal["strategy_selection_source"]=trade_plan["strategy_source"]
-                signal["strategy_selection_stats"]=trade_plan["strategy_stats"]
-                signal["entry_tier"]=entry_tier
-                signal["decision_source"]=decision_source
-                signal["decision_probability"]=float(decision_probability)
-                signal["model_probability"]=(float(model_probability) if model_probability is not None else None)
-                signal["baseline_technical_score"]=float(technical_score)
-                signal["model_threshold"]=float(model_threshold)
-                signal["technical_score_diagnostic"]=float(technical_score)
-                signal["quality_decision"]=quality.get("decision","reject")
-                signal["quality_warnings"]=list(quality.get("quality_flags") or [])
-                signal["strategy_tags"]=[trade_plan["strategy"]]
-                signal["market_regime"]=current_regime.get("regime","unknown")
-                signal["feature_schema_hash"]=feature_schema_hash
-                signal["signal_quality"]=quality
-                signal["raw_score"]=raw_score
-                signal["quality_adjusted_score"]=float(score)
-                signal["market_memory"]=market_memory(vector,state.get("closed_samples",[]),
-                    market_regime=current_regime.get("regime"),timeframe=tf)
-                signal["news_context"]={"adjustment":round(news_adjustment,6),"features":news_features,
-                    "model_probability":model_probability,
-                    "news_items_24h":len(state.get("news",[])),"economic_events_24h":len(state.get("economic_events",[]))}
-                state["signals"].append(signal)
-                open_symbols.add(symbol)
+                if trade_plan:
+                    ticker=tickers.get(symbol) or {}
+                    try:
+                        live_price=float(ticker.get("last") or 0.0)
+                        if not math.isfinite(live_price) or live_price<=0:
+                            bid=float(ticker.get("bid") or 0.0)
+                            ask=float(ticker.get("ask") or 0.0)
+                            live_price=(bid+ask)/2.0 if bid>0 and ask>0 else float(candles[-1]["close"])
+                    except (TypeError,ValueError,OverflowError):
+                        live_price=float(candles[-1]["close"])
+                    pending_signal_candidates.append({
+                        "symbol":symbol,"timeframe":tf,"entry_price":live_price,
+                        "entry_ts":int(datetime.now(timezone.utc).timestamp()*1000),
+                        "score":float(score),"raw_score":float(raw_score),
+                        "decision_probability":float(decision_probability),
+                        "model_probability":(float(model_probability) if model_probability is not None else None),
+                        "baseline_technical_score":float(technical_score),
+                        "model_threshold":float(model_threshold),"entry_tier":entry_tier,
+                        "decision_source":decision_source,"quality":quality,
+                        "trade_plan":trade_plan,"vector":vector.copy(),
+                        "feature_schema_hash":feature_schema_hash,
+                        "market_regime":current_regime.get("regime","unknown"),
+                        "news_adjustment":news_adjustment,"news_features":list(news_features),
+                    })
+    # Before the first validated Champion, choose the globally highest-ranked
+    # 50 baseline candidates, rather than the first 50 encountered in scan order.
+    # The limit is cumulative across the pre-Champion phase, not 50 per cycle.
+    champion_active=bool(model_connected and isinstance(state.get("model_artifact"),dict)
+                         and state.get("model_artifact"))
+    if champion_active:
+        selected_candidates=sorted(pending_signal_candidates,key=lambda row:row["score"],reverse=True)
+    else:
+        already_selected=sum(
+            1 for row in state.get("signals",[])
+            if row.get("pre_champion_selection") is True
+        )
+        remaining=max(0,50-already_selected)
+        selected_candidates=sorted(pending_signal_candidates,key=lambda row:row["score"],reverse=True)[:remaining]
+    for candidate in selected_candidates:
+        symbol=candidate["symbol"]
+        if symbol in open_symbols:
+            continue
+        plan=candidate["trade_plan"]
+        quality=candidate["quality"]
+        signal=create_signal(
+            symbol,candidate["timeframe"],
+            {"ts":candidate["entry_ts"],"close":candidate["entry_price"]},
+            candidate["score"],candidate["vector"],
+            tp_pct=(plan["take_profit"]/plan["entry"])-1.0,
+            sl_pct=1.0-(plan["stop_loss"]/plan["entry"]),
+            spread_pct=quality.get("top_of_book_spread_pct") or 0.0,
+            fee=cfg.fee_rate,slippage=cfg.slippage_rate,
+            min_net_tp_pct=cfg.min_net_tp_pct
+        )
+        signal["monitor_timeframe"]="5m"
+        signal["entry_zone_low"]=plan["entry_zone_low"]
+        signal["entry_zone_high"]=plan["entry_zone_high"]
+        signal["entry_preferred"]=plan["entry_preferred"]
+        signal["atr_at_entry"]=plan["atr"]
+        signal["risk_reward"]=plan["risk_reward"]
+        signal["risk_pct"]=plan["risk_pct"]
+        signal["plan_source"]=plan.get("plan_source","atr_fallback")
+        signal["predicted_favorable_pct"]=plan.get("predicted_favorable_pct")
+        signal["predicted_adverse_pct"]=plan.get("predicted_adverse_pct")
+        signal["predicted_pullback_pct"]=plan.get("predicted_pullback_pct")
+        signal["strategy_selected"]=plan["strategy"]
+        signal["strategy_selection_source"]=plan["strategy_source"]
+        signal["strategy_selection_stats"]=plan["strategy_stats"]
+        signal["entry_tier"]=candidate["entry_tier"]
+        signal["decision_source"]=candidate["decision_source"]
+        signal["decision_probability"]=candidate["decision_probability"]
+        signal["model_probability"]=candidate["model_probability"]
+        signal["baseline_technical_score"]=candidate["baseline_technical_score"]
+        signal["model_threshold"]=candidate["model_threshold"]
+        signal["technical_score_diagnostic"]=candidate["baseline_technical_score"]
+        signal["quality_decision"]=quality.get("decision","reject")
+        signal["quality_warnings"]=list(quality.get("quality_flags") or [])
+        signal["strategy_tags"]=[plan["strategy"]]
+        signal["market_regime"]=candidate["market_regime"]
+        signal["feature_schema_hash"]=candidate["feature_schema_hash"]
+        signal["signal_quality"]=quality
+        signal["raw_score"]=candidate["raw_score"]
+        signal["quality_adjusted_score"]=candidate["score"]
+        signal["market_memory"]=market_memory(
+            candidate["vector"],state.get("closed_samples",[]),
+            market_regime=candidate["market_regime"],timeframe=candidate["timeframe"]
+        )
+        signal["news_context"]={
+            "adjustment":round(candidate["news_adjustment"],6),
+            "features":candidate["news_features"],
+            "model_probability":candidate["model_probability"],
+            "news_items_24h":len(state.get("news",[])),
+            "economic_events_24h":len(state.get("economic_events",[]))
+        }
+        signal["pre_champion_selection"]=not champion_active
+        signal["pre_champion_rank"]=(
+            sum(1 for row in selected_candidates if row["score"]>candidate["score"])+1
+            if not champion_active else None
+        )
+        state["signals"].append(signal)
+        open_symbols.add(symbol)
+    state["ai_intelligence"]["pre_champion_signal_selection"]={
+        "enabled":not champion_active,
+        "limit":50 if not champion_active else None,
+        "selected_total":sum(1 for row in state.get("signals",[])
+                             if row.get("pre_champion_selection") is True),
+        "remaining_slots":max(0,50-sum(1 for row in state.get("signals",[])
+                                      if row.get("pre_champion_selection") is True))
+                          if not champion_active else None,
+        "candidates_this_cycle":len(pending_signal_candidates),
+        "selected_this_cycle":len(selected_candidates),
+        "ranking":"quality_adjusted_score_desc"
+    }
     # Manage every signal timeframe using all newly confirmed 5m candles.
     # Processing the full unprocessed sequence prevents missed bars after delayed runs.
     closed.extend(_advance_signals_on_5m(state["signals"], market, cfg))
