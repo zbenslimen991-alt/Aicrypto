@@ -101,6 +101,36 @@ def _best_threshold(y, p, returns):
             best = (score, float(threshold), m)
     return best[1] if best else None
 
+def _threshold_diagnostics(y, p, returns):
+    """Explain every tested selection threshold without changing selection rules."""
+    y = np.asarray(y, dtype=int)
+    p = np.asarray(p, dtype=float)
+    returns = np.asarray(returns, dtype=float)
+    minimum_trades = max(5, int(len(y) * .05))
+    rows = []
+    for threshold in np.arange(.40, .801, .025):
+        metrics = _metrics(y, p, returns, float(threshold))
+        eligible = metrics["trades"] >= minimum_trades
+        rows.append({
+            "threshold": round(float(threshold), 3),
+            "selected_trades": metrics["trades"],
+            "minimum_required_trades": minimum_trades,
+            "average_return": metrics["average_return"],
+            "profit_factor": metrics["profit_factor"],
+            "win_rate": metrics["win_rate"],
+            "eligible": bool(eligible),
+            "reason": None if eligible else "selected_trades_below_minimum"
+        })
+    return {
+        "selection_samples": int(len(y)),
+        "minimum_required_trades": int(minimum_trades),
+        "probability_min": float(np.min(p)) if len(p) else None,
+        "probability_max": float(np.max(p)) if len(p) else None,
+        "probability_mean": float(np.mean(p)) if len(p) else None,
+        "eligible_thresholds": int(sum(row["eligible"] for row in rows)),
+        "thresholds": rows
+    }
+
 
 def _split_calibration_selection(tune_rows, min_calibration=20, min_selection=5, gap_ms=0):
     """Find a chronological calibration/selection boundary after purging overlaps.
@@ -359,16 +389,22 @@ class ModelTournament:
         best_ensemble_weight = 0.0
         best_calibration = {"method": "identity", "status": "insufficient_calibration_data"}
         best_test_prediction = None
+        candidate_diagnostics = []
 
         def evaluate_candidate(raw_tune, raw_test):
             calibrated_tune,calibrated_test,calibration_report=_platt_calibrate(raw_tune[calibration_indices],calibration_y,raw_tune[len(calibration_raw):],raw_test)
+            threshold_report = _threshold_diagnostics(selection_y, calibrated_tune, selection_returns)
             threshold=_best_threshold(selection_y,calibrated_tune,selection_returns)
-            if threshold is None:return None,None,calibrated_test,calibration_report
+            if threshold is None:return None,None,calibrated_test,calibration_report,threshold_report
             metrics=_metrics(selection_y,calibrated_tune,selection_returns,threshold)
-            return threshold,metrics,calibrated_test,calibration_report
+            return threshold,metrics,calibrated_test,calibration_report,threshold_report
 
         for name, (raw_tune, raw_test) in candidates.items():
-            threshold, metrics, calibrated_test, calibration = evaluate_candidate(raw_tune, raw_test)
+            threshold, metrics, calibrated_test, calibration, threshold_report = evaluate_candidate(raw_tune, raw_test)
+            candidate_diagnostics.append({"model": name, "calibration": calibration,
+                                          "threshold_selection": threshold_report,
+                                          "selected_threshold": threshold,
+                                          "selected_metrics": metrics})
             if metrics is None: continue
             score = metrics["average_return"] if metrics["average_return"] is not None else -1.0
             if metrics["trades"] >= 5 and score > best_score:
@@ -381,7 +417,12 @@ class ModelTournament:
         for weight in (0.25, 0.50, 0.75):
             raw_tune = weight * pg_tu + (1-weight) * pn_tu
             raw_test = weight * pg_te + (1-weight) * pn_te
-            threshold, metrics, calibrated_test, calibration = evaluate_candidate(raw_tune, raw_test)
+            threshold, metrics, calibrated_test, calibration, threshold_report = evaluate_candidate(raw_tune, raw_test)
+            candidate_diagnostics.append({"model": "ens", "gbm_weight": weight,
+                                          "calibration": calibration,
+                                          "threshold_selection": threshold_report,
+                                          "selected_threshold": threshold,
+                                          "selected_metrics": metrics})
             if metrics is None: continue
             score = metrics["average_return"] if metrics["average_return"] is not None else -1.0
             if metrics["trades"] >= 5 and score > best_score:
@@ -391,7 +432,19 @@ class ModelTournament:
                 best_ensemble_weight = weight
 
         if best_name is None or best_test_prediction is None:
-            return {"accepted":False,"reason":"no_valid_model_or_threshold_selected_on_tune","reason_detail":_reason_detail("no_valid_model_or_threshold_selected_on_tune"),"samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
+            eligible = [{"model": row["model"], "gbm_weight": row.get("gbm_weight"),
+                         "eligible_thresholds": row["threshold_selection"]["eligible_thresholds"],
+                         "minimum_required_trades": row["threshold_selection"]["minimum_required_trades"],
+                         "max_selected_trades": max((t["selected_trades"] for t in row["threshold_selection"]["thresholds"]), default=0),
+                         "probability_min": row["threshold_selection"]["probability_min"],
+                         "probability_max": row["threshold_selection"]["probability_max"]}
+                        for row in candidate_diagnostics]
+            detail = (_reason_detail("no_valid_model_or_threshold_selected_on_tune")
+                      + " تفاصيل العتبات لكل مرشح محفوظة في candidate_diagnostics؛ "
+                      + "ملخص: " + str(eligible))
+            return {"accepted":False,"reason":"no_valid_model_or_threshold_selected_on_tune",
+                    "reason_detail":detail,"candidate_diagnostics":candidate_diagnostics,
+                    "samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
         test_pred=np.asarray(best_test_prediction,dtype=float)
         test_metrics = _metrics(yte, test_pred, rte, best_threshold)
 
@@ -476,6 +529,7 @@ class ModelTournament:
             "selected_model": best_name, "ensemble_gbm_weight": best_ensemble_weight,
             "tune": best_tune_metrics, "test": test_metrics,
             "calibration": {**best_calibration, "selection_samples": int(len(selection_y))},
+            "candidate_diagnostics": candidate_diagnostics,
             "class_balance": {
                 "train": float(ytr.mean()), "tune": float(ytu.mean()),
                 "test": float(yte.mean())
