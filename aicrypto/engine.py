@@ -24,23 +24,32 @@ def _open_signal_symbols(signals):
     """Return assets that already have an OPEN signal, ignoring timeframe."""
     return {s.get("symbol") for s in signals if s.get("status") == "OPEN" and s.get("symbol")}
 
-def _select_pre_champion_candidates(candidates, signals, open_symbols, limit=50):
-    """Select the highest-scoring unique assets within the cumulative pre-Champion budget."""
-    already_selected=sum(1 for row in signals if row.get("pre_champion_selection") is True)
-    remaining=max(0,int(limit)-already_selected)
+def _select_pre_champion_candidates(candidates, open_symbols, limit=50):
+    """Select up to the top N candidates this cycle, one per asset, excluding assets with OPEN signals."""
     seen=set(open_symbols or ())
     ranked=sorted(candidates,key=lambda row:float(row.get("score",0.0)),reverse=True)
-    unique=[]
+    selected=[]
+    skipped_open=0
+    skipped_duplicate=0
     for row in ranked:
         symbol=row.get("symbol")
-        if not symbol or symbol in seen:
+        if not symbol:
+            continue
+        if symbol in seen:
+            if symbol in (open_symbols or set()):
+                skipped_open+=1
+            else:
+                skipped_duplicate+=1
             continue
         seen.add(symbol)
-        unique.append(row)
-    return unique[:remaining], {
-        "limit":int(limit), "selected_total":already_selected,
-        "remaining_slots":max(0,remaining),
-        "candidates_available":len(unique)
+        selected.append(row)
+        if len(selected)>=max(0,int(limit)):
+            break
+    return selected, {
+        "limit_per_cycle":int(limit), "selected_this_cycle":len(selected),
+        "candidates_available":len(ranked),
+        "skipped_open_assets":skipped_open,
+        "skipped_duplicate_timeframes":skipped_duplicate
     }
 
 
@@ -329,16 +338,15 @@ def run_cycle(state):
                         "market_regime":current_regime.get("regime","unknown"),
                         "news_adjustment":news_adjustment,"news_features":list(news_features),
                     })
-    # Before the first validated Champion, choose the globally highest-ranked
-    # 50 baseline candidates, rather than the first 50 encountered in scan order.
-    # The limit is cumulative across the pre-Champion phase, not 50 per cycle.
+    # Before the first validated Champion, choose the highest-ranked 50
+    # eligible unique assets in this cycle. There is no cumulative lifetime cap.
     champion_active=bool(model_connected and isinstance(state.get("model_artifact"),dict)
                          and state.get("model_artifact"))
     if champion_active:
         selected_candidates=sorted(pending_signal_candidates,key=lambda row:row["score"],reverse=True)
     else:
         selected_candidates,selection_budget=_select_pre_champion_candidates(
-            pending_signal_candidates,state.get("signals",[]),open_symbols,limit=50
+            pending_signal_candidates,open_symbols,limit=50
         )
     for candidate in selected_candidates:
         symbol=candidate["symbol"]
@@ -405,14 +413,11 @@ def run_cycle(state):
         open_symbols.add(symbol)
     state["pre_champion_signal_selection"]={
         "enabled":not champion_active,
-        "limit":50 if not champion_active else None,
-        "selected_total":sum(1 for row in state.get("signals",[])
-                             if row.get("pre_champion_selection") is True),
-        "remaining_slots":max(0,50-sum(1 for row in state.get("signals",[])
-                                      if row.get("pre_champion_selection") is True))
-                          if not champion_active else None,
+        "limit_per_cycle":50 if not champion_active else None,
         "candidates_this_cycle":len(pending_signal_candidates),
         "selected_this_cycle":len(selected_candidates),
+        "selection_details":selection_budget if not champion_active else {},
+        "open_asset_rule":"one_open_signal_per_asset_across_all_timeframes",
         "ranking":"quality_adjusted_score_desc"
     }
     # Manage every signal timeframe using all newly confirmed 5m candles.
