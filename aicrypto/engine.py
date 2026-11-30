@@ -216,10 +216,16 @@ def _advance_signals_on_5m(signals, market, cfg):
                 continue
             if bar_ts <= int(sig.get("created_ts", 0)):
                 continue
+            # Expire on the first confirmed 5m candle at or after 48 hours.
+            # TP/SL checks retain priority inside update_signal; otherwise it exits
+            # at that candle's close and records the normal net-of-costs sample.
+            expires_at = int(sig.get("created_ts", 0)) + 48 * 60 * 60 * 1000
+            expiry_reason = "EXPIRED_48H" if bar_ts >= expires_at else None
             sample = update_signal(
                 sig, bar, cfg.fee_rate, cfg.slippage_rate,
                 cfg.trailing_start_progress, cfg.trailing_initial_lock,
-                cfg.trailing_step_progress, cfg.trailing_step_lock
+                cfg.trailing_step_progress, cfg.trailing_step_lock,
+                exit_reason_override=expiry_reason
             )
             if sample:
                 closed.append(sample)
