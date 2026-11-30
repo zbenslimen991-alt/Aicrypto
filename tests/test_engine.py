@@ -235,6 +235,40 @@ class FiveMinuteMonitoringTests(unittest.TestCase):
         _advance_signals_on_5m([signal], market, self.cfg)
         self.assertEqual(signal["last_processed_ts"], 600000)
 
+    def test_signal_remains_open_until_first_confirmed_bar_at_or_after_48h(self):
+        signal = create_signal("BTC-USDT", "1H", {"ts": 0, "close": 100}, 0.8, [0.1])
+        before_expiry = {"ts": 48 * 60 * 60 * 1000 - 300000,
+                         "open": 100, "high": 101, "low": 99, "close": 100.5}
+        expiry_bar = {"ts": 48 * 60 * 60 * 1000,
+                      "open": 100.5, "high": 101, "low": 99, "close": 100.25}
+        market = {"BTC-USDT": {"5m": [before_expiry, expiry_bar]}}
+        closed = _advance_signals_on_5m([signal], market, self.cfg)
+        self.assertEqual(signal["status"], "CLOSED")
+        self.assertEqual(signal["exit_reason"], "EXPIRED_48H")
+        self.assertEqual(signal["gross_exit_price"], expiry_bar["close"])
+        self.assertEqual(signal["closed_ts"], expiry_bar["ts"] + 300000)
+        self.assertEqual(len(closed), 1)
+        self.assertAlmostEqual(closed[0]["net_return"], signal["net_return"])
+        self.assertEqual(closed[0]["label"], int(signal["net_return"] > 0))
+
+    def test_signal_does_not_expire_without_a_confirmed_bar_after_48h(self):
+        signal = create_signal("BTC-USDT", "1H", {"ts": 0, "close": 100}, 0.8, [0.1])
+        market = {"BTC-USDT": {"5m": [
+            {"ts": 48 * 60 * 60 * 1000 - 300000, "open": 100,
+             "high": 101, "low": 99, "close": 100}
+        ]}}
+        _advance_signals_on_5m([signal], market, self.cfg)
+        self.assertEqual(signal["status"], "OPEN")
+
+    def test_take_profit_or_stop_loss_keeps_priority_on_expiry_bar(self):
+        signal = create_signal("BTC-USDT", "1H", {"ts": 0, "close": 100}, 0.8, [0.1],
+                               tp_pct=0.02, min_net_tp_pct=0.0)
+        expiry_bar = {"ts": 48 * 60 * 60 * 1000, "open": 100,
+                      "high": signal["tp"] + 1, "low": 99, "close": signal["tp"]}
+        closed = _advance_signals_on_5m([signal], {"BTC-USDT": {"5m": [expiry_bar]}}, self.cfg)
+        self.assertEqual(signal["exit_reason"], "TAKE_PROFIT")
+        self.assertEqual(len(closed), 1)
+
     def test_monitor_ignores_other_symbols(self):
         signal = create_signal("BTC-USDT", "15m", {"ts": 300000, "close": 100}, 0.8, [0.1])
         market = {"ETH-USDT": {"5m": [{"ts": 600000, "open": 100, "high": 102, "low": 99, "close": 101}]}}
