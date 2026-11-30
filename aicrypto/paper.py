@@ -84,7 +84,7 @@ def refresh_open_signal_levels(sig, fee=.001, slippage=.0005, min_net_tp_pct=.04
     return changed
 
 
-def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,step=.05,step_lock=.05):
+def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,step=.05,step_lock=.05,exit_reason_override=None):
     if sig["status"]!="OPEN" or candle["ts"]<=sig.get("last_processed_ts",sig["created_ts"]):return None
     sig["last_processed_ts"]=candle["ts"]
     entry,tp=sig["entry"],sig["tp"]; distance=tp-entry
@@ -110,6 +110,10 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
     elif candle["high"]>=tp:
         reason="TAKE_PROFIT"
         reference_exit=float(tp)
+    elif exit_reason_override:
+        # Time-based expiry uses the confirmed 5m candle close as its observable exit.
+        reason=str(exit_reason_override)
+        reference_exit=float(candle["close"])
     if reason:
         # Model adverse execution on both sides, then charge fees on the actual
         # executed notionals. This is more accurate than subtracting 2*fee from
