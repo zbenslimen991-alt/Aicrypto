@@ -1,10 +1,23 @@
 import unittest
 import numpy as np
 
-from aicrypto.training import ModelTournament, _platt_calibrate, _split_calibration_selection
+from aicrypto.training import ModelTournament, _platt_calibrate, _split_calibration_selection, _threshold_diagnostics
 
 
 class TournamentTests(unittest.TestCase):
+    def test_threshold_diagnostics_report_every_threshold_and_rejection_reason(self):
+        labels = np.asarray([0, 1] * 20)
+        probabilities = np.linspace(.10, .39, 40)
+        returns = np.where(labels == 1, .01, -.01)
+        report = _threshold_diagnostics(labels, probabilities, returns)
+        self.assertEqual(report["selection_samples"], 40)
+        self.assertEqual(report["minimum_required_trades"], 5)
+        self.assertEqual(len(report["thresholds"]), 17)
+        self.assertEqual(report["eligible_thresholds"], 0)
+        self.assertTrue(all(row["reason"] == "selected_trades_below_minimum"
+                            for row in report["thresholds"]))
+        self.assertEqual(report["probability_max"], float(probabilities.max()))
+
     def test_time_split_and_report_are_generated(self):
         rng = np.random.default_rng(12)
         rows = []
