@@ -24,6 +24,26 @@ def _open_signal_symbols(signals):
     """Return assets that already have an OPEN signal, ignoring timeframe."""
     return {s.get("symbol") for s in signals if s.get("status") == "OPEN" and s.get("symbol")}
 
+def _select_pre_champion_candidates(candidates, signals, open_symbols, limit=50):
+    """Select the highest-scoring unique assets within the cumulative pre-Champion budget."""
+    already_selected=sum(1 for row in signals if row.get("pre_champion_selection") is True)
+    remaining=max(0,int(limit)-already_selected)
+    seen=set(open_symbols or ())
+    ranked=sorted(candidates,key=lambda row:float(row.get("score",0.0)),reverse=True)
+    unique=[]
+    for row in ranked:
+        symbol=row.get("symbol")
+        if not symbol or symbol in seen:
+            continue
+        seen.add(symbol)
+        unique.append(row)
+    return unique[:remaining], {
+        "limit":int(limit), "selected_total":already_selected,
+        "remaining_slots":max(0,remaining),
+        "candidates_available":len(unique)
+    }
+
+
 
 def _quality_entry_tier(quality, score, cfg):
     """Return STANDARD/CAUTIOUS only when all hard execution gates remain safe."""
@@ -317,12 +337,9 @@ def run_cycle(state):
     if champion_active:
         selected_candidates=sorted(pending_signal_candidates,key=lambda row:row["score"],reverse=True)
     else:
-        already_selected=sum(
-            1 for row in state.get("signals",[])
-            if row.get("pre_champion_selection") is True
+        selected_candidates,selection_budget=_select_pre_champion_candidates(
+            pending_signal_candidates,state.get("signals",[]),open_symbols,limit=50
         )
-        remaining=max(0,50-already_selected)
-        selected_candidates=sorted(pending_signal_candidates,key=lambda row:row["score"],reverse=True)[:remaining]
     for candidate in selected_candidates:
         symbol=candidate["symbol"]
         if symbol in open_symbols:
@@ -386,7 +403,7 @@ def run_cycle(state):
         )
         state["signals"].append(signal)
         open_symbols.add(symbol)
-    state["ai_intelligence"]["pre_champion_signal_selection"]={
+    state["pre_champion_signal_selection"]={
         "enabled":not champion_active,
         "limit":50 if not champion_active else None,
         "selected_total":sum(1 for row in state.get("signals",[])
@@ -586,6 +603,7 @@ def run_cycle(state):
         state.get("closed_samples",[]),registry,state.get("model_training",{}),
         state.get("mutation_candidates",[])
     )
+    state["ai_intelligence"]["pre_champion_signal_selection"]=state.get("pre_champion_signal_selection",{})
     state["ai_intelligence"]["market_correlations"]=market_correlations(market)
     state["ai_intelligence"]["portfolio_risk"]=portfolio_risk_monitor(state.get("signals",[]),state["ai_intelligence"]["market_correlations"])
     state["ai_intelligence"]["market_regime"]=current_regime
