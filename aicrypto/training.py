@@ -439,9 +439,23 @@ class ModelTournament:
                          "probability_min": row["threshold_selection"]["probability_min"],
                          "probability_max": row["threshold_selection"]["probability_max"]}
                         for row in candidate_diagnostics]
+            threshold_log = []
+            for row in candidate_diagnostics:
+                compact = [
+                    "%s:%d/%d avg=%s PF=%s" % (
+                        item["threshold"], item["selected_trades"],
+                        item["minimum_required_trades"],
+                        ("%.5f" % item["average_return"]) if item["average_return"] is not None else "n/a",
+                        ("%.3f" % item["profit_factor"]) if item["profit_factor"] is not None else "n/a"
+                    )
+                    for item in row["threshold_selection"]["thresholds"]
+                ]
+                threshold_log.append(row["model"] + (
+                    ("@" + str(row["gbm_weight"])) if row.get("gbm_weight") is not None else ""
+                ) + "[" + ";".join(compact) + "]")
             detail = (_reason_detail("no_valid_model_or_threshold_selected_on_tune")
-                      + " تفاصيل العتبات لكل مرشح محفوظة في candidate_diagnostics؛ "
-                      + "ملخص: " + str(eligible))
+                      + " تفاصيل العتبات (المختار/الحد الأدنى، متوسط العائد، PF): "
+                      + " || ".join(threshold_log))
             return {"accepted":False,"reason":"no_valid_model_or_threshold_selected_on_tune",
                     "reason_detail":detail,"candidate_diagnostics":candidate_diagnostics,
                     "samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
