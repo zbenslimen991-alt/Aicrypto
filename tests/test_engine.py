@@ -246,34 +246,46 @@ class PreChampionSelectionTests(unittest.TestCase):
     def candidate(self, symbol, score, timeframe="5m"):
         return {"symbol": symbol, "timeframe": timeframe, "score": score}
 
-    def test_selects_highest_scoring_50_unique_assets(self):
+    def test_selects_highest_scoring_50_unique_assets_each_cycle(self):
         candidates = [self.candidate(f"COIN{i}-USDT", i / 1000) for i in range(70)]
         candidates += [self.candidate("COIN69-USDT", 0.99, "1H")]
-        selected, budget = _select_pre_champion_candidates(candidates, [], set(), limit=50)
+        selected, details = _select_pre_champion_candidates(candidates, set(), limit=50)
         self.assertEqual(len(selected), 50)
         self.assertEqual(selected[0]["symbol"], "COIN69-USDT")
         self.assertEqual(len({row["symbol"] for row in selected}), 50)
-        self.assertEqual(budget["remaining_slots"], 50)
+        self.assertEqual(details["limit_per_cycle"], 50)
 
-    def test_limit_is_cumulative_across_cycles_and_skips_open_assets(self):
-        prior = [{"pre_champion_selection": True} for _ in range(47)]
+    def test_open_asset_is_skipped_and_next_best_candidate_fills_slot(self):
         candidates = [
             self.candidate("OPEN-USDT", 1.0),
             self.candidate("NEW-A-USDT", 0.9),
             self.candidate("NEW-B-USDT", 0.8),
         ]
-        selected, budget = _select_pre_champion_candidates(
-            candidates, prior, {"OPEN-USDT"}, limit=50
+        selected, details = _select_pre_champion_candidates(
+            candidates, {"OPEN-USDT"}, limit=2
         )
         self.assertEqual([row["symbol"] for row in selected], ["NEW-A-USDT", "NEW-B-USDT"])
-        self.assertEqual(budget["remaining_slots"], 3)
+        self.assertEqual(details["skipped_open_assets"], 1)
 
-    def test_no_more_candidates_after_50_pre_champion_signals(self):
-        prior = [{"pre_champion_selection": True} for _ in range(50)]
-        selected, _ = _select_pre_champion_candidates(
-            [self.candidate("EXTRA-USDT", 1.0)], prior, set(), limit=50
+    def test_no_cumulative_lifetime_cap_across_cycles(self):
+        prior_closed_and_open = [{"pre_champion_selection": True} for _ in range(75)]
+        selected, details = _select_pre_champion_candidates(
+            [self.candidate("NEXT-CYCLE-USDT", 0.95)], set(), limit=50
         )
-        self.assertEqual(selected, [])
+        self.assertEqual(len(prior_closed_and_open), 75)  # Historical signals do not consume this cycle's quota.
+        self.assertEqual([row["symbol"] for row in selected], ["NEXT-CYCLE-USDT"])
+        self.assertEqual(details["selected_this_cycle"], 1)
+
+    def test_only_one_timeframe_per_asset_is_selected_in_same_cycle(self):
+        candidates = [
+            self.candidate("BTC-USDT", 0.90, "1H"),
+            self.candidate("BTC-USDT", 0.85, "5m"),
+            self.candidate("ETH-USDT", 0.80, "4H"),
+        ]
+        selected, details = _select_pre_champion_candidates(candidates, set(), limit=50)
+        self.assertEqual([(row["symbol"], row["timeframe"]) for row in selected],
+                         [("BTC-USDT", "1H"), ("ETH-USDT", "4H")])
+        self.assertEqual(details["skipped_duplicate_timeframes"], 1)
 
 
 if __name__ == "__main__":
