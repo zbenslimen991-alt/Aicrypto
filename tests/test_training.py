@@ -132,6 +132,7 @@ class TournamentTests(unittest.TestCase):
                                            feature_names=["new_a", "new_b"]).run(rows)
         self.assertFalse(report["accepted"])
         self.assertEqual(report["reason"], "stale_feature_schema")
+        self.assertEqual(report["data_quality"]["schema_incompatible_samples"], 150)
         self.assertEqual(artifact, {})
 
     def test_empty_purged_validation_partition_returns_without_crashing(self):
