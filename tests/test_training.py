@@ -168,5 +168,30 @@ class TournamentTests(unittest.TestCase):
             self.assertEqual(artifact, {})
 
 
+    def test_unsorted_and_legacy_timestamp_rows_do_not_disable_training(self):
+        rng = np.random.default_rng(91)
+        rows = []
+        for i in range(300):
+            x = rng.normal(size=6).astype(float)
+            label = int(x[0] > 0)
+            entry = (i + 1) * 3_600_000
+            rows.append({
+                "x": x.tolist(), "label": label,
+                "net_return": .012 if label else -.009,
+                "signal_id": f"mixed-{i}", "entry_ts": entry,
+                "closed_ts": entry + 100
+            })
+        # One incomplete legacy row is excluded explicitly; shuffled input order
+        # must still be sorted by entry time before chronological partitioning.
+        rows[17].pop("entry_ts")
+        rng.shuffle(rows)
+        report, _ = ModelTournament(6, layers=2, width=4).run(rows)
+        dq = report["data_quality"]
+        self.assertEqual(dq["missing_reliable_timestamp_samples"], 1)
+        self.assertEqual(dq["chronological_order"], "entry_ts_ascending")
+        self.assertEqual(dq["valid_samples"], 299)
+        self.assertEqual(dq["input_samples"], 300)
+
+
 if __name__ == "__main__":
     unittest.main()
