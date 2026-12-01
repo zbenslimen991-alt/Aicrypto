@@ -672,11 +672,11 @@ def run_cycle(state):
         }
         if report.get("accepted"):
             state["model_artifact"] = artifact
-            if artifact.get("nn_state"):
-                model.load_state_dict(artifact["nn_state"])
+            checkpoint_loaded=bool(artifact.get("nn_state") and model.load_state_dict(artifact["nn_state"]))
+            if checkpoint_loaded:
                 state["model_weights"] = model.state_dict()
                 state["model_weights_feature_schema_hash"] = feature_schema_hash
-            state["model_connected"] = True
+            state["model_connected"] = checkpoint_loaded
             state["model_champion"] = {
                 "selected_model": report["selected_model"],
                 "accepted_at": state["model_training"]["trained_at"],
