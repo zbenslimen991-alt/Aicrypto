@@ -59,7 +59,7 @@ def _compact_public(value, array_limit=30, string_limit=500, depth=0, max_depth=
 
 def _signal_summary(row, closed=False):
     """Keep only fields rendered by the public signal tables; never publish feature vectors."""
-    common=("id","symbol","timeframe","entry","tp","sl","decision_probability","model_probability","model_threshold","decision_source","decision_explanation","multi_head_diagnostics")
+    common=("id","symbol","timeframe","entry","tp","sl","decision_probability","model_probability","model_threshold","decision_source","decision_explanation","multi_head_diagnostics","validated_head_ranking")
     closed_fields=("exit_price","gross_return","net_return","fee_cost_pct",
                    "execution_cost_pct","total_cost_pct","closed_ts","exit_reason")
     open_fields=("strategy_selected","entry_zone_low","entry_zone_high","plan_source",
