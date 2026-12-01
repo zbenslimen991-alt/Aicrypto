@@ -18,7 +18,8 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
                     "market_regime":"bullish_trend",
                     "max_favorable_pct":0.02+x[0]*0.01,
                     "max_adverse_pct":0.006+x[1]*0.003,
-                    "best_entry_pullback_pct":0.004+x[2]*0.002,\n                    "entry_timing_label_version":1,"entry_timing_observed_bars":12,
+                    "best_entry_pullback_pct":0.004+x[2]*0.002,
+                    "entry_timing_label_version":1,"entry_timing_observed_bars":12,
                 })
         return rows
 
