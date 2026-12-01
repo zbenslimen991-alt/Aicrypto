@@ -10,7 +10,7 @@ from .paper import create_signal,update_signal,refresh_open_signal_levels
 from .news import fetch_and_analyze,market_news_adjustment
 from .model import DeepSignalModel
 from .training import ModelTournament
-from .decision_policy import train_decision_policy,select_strategy,predict_levels
+from .decision_policy import train_decision_policy,select_strategy,predict_levels,predict_decision_heads
 from .pattern_discovery import discover_feature_interactions
 from .adaptive_learning import build_adaptive_learning
 from .strategy_lab import backtest_pattern_strategies
@@ -277,6 +277,7 @@ def run_cycle(state):
             base_vector=vectorize(candles,registry)
             # News/macro context is appended to the feature vector and stored with each signal.
             vector=np.concatenate((np.asarray(base_vector,dtype=np.float32),np.asarray(news_features,dtype=np.float32)))
+            decision_diagnostics=predict_decision_heads(vector,state.get("decision_policy",{}))
             artifact=state.get("model_artifact", {})
             champion_ready=bool(model_connected and isinstance(artifact,dict) and artifact)
             model_probability=(ModelTournament.predict(artifact,vector,model)
@@ -309,7 +310,17 @@ def run_cycle(state):
                                       "model_threshold":model_threshold,
                                       "decision":quality.get("decision","unrated"),
                                       "decision_source":decision_source,
-                                      "entry_eligibility":entry_tier or ("BELOW_BASELINE_THRESHOLD" if not champion_ready else "BLOCKED"),
+                                      "entry_eligibility":entry_tier or ("BELOW_BASELINE_THRESHOLD" if not champion_ready else "BELOW_CHAMPION_THRESHOLD"),
+                                      "decision_explanation":{
+                                          "accepted":entry_tier is not None,
+                                          "reason":"champion_probability_meets_threshold" if champion_ready and entry_tier is not None
+                                                   else "below_champion_threshold" if champion_ready
+                                                   else "baseline_score_meets_threshold" if entry_tier is not None
+                                                   else "below_baseline_threshold",
+                                          "probability":model_probability if champion_ready else technical_score,
+                                          "threshold":model_threshold,"source":decision_source
+                                      },
+                                      "multi_head_diagnostics":decision_diagnostics,
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
@@ -340,6 +351,13 @@ def run_cycle(state):
                         "baseline_technical_score":float(technical_score),
                         "model_threshold":float(model_threshold),"entry_tier":entry_tier,
                         "decision_source":decision_source,"quality":quality,
+                        "decision_explanation":{
+                            "accepted":True,
+                            "reason":"champion_probability_meets_threshold" if champion_ready else "baseline_score_meets_threshold",
+                            "probability":model_probability if champion_ready else technical_score,
+                            "threshold":model_threshold,"source":decision_source
+                        },
+                        "multi_head_diagnostics":decision_diagnostics,
                         "trade_plan":trade_plan,"vector":vector.copy(),
                         "feature_schema_hash":feature_schema_hash,
                         "market_regime":current_regime.get("regime","unknown"),
@@ -385,6 +403,8 @@ def run_cycle(state):
         signal["entry_tier"]=candidate["entry_tier"]
         signal["decision_source"]=candidate["decision_source"]
         signal["decision_probability"]=candidate["decision_probability"]
+        signal["decision_explanation"]=candidate["decision_explanation"]
+        signal["multi_head_diagnostics"]=candidate["multi_head_diagnostics"]
         signal["model_probability"]=candidate["model_probability"]
         signal["baseline_technical_score"]=candidate["baseline_technical_score"]
         signal["model_threshold"]=candidate["model_threshold"]
@@ -635,6 +655,12 @@ def run_cycle(state):
         "duplicate_samples":(state.get("decision_policy") or {}).get("duplicate_samples",0),
         "schema_incompatible_samples":(state.get("decision_policy") or {}).get("schema_incompatible_samples",0),
         "strategy_heads":(state.get("decision_policy") or {}).get("strategy_heads",0),
+        "supervised_heads":(state.get("decision_policy") or {}).get("head_status",{}),
+        "profitability_head_samples":((state.get("decision_policy") or {}).get("heads",{}).get("profitability") or {}).get("samples",0),
+        "expected_return_head_samples":((state.get("decision_policy") or {}).get("heads",{}).get("expected_return") or {}).get("samples",0),
+        "downside_risk_head_samples":((state.get("decision_policy") or {}).get("heads",{}).get("downside_risk") or {}).get("samples",0),
+        "live_entry_gate":"validated_champion_probability_threshold",
+        "multi_head_role":"diagnostic_only_until_walk_forward_validation",
         "level_model_samples":((state.get("decision_policy") or {}).get("levels") or {}).get("samples",0),
         "trained_at":(state.get("decision_policy") or {}).get("trained_at"),
         "status":"supervised" if (state.get("decision_policy") or {}).get("levels") else "learning_from_closed_signals"
