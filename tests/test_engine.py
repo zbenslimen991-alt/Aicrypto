@@ -154,12 +154,22 @@ class ModelAuthorityTests(unittest.TestCase):
         self.assertIsNone(_model_entry_tier(0.69, artifact, self.quality, self.cfg))
         self.assertEqual(_model_entry_tier(0.70, artifact, self.quality, self.cfg), "STANDARD")
 
-    def test_no_validated_model_uses_baseline_technical_score(self):
+    def test_technical_score_never_authorizes_an_entry_without_champion(self):
         self.assertIsNone(_model_entry_tier(None, {}, self.quality, self.cfg))
         self.assertIsNone(_model_entry_tier(0.99, None, self.quality, self.cfg))
-        self.assertIsNone(_baseline_entry_tier(0.55, self.cfg))
-        self.assertEqual(_baseline_entry_tier(0.56, self.cfg), "STANDARD")
-        self.assertEqual(_baseline_entry_tier(0.80, self.cfg), "STANDARD")
+        self.assertIsNone(_baseline_entry_tier(0.56, self.cfg))
+        self.assertIsNone(_baseline_entry_tier(0.99, self.cfg))
+
+    def test_champion_connection_status_reports_missing_disconnected_and_active(self):
+        from aicrypto.engine import _champion_connection_status
+        missing=_champion_connection_status({},False,"schema")
+        self.assertFalse(missing["active"])
+        self.assertEqual(missing["reason_code"],"no_champion_artifact")
+        disconnected=_champion_connection_status({"selected_model":"gbm","threshold":.6,"feature_schema_hash":"schema"},False,"schema")
+        self.assertFalse(disconnected["active"])
+        self.assertEqual(disconnected["reason_code"],"champion_weights_not_loaded")
+        active=_champion_connection_status({"selected_model":"gbm","threshold":.6,"feature_schema_hash":"schema"},True,"schema")
+        self.assertTrue(active["active"])
 
     def test_model_approved_signal_is_not_blocked_by_market_quality_gates(self):
         artifact = {"threshold": 0.60}
