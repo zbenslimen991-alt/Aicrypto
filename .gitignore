@@ -3,3 +3,9 @@ __pycache__/
 .venv/
 state/*.tmp
 state/*.corrupt.json
+
+# Runtime state and SQLite shards are persisted as workflow artifacts, not Git blobs.
+state/runtime.json
+state/runtime.json.*.part*
+state/aicrypto*.sqlite*
+state/*.db*
