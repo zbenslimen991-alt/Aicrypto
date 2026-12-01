@@ -116,7 +116,7 @@ def mutate_candidates(registry,batch_size=50,generation=0,parents=None,stagnatio
     candidates=[]; attempts=0
     while len(candidates)<batch and attempts<batch*30+30:
         index=len(candidates);attempts+=1;parent=None
-        if rng.random()<explore_ratio or not elite:
+        if (index > 0 and rng.random()<explore_ratio) or not elite:
             base=rng.choice(BASES);other=rng.choice([v for v in BASES if v!=base])
             window=rng.choice(WINDOWS);op=rng.choice(ops);transform=rng.choice(transforms)
             origin="adaptive_exploration" if stagnation>=5 else "genetic_exploration"
