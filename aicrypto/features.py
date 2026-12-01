@@ -84,45 +84,57 @@ def vectorize(rows,registry):
         out.append(x if math.isfinite(x) else 0.)
     return np.asarray(out,dtype=np.float32)
 
-def mutate_candidates(registry,batch_size=50,generation=0,parents=None):
-    """Create reproducible mutations, recombining validated parents without auto-promotion."""
+def mutate_candidates(registry,batch_size=50,generation=0,parents=None,stagnation=0):
+    """Diverse deterministic evolution with stronger exploration after stagnation."""
+    import random
+    import hashlib
     if not registry:
         registry=build_registry()
     transforms=("raw","abs","signed_log","tanh")
     ops=("mul","difference","sum","ratio","signed_max")
-    candidates=[]
-    seed=len(registry)+max(0,int(generation))*max(1,int(batch_size))
-    parent_pool=[p for p in (parents or [])
-                 if p.get("status")=="validated_candidate" and p.get("base") in BASES
-                 and p.get("other") in BASES]
-    for i in range(max(0,int(batch_size))):
-        parent=None
-        if parent_pool:
-            parent=parent_pool[i % len(parent_pool)]
-            base=str(parent["base"])
-            other=str(parent["other"])
-            if i % 2:
-                base,other=other,base
-            parent_window=int(parent.get("window",WINDOWS[0]))
-            window_index=WINDOWS.index(parent_window) if parent_window in WINDOWS else 0
-            window=WINDOWS[(window_index + 1 + (i // max(1,len(parent_pool)))) % len(WINDOWS)]
-            old_op=parent.get("operation","mul")
-            op=ops[(ops.index(old_op) + 1 + i) % len(ops)] if old_op in ops else ops[i % len(ops)]
-            old_transform=parent.get("transform","raw")
-            transform=transforms[(transforms.index(old_transform) + 1 + i) % len(transforms)] if old_transform in transforms else transforms[i % len(transforms)]
+    batch=max(0,int(batch_size)); generation=max(0,int(generation)); stagnation=max(0,int(stagnation))
+    seed_material=f"{generation}:{len(registry)}:{batch}:{stagnation}"
+    seed=int(hashlib.sha256(seed_material.encode()).hexdigest()[:16],16)
+    rng=random.Random(seed)
+    seen={(s.get("base"),s.get("other"),s.get("operation"),int(s.get("window",0)),s.get("transform")) for s in registry}
+    pool=[]
+    for parent in parents or []:
+        if not isinstance(parent,dict) or parent.get("base") not in BASES or parent.get("other") not in BASES:
+            continue
+        if parent.get("status") not in {"validated_candidate","rejected"}:
+            continue
+        walk=parent.get("walk_forward") or {}
+        if parent.get("status")=="rejected" and walk.get("average_return") is None:
+            continue
+        pool.append(parent)
+    pool.sort(key=lambda p:(p.get("status")=="validated_candidate",
+        float((p.get("walk_forward") or {}).get("average_return") or -1.0),
+        float((p.get("walk_forward") or {}).get("profit_factor") or 0.0),
+        float((p.get("walk_forward") or {}).get("auc") or 0.0)),reverse=True)
+    elite=pool[:max(8,min(40,len(pool)))]
+    explore_ratio=.85 if stagnation>=30 else .75 if stagnation>=20 else .65 if stagnation>=10 else .55 if stagnation>=5 else .40
+    candidates=[]; attempts=0
+    while len(candidates)<batch and attempts<batch*30+30:
+        index=len(candidates);attempts+=1;parent=None
+        if rng.random()<explore_ratio or not elite:
+            base=rng.choice(BASES);other=rng.choice([v for v in BASES if v!=base])
+            window=rng.choice(WINDOWS);op=rng.choice(ops);transform=rng.choice(transforms)
+            origin="adaptive_exploration" if stagnation>=5 else "genetic_exploration"
         else:
-            base=BASES[(seed+i*7)%len(BASES)]
-            other=BASES[(seed+i*13+3)%len(BASES)]
-            window=WINDOWS[(seed+i*5)%len(WINDOWS)]
-            op=ops[(seed+i)%len(ops)]
-            transform=transforms[(seed+i//len(ops))%len(transforms)]
-        candidate={
-            "id":f"mutation_g{int(generation)}_{seed+i}_{base}_{op}_{other}_{window}",
-            "base":base,"other":other,"operation":op,"window":window,
-            "transform":transform,"origin":"genetic_recombination" if parent else "genetic_mutation",
-            "parent_id":parent.get("id") if parent else None,
-            "generation":int(generation),
-            "status":"candidate","requires_walk_forward_validation":True
-        }
-        candidates.append(candidate)
+            parent=rng.choice(elite[:max(1,min(len(elite),12 if stagnation<10 else 30))])
+            base=str(parent["base"]);other=str(parent["other"])
+            if rng.random()<.5:base,other=other,base
+            old_window=int(parent.get("window",WINDOWS[0]))
+            window=rng.choice([w for w in WINDOWS if w!=old_window] or list(WINDOWS))
+            old_op=parent.get("operation","mul");op=rng.choice([v for v in ops if v!=old_op] or list(ops))
+            old_transform=parent.get("transform","raw")
+            transform=rng.choice([v for v in transforms if v!=old_transform] or list(transforms))
+            origin="elite_recombination" if parent.get("status")=="validated_candidate" else "promising_candidate_mutation"
+        signature=(base,other,op,window,transform)
+        if signature in seen:continue
+        seen.add(signature);token=hashlib.sha256(repr(signature).encode()).hexdigest()[:10]
+        candidates.append({"id":f"mutation_g{generation}_{index}_{token}","base":base,"other":other,
+            "operation":op,"window":window,"transform":transform,"origin":origin,
+            "parent_id":parent.get("id") if parent else None,"generation":generation,
+            "stagnation_at_generation":stagnation,"requires_walk_forward_validation":True})
     return candidates
