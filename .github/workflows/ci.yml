@@ -1,4 +1,5 @@
 name: Aicrypto CI
+# Run a lightweight test-only workflow on repair branches and pull requests.
 
 on:
   pull_request:
