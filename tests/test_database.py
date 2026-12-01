@@ -45,6 +45,23 @@ class DatabaseTests(unittest.TestCase):
             self.assertEqual(loaded[0]["signal_id"],"history-0")
             self.assertEqual(loaded[-1]["signal_id"],"history-10004")
 
+    def test_learning_loader_restores_symbol_and_strategy_attribution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"aicrypto.sqlite"
+            initialize(path)
+            sig={"id":"sig-attribution","symbol":"BTC-USDT","timeframe":"1H","created_ts":100,
+                 "last_processed_ts":100,"entry":100.0,"tp":104.0,"sl":98.0,
+                 "initial_sl":98.0,"status":"CLOSED","score":0.8,"features":[0.1],
+                 "closed_ts":200,"closed_ts_is_close_time":True,"net_return":0.02,"label":1,
+                 "strategy_tags":["PULLBACK"],"strategy_selected":"PULLBACK",
+                 "market_regime":"bullish_trend"}
+            persist_signals(path,[sig])
+            rows=get_learning_samples(path)
+            self.assertEqual(rows[0]["symbol"],"BTC-USDT")
+            self.assertEqual(rows[0]["strategy_selected"],"PULLBACK")
+            self.assertEqual(rows[0]["strategy_tags"],["PULLBACK"])
+            self.assertEqual(rows[0]["market_regime"],"bullish_trend")
+
     def test_database_rotates_and_reads_all_shards_as_one(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"aicrypto.sqlite"
