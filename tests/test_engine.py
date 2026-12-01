@@ -286,10 +286,12 @@ class PreChampionSelectionTests(unittest.TestCase):
         candidates = [self.candidate(f"COIN{i}-USDT", i / 1000) for i in range(70)]
         candidates += [self.candidate("COIN69-USDT", 0.99, "1H")]
         selected, details = _select_pre_champion_candidates(candidates, set(), limit=50)
-        self.assertEqual(len(selected), 50)
+        self.assertEqual(len(selected), 49)
         self.assertEqual(selected[0]["symbol"], "COIN69-USDT")
-        self.assertEqual(len({row["symbol"] for row in selected}), 50)
+        self.assertEqual(len({row["symbol"] for row in selected}), 49)
         self.assertEqual(details["limit_per_cycle"], 50)
+        self.assertEqual(details["ranked_top_n"], 50)
+        self.assertFalse(details["backfill_enabled"])
 
     def test_open_asset_is_skipped_without_backfilling_rank_51(self):
         candidates = [
