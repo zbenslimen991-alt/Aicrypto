@@ -335,6 +335,8 @@ def get_learning_samples(path, limit=None):
                                  "label": label, "net_return": net_return,
                                  "closed_ts": closed_ts,
                                  "entry_ts": int(row["created_ts"] or 0),
+                                 "symbol": payload.get("symbol"),
+                                 "strategy_selected": payload.get("strategy_selected"),
                                  "strategy_tags": payload.get("strategy_tags", []),
                                  "market_regime": payload.get("market_regime"),
                                  "timeframe": row["timeframe"],
