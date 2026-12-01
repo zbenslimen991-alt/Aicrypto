@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 
-MAX_STATE_FILE_BYTES = 90 * 1024 * 1024
+MAX_STATE_FILE_BYTES = 70 * 1024 * 1024
 CHUNK_MARKER = "aicrypto_chunked_json_v1"
 
 
