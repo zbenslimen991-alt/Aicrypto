@@ -18,8 +18,10 @@ class FeatureTests(unittest.TestCase):
         parents=[{"id":"parent-1","status":"validated_candidate","base":"rsi",
                   "other":"momentum","operation":"mul","window":14,"transform":"raw"}]
         candidates=mutate_candidates(registry,5,generation=7,parents=parents)
-        self.assertTrue(all(x["parent_id"]=="parent-1" for x in candidates))
-        self.assertTrue(all(x["origin"]=="genetic_recombination" for x in candidates))
+        self.assertEqual(candidates[0]["parent_id"],"parent-1")
+        self.assertEqual(candidates[0]["origin"],"elite_recombination")
+        self.assertTrue(all(x["parent_id"] is None or x["parent_id"]=="parent-1" for x in candidates))
+        self.assertTrue(all(x["origin"] in {"elite_recombination","genetic_exploration"} for x in candidates))
         self.assertTrue(all(x["generation"]==7 for x in candidates))
 
     def test_vector_has_expected_length_and_finite_values(self):
