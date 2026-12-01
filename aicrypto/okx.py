@@ -13,8 +13,8 @@ STABLECOIN_BASE_ASSETS = frozenset({
     "USDT", "USDC", "USDE", "USDS", "DAI", "FDUSD", "TUSD", "USDD",
     "PYUSD", "USDP", "BUSD", "USTC", "UST", "FRAX", "USDF", "USD0",
     "USD1", "USDG", "RLUSD", "GUSD", "EURT", "EURC", "EURS", "EUROC",
-    "EURCV", "EURI", "AEUR", "XAUT0", "BRZ", "TRYB", "IDRT", "BIDR",
-    "PAXG", "MIM", "USDX", "USDXL", "USDK", "USDS", "USX", "USYC",
+    "EURCV", "EURI", "AEUR", "BRZ", "TRYB", "IDRT", "BIDR",
+    "MIM", "USDX", "USDXL", "USDK", "USDS", "USX", "USYC",
 })
 
 
