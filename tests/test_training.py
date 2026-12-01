@@ -74,9 +74,10 @@ class TournamentTests(unittest.TestCase):
         self.assertGreater(report["data_quality"]["purged_tune_samples"], 0)
         self.assertGreater(report["data_quality"]["purged_calibration_samples"], 0)
         b=report["data_quality"]["time_boundaries"]
-        self.assertGreaterEqual(b["tune_start"]-b["train_end_close"],4*60*60*1000)
-        self.assertGreaterEqual(b["selection_start"]-b["calibration_end_close"],4*60*60*1000)
-        self.assertGreaterEqual(b["test_start"]-b["selection_end_close"],4*60*60*1000)
+        self.assertGreaterEqual(b["train_to_tune_gap_ms"],4*60*60*1000)
+        self.assertGreaterEqual(b["calibration_to_selection_gap_ms"],4*60*60*1000)
+        self.assertGreaterEqual(b["selection_to_test_gap_ms"],4*60*60*1000)
+        self.assertTrue(report["data_quality"]["temporal_gap_checks"]["all_gaps_valid"])
         self.assertTrue(report["data_quality"]["dataset_fingerprint"])
 
 
@@ -94,7 +95,8 @@ class TournamentTests(unittest.TestCase):
         self.assertGreaterEqual(len(calibration), 20)
         self.assertGreaterEqual(len(selection), 5)
         self.assertEqual(len(indices), len(calibration))
-        self.assertGreaterEqual(min(r[4] for r in selection)-max(r[4] for r in calibration),4*60*60*1000)
+        self.assertGreaterEqual(min(r[3] for r in selection)-max(r[4] for r in calibration),4*60*60*1000)
+        self.assertEqual(report["selection_start"], min(r[3] for r in selection))
         self.assertEqual(report["calibration_samples"], len(calibration))
         self.assertEqual(report["selection_samples"], len(selection))
 
@@ -116,9 +118,10 @@ class TournamentTests(unittest.TestCase):
         dq = report["data_quality"]
         self.assertEqual(dq["temporal_gap_ms"], 4 * 60 * 60 * 1000)
         boundaries = dq["time_boundaries"]
-        self.assertGreaterEqual(boundaries["tune_start"] - boundaries["train_end_close"], 4 * 60 * 60 * 1000)
-        self.assertGreaterEqual(boundaries["test_start"] - boundaries["selection_end_close"], 4 * 60 * 60 * 1000)
-        self.assertGreaterEqual(boundaries["selection_start"] - boundaries["calibration_end_close"], 4 * 60 * 60 * 1000)
+        self.assertGreaterEqual(boundaries["train_to_tune_gap_ms"], 4 * 60 * 60 * 1000)
+        self.assertGreaterEqual(boundaries["selection_to_test_gap_ms"], 4 * 60 * 60 * 1000)
+        self.assertGreaterEqual(boundaries["calibration_to_selection_gap_ms"], 4 * 60 * 60 * 1000)
+        self.assertTrue(dq["temporal_gap_checks"]["all_gaps_valid"])
 
     def test_feature_schema_mismatch_is_rejected(self):
         rows = [{"x": [float(i), 1.0], "label": i % 2,
