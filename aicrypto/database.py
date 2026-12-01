@@ -10,7 +10,7 @@ from pathlib import Path
 from contextlib import contextmanager
 
 SCHEMA_VERSION = 1
-MAX_DB_SIZE_BYTES = 60 * 1024 * 1024
+MAX_DB_SIZE_BYTES = 90 * 1024 * 1024
 
 
 def _shard_paths(path):
