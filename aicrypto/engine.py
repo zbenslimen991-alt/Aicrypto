@@ -298,7 +298,6 @@ def run_cycle(state):
                           learning_rate=cfg.learning_rate)
     current_artifact=state.get("model_artifact") if isinstance(state.get("model_artifact"),dict) else {}
     artifact_schema_matches=current_artifact.get("feature_schema_hash")==feature_schema_hash
-    weights_schema_matches=state.get("model_weights_feature_schema_hash")==feature_schema_hash
     model_connected=(artifact_schema_matches
                      and model.load_state_dict(current_artifact.get("nn_state",state.get("model_weights",{})))
                      and bool(state.get("model_connected",False)))
