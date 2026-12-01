@@ -45,6 +45,7 @@ jobs:
             aicrypto
             .github
             docs
+            state
             tests
           sparse-checkout-cone-mode: true
       - name: Restore latest successful state artifact
@@ -126,13 +127,19 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           SNAPSHOT="$(mktemp -d)"
           cp -a docs/data.json "$SNAPSHOT/data.json"
-          # State and SQLite remain available in the just-uploaded artifact.
-          # Remove tracked runtime blobs once so shallow checkouts stay small.
+          # Keep one recoverable storage snapshot visible in main. Runtime updates
+          # continue in the versioned Actions artifact to avoid a new multi-GB
+          # Git history commit every scan cycle.
           git fetch --depth=1 origin main
           git reset --hard origin/main
           mkdir -p docs state
           cp -a "$SNAPSHOT/data.json" docs/data.json
-          git rm -r --cached --sparse --ignore-unmatch state/
+          if ! git ls-files --error-unmatch state/runtime.json >/dev/null 2>&1; then
+            echo "Restoring the first complete runtime/SQLite snapshot into main."
+            git add -f state/
+          else
+            echo "Storage snapshot is already tracked in main; newest runtime remains in Actions artifacts."
+          fi
           git add .gitignore docs/data.json
           if git diff --cached --quiet; then
             echo "Dashboard JSON already current and runtime blobs are absent from Git."
