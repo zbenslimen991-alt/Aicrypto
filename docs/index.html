@@ -196,7 +196,8 @@ function countdownText(ms){
  return'dans '+minutes+' min';
 }
 function visibleClosedSignals(){return (DATA?.closed_signals||[]).slice(0,100);}
-function render(d){DATA=d;const o=d.overview||{},h=d.ai_health||{},e=d.ai_evolution||{};
+function removeNullArrayItems(value){if(Array.isArray(value))return value.filter(item=>item!==null&&item!==undefined).map(removeNullArrayItems);if(value&&typeof value==='object'){for(const key of Object.keys(value))value[key]=removeNullArrayItems(value[key]);}return value;}
+function render(d){d=removeNullArrayItems(d);DATA=d;const o=d.overview||{},h=d.ai_health||{},e=d.ai_evolution||{};
 $('connection').textContent='JSON synchronisé';$('lastUpdate').textContent='Mis à jour : '+date(d.generated_at);$('kOpen').textContent=o.signals_open??0;$('kClosed').textContent=o.signals_closed??0;$('kWins').textContent=o.winning_signals??0;$('kLosses').textContent=o.losing_signals??0;$('kWin').textContent=pct(o.win_rate);$('kReturn').textContent=pct(o.average_return);const totalReturn=$('kTotalReturn');totalReturn.textContent=pct(o.total_return);totalReturn.className='kpi-value '+(Number(o.total_return)>0?'good':Number(o.total_return)<0?'bad':'');
 $('cycles').textContent=o.cycles??0;$('symbols').textContent=o.symbols_seen??0;$('streams').textContent=o.streams_seen??0;$('errors').textContent=o.api_errors??0;
 $('openCount').textContent=o.signals_open??0;$('closedCount').textContent=o.signals_closed??0;$('openBadge').textContent=(o.signals_open??0)+' actif(s)';
