@@ -388,6 +388,7 @@ def build_ai_intelligence(samples, registry=None, training=None, mutations=None,
         "strategy_arena": arena,
         "regime_performance": performance_by_regime(samples),
         "timeframe_performance": performance_by_timeframe(samples),
+        "performance_attribution": performance_attribution(samples),
         "genetic_evolution": {
             "status": "walk_forward_screening" if mutation_rows else "pending",
             "validation": ((mutation_rows[0].get("walk_forward") or {}).get("validation", {})
@@ -497,38 +498,67 @@ def market_regime(market, timeframe="1H", lookback=60):
             "market_symbols": len(candidates)}
 
 
-def performance_by_regime(samples):
-    groups = {}
+def _cohort_metrics(rows):
+    """Chronological cohort statistics using net returns after execution costs."""
+    clean=[]
+    for row in rows or []:
+        try:
+            value=float(row.get("net_return"))
+            if math.isfinite(value) and value>-1.0: clean.append((row,value))
+        except (TypeError,ValueError,OverflowError): continue
+    clean.sort(key=lambda item:(int(item[0].get("closed_ts") or item[0].get("entry_ts") or 0),
+                                str(item[0].get("signal_id") or "")))
+    returns=np.asarray([value for _,value in clean],dtype=float)
+    if not len(returns):
+        return {"trades":0,"wins":0,"losses":0,"win_rate":None,"average_return":None,
+                "net_compounded_return":None,"profit_factor":0.0,"max_drawdown":None}
+    equity=peak=1.0;max_drawdown=0.0
+    for value in returns:
+        equity*=1.0+float(value);peak=max(peak,equity)
+        if peak>0:max_drawdown=max(max_drawdown,1.0-equity/peak)
+    return {"trades":int(len(returns)),"wins":int((returns>0).sum()),"losses":int((returns<0).sum()),
+            "win_rate":float((returns>0).mean()),"average_return":float(returns.mean()),
+            "net_compounded_return":float(np.prod(1.0+returns)-1.0),
+            "profit_factor":float(_profit_factor(returns)),"max_drawdown":float(max_drawdown),
+            "best_trade":float(returns.max()),"worst_trade":float(returns.min())}
+
+
+def _performance_groups(samples,field,output_key,tag_mode=False):
+    groups={}
     for row in samples or []:
-        regime = row.get("market_regime")
-        if regime:
-            groups.setdefault(str(regime), []).append(_finite(row.get("net_return")))
-    result = []
-    for regime, values in groups.items():
-        arr = np.asarray(values, dtype=float)
-        result.append({"regime": regime, "trades": int(len(arr)),
-                       "win_rate": float((arr > 0).mean()),
-                       "average_return": float(arr.mean()),
-                       "profit_factor": float(_profit_factor(arr))})
-    result.sort(key=lambda row: (row["average_return"], row["profit_factor"]), reverse=True)
-    return {"status": "observed" if result else "awaiting_regime_labels", "regimes": result}
+        if not isinstance(row,dict):continue
+        raw=row.get(field)
+        values=raw if tag_mode and isinstance(raw,(list,tuple,set)) else [raw]
+        for value in values:
+            if value is not None and str(value).strip():
+                groups.setdefault(str(value),[]).append(row)
+    result=[{output_key:name,**_cohort_metrics(rows)} for name,rows in groups.items()]
+    result.sort(key=lambda item:(item.get("net_compounded_return") if item.get("net_compounded_return") is not None else -999,
+                                 item.get("profit_factor",0.0)),reverse=True)
+    return result
+
+
+def performance_by_regime(samples):
+    result=_performance_groups(samples,"market_regime","regime")
+    return {"status":"observed" if result else "awaiting_regime_labels","regimes":result}
 
 
 def performance_by_timeframe(samples):
-    groups = {}
-    for row in samples or []:
-        timeframe = row.get("timeframe")
-        if timeframe:
-            groups.setdefault(str(timeframe), []).append(_finite(row.get("net_return")))
-    result = []
-    for timeframe, values in groups.items():
-        arr = np.asarray(values, dtype=float)
-        result.append({"timeframe": timeframe, "trades": int(len(arr)),
-                       "win_rate": float((arr > 0).mean()),
-                       "average_return": float(arr.mean()),
-                       "profit_factor": float(_profit_factor(arr))})
-    result.sort(key=lambda row: (row["average_return"], row["profit_factor"]), reverse=True)
-    return {"status": "observed" if result else "awaiting_timeframe_labels", "timeframes": result}
+    result=_performance_groups(samples,"timeframe","timeframe")
+    return {"status":"observed" if result else "awaiting_timeframe_labels","timeframes":result}
+
+
+def performance_attribution(samples):
+    """Full historical net attribution by asset, strategy, timeframe and market regime."""
+    return {"status":"observed" if samples else "awaiting_closed_signals",
+            "method":"chronological_compounded_net_returns_and_peak_to_trough_drawdown",
+            "symbols":_performance_groups(samples,"symbol","symbol"),
+            "strategies":_performance_groups(samples,"strategy_tags","strategy",tag_mode=True),
+            "timeframes":_performance_groups(samples,"timeframe","timeframe"),
+            "regimes":_performance_groups(samples,"market_regime","regime"),
+            "limitations":["Strategy tags are descriptive entry cohorts, not independent causal strategy tests.",
+                           "Returns are compounded sequentially within each cohort; concurrent trades may overlap.",
+                           "No position-notional weighting is available."]}
 
 
 def market_memory(current_features, samples, neighbors=25, max_history=1500, max_features=256,
