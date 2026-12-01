@@ -214,8 +214,11 @@ class ModelTournament:
                 "training_data": "closed_signals_only"
             }
         }
-        # Sort by actual close timestamp before any split. Legacy rows without timestamps
-        # retain their stored order; canonical SQLite rows always carry closed_ts.
+        # A split must be ordered by ENTRY time, not close time. Sorting by close
+        # time can interleave long-lived signals from both sides of a boundary and
+        # purge nearly the entire older partition. Keep all valid, schema-compatible
+        # closed samples; exclude only records whose timestamps cannot support a
+        # leakage-safe chronological split, and report that exclusion explicitly.
         all_source_rows = list(samples or [])
         expected_schema_hash = (hashlib.sha256("|".join(self.feature_names).encode("utf-8")).hexdigest()[:20]
                                 if self.feature_names else None)
@@ -224,28 +227,27 @@ class ModelTournament:
             if expected_schema_hash is not None and isinstance(row, dict)
             and row.get("feature_schema_hash") != expected_schema_hash
         )
-        # Keep every closed signal in SQLite/adaptive history, but only train a live
-        # feature model on rows whose feature IDs match the current inference schema.
         source_rows = ([row for row in all_source_rows
                         if isinstance(row, dict) and row.get("feature_schema_hash") == expected_schema_hash]
-                       if expected_schema_hash is not None else all_source_rows)
-        has_timestamps = bool(source_rows) and all(
-            isinstance(row, dict) and row.get("closed_ts") is not None for row in source_rows
-        )
+                       if expected_schema_hash is not None else
+                       [row for row in all_source_rows if isinstance(row, dict)])
         def _valid_ts(value):
             try:
                 return int(value) > 0
             except (TypeError, ValueError, OverflowError):
                 return False
-        has_entry_timestamps = bool(source_rows) and all(
-            isinstance(row, dict) and _valid_ts(row.get("entry_ts"))
-            and _valid_ts(row.get("closed_ts")) for row in source_rows
-        )
+        timestamped_rows = [
+            row for row in source_rows
+            if _valid_ts(row.get("entry_ts")) and _valid_ts(row.get("closed_ts"))
+        ]
+        missing_timestamp_samples = len(source_rows) - len(timestamped_rows)
+        source_rows = timestamped_rows
+        has_timestamps = bool(source_rows)
+        has_entry_timestamps = bool(source_rows)
         if has_entry_timestamps:
             model_config["validation"] = "purged_chronological_60_20_20"
-            source_rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
-        elif has_timestamps:
-            source_rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
+            source_rows.sort(key=lambda row: (int(row["entry_ts"]), int(row["closed_ts"]),
+                                              str(row.get("signal_id", ""))))
         seen_ids = set()
         duplicate_ids = 0
         clean = []
@@ -295,7 +297,8 @@ class ModelTournament:
                         "valid_samples": n,
                         "duplicate_signal_ids": duplicate_ids,
                         "invalid_samples_by_reason": invalid_reasons,
-                        "chronological_order": "closed_ts_ascending" if has_timestamps else "legacy_input_order",
+                        "chronological_order": "entry_ts_ascending" if has_entry_timestamps else "unavailable",
+                        "missing_reliable_timestamp_samples": missing_timestamp_samples,
                         "dataset_fingerprint": dataset_fingerprint,
                         "feature_schema_hashes": schema_hashes,
                         "expected_feature_schema_hash": expected_schema_hash,
