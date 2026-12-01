@@ -154,6 +154,14 @@ def export_dashboard(db_path, output_path, state):
       "news_stats":state.get("news_stats",{}),
       "ai_health":{
         "model_layers":50,"model_connected":bool(state.get("model_connected",False)),
+        "champion":{
+          "active":bool(state.get("model_connected",False) and isinstance(state.get("model_artifact"),dict) and state.get("model_artifact")),
+          "selected_model":(state.get("model_champion") or {}).get("selected_model") or (state.get("model_artifact") or {}).get("selected_model"),
+          "accepted_at":(state.get("model_champion") or {}).get("accepted_at") or (state.get("model_artifact") or {}).get("trained_at"),
+          "threshold":(state.get("model_artifact") or {}).get("threshold"),
+          "feature_schema_hash":(state.get("model_artifact") or {}).get("feature_schema_hash"),
+          "test":(state.get("model_champion") or {}).get("test") or (state.get("model_artifact") or {}).get("validation_metrics",{})
+        },
         "closed_learning_samples":samples,"min_samples_for_training":None,
         "training_ready":bool((state.get("model_training") or {}).get("samples",0)),
         "training_status":state.get("model_training_status",{}),
