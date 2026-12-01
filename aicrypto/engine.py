@@ -55,6 +55,36 @@ def _select_pre_champion_candidates(candidates, open_symbols, limit=50):
 
 
 
+
+def _validated_head_rank_adjustment(diagnostics, policy):
+    """Bounded ranking-only use of heads that beat their chronological holdout baseline."""
+    validation=(policy or {}).get("walk_forward_validation") or {}
+    heads=validation.get("heads") or {}
+    factors={}
+    value=1.0
+    if heads.get("profitability",{}).get("validated") and diagnostics.get("profit_probability") is not None:
+        p=float(np.clip(diagnostics["profit_probability"],0.0,1.0))
+        factors["profitability"]=float(np.clip(0.90+0.20*p,0.90,1.10))
+        value*=factors["profitability"]
+    if heads.get("expected_return",{}).get("validated") and diagnostics.get("expected_net_return") is not None:
+        r=float(diagnostics["expected_net_return"])
+        factors["expected_return"]=float(np.clip(1.0+0.10*np.tanh(r/0.04),0.90,1.10))
+        value*=factors["expected_return"]
+    if heads.get("downside_risk",{}).get("validated") and diagnostics.get("predicted_adverse_pct") is not None:
+        risk=max(0.0,float(diagnostics["predicted_adverse_pct"]))
+        factors["downside_risk"]=float(np.clip(1.0-1.5*risk,0.88,1.0))
+        value*=factors["downside_risk"]
+    if heads.get("entry_timing",{}).get("validated") and diagnostics.get("predicted_pullback_pct") is not None:
+        pullback=max(0.0,float(diagnostics["predicted_pullback_pct"]))
+        factors["entry_timing"]=float(np.clip(1.0-2.0*pullback,0.92,1.0))
+        value*=factors["entry_timing"]
+    return float(np.clip(value,0.75,1.25)),{
+        "applied":bool(factors),"multiplier":float(np.clip(value,0.75,1.25)),
+        "validated_heads":list(factors),"factors":factors,
+        "validation_status":validation.get("status","not_validated")
+    }
+
+
 def _quality_entry_tier(quality, score, cfg):
     """Return STANDARD/CAUTIOUS only when all hard execution gates remain safe."""
     decision = quality.get("decision")
@@ -300,6 +330,10 @@ def run_cycle(state):
                              else "baseline_technical_analysis")
             raw_score=decision_probability
             score=raw_score*(.75+.25*float(quality.get("quality_score",0.0))/100.0)
+            ranking_adjustment,ranking_diagnostics=_validated_head_rank_adjustment(
+                decision_diagnostics,state.get("decision_policy",{})
+            )
+            score=float(np.clip(score*ranking_adjustment,0.0,1.0))
             entry_tier=(_model_entry_tier(model_probability,artifact,quality,cfg)
                         if champion_ready else _baseline_entry_tier(technical_score,cfg))
             model_threshold=(artifact.get("threshold",cfg.min_signal_score)
@@ -321,6 +355,7 @@ def run_cycle(state):
                                           "threshold":model_threshold,"source":decision_source
                                       },
                                       "multi_head_diagnostics":decision_diagnostics,
+                                      "validated_head_ranking":ranking_diagnostics,
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
@@ -358,6 +393,7 @@ def run_cycle(state):
                             "threshold":model_threshold,"source":decision_source
                         },
                         "multi_head_diagnostics":decision_diagnostics,
+                        "validated_head_ranking":ranking_diagnostics,
                         "trade_plan":trade_plan,"vector":vector.copy(),
                         "feature_schema_hash":feature_schema_hash,
                         "market_regime":current_regime.get("regime","unknown"),
@@ -405,6 +441,7 @@ def run_cycle(state):
         signal["decision_probability"]=candidate["decision_probability"]
         signal["decision_explanation"]=candidate["decision_explanation"]
         signal["multi_head_diagnostics"]=candidate["multi_head_diagnostics"]
+        signal["validated_head_ranking"]=candidate["validated_head_ranking"]
         signal["model_probability"]=candidate["model_probability"]
         signal["baseline_technical_score"]=candidate["baseline_technical_score"]
         signal["model_threshold"]=candidate["model_threshold"]
@@ -662,7 +699,8 @@ def run_cycle(state):
         "entry_timing_head_samples":((state.get("decision_policy") or {}).get("entry_timing") or {}).get("samples",0),
         "entry_timing_horizon_minutes":((state.get("decision_policy") or {}).get("entry_timing") or {}).get("horizon_minutes",60),
         "live_entry_gate":"validated_champion_probability_threshold",
-        "multi_head_role":"diagnostic_only_until_walk_forward_validation",
+        "multi_head_role":"validated_heads_adjust_ranking_only",
+        "walk_forward_validation":(state.get("decision_policy") or {}).get("walk_forward_validation",{}),
         "level_model_samples":((state.get("decision_policy") or {}).get("levels") or {}).get("samples",0),
         "trained_at":(state.get("decision_policy") or {}).get("trained_at"),
         "status":"multi_head_supervised" if (state.get("decision_policy") or {}).get("heads") else "learning_from_closed_signals"
