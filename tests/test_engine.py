@@ -291,7 +291,7 @@ class PreChampionSelectionTests(unittest.TestCase):
         self.assertEqual(len({row["symbol"] for row in selected}), 50)
         self.assertEqual(details["limit_per_cycle"], 50)
 
-    def test_open_asset_is_skipped_and_next_best_candidate_fills_slot(self):
+    def test_open_asset_is_skipped_without_backfilling_rank_51(self):
         candidates = [
             self.candidate("OPEN-USDT", 1.0),
             self.candidate("NEW-A-USDT", 0.9),
@@ -300,8 +300,20 @@ class PreChampionSelectionTests(unittest.TestCase):
         selected, details = _select_pre_champion_candidates(
             candidates, {"OPEN-USDT"}, limit=2
         )
-        self.assertEqual([row["symbol"] for row in selected], ["NEW-A-USDT", "NEW-B-USDT"])
+        self.assertEqual([row["symbol"] for row in selected], ["NEW-A-USDT"])
+        self.assertEqual(selected[0]["_selection_rank"], 2)
+        self.assertEqual(details["ranked_top_n"], 2)
         self.assertEqual(details["skipped_open_assets"], 1)
+        self.assertFalse(details["backfill_enabled"])
+
+    def test_open_assets_reduce_count_without_using_rank_51_or_below(self):
+        candidates=[self.candidate(f"COIN{i}-USDT",1.0-i/1000) for i in range(60)]
+        open_symbols={f"COIN{i}-USDT" for i in range(10)}
+        selected,details=_select_pre_champion_candidates(candidates,open_symbols,limit=50)
+        self.assertEqual(len(selected),40)
+        self.assertEqual(details["ranked_top_n"],50)
+        self.assertEqual(details["skipped_open_assets"],10)
+        self.assertNotIn("COIN50-USDT",{row["symbol"] for row in selected})
 
     def test_no_cumulative_lifetime_cap_across_cycles(self):
         prior_closed_and_open = [{"pre_champion_selection": True} for _ in range(75)]
