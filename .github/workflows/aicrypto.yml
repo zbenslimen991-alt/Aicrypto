@@ -127,25 +127,25 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           SNAPSHOT="$(mktemp -d)"
           cp -a docs/data.json "$SNAPSHOT/data.json"
-          # Keep one recoverable storage snapshot visible in main. Runtime updates
-          # continue in the versioned Actions artifact to avoid a new multi-GB
-          # Git history commit every scan cycle.
+          # Preserve the freshly updated runtime state before resetting the
+          # checkout to the latest main commit. Otherwise reset --hard would
+          # silently discard the SQLite/JSON changes made by this scan.
+          cp -a state "$SNAPSHOT/state"
           git fetch --depth=1 origin main
           git reset --hard origin/main
-          mkdir -p docs state
+          rm -rf state
+          mkdir -p docs
           cp -a "$SNAPSHOT/data.json" docs/data.json
-          if ! git ls-files --error-unmatch state/runtime.json >/dev/null 2>&1; then
-            echo "Restoring the first complete runtime/SQLite snapshot into main."
-            git add -f state/
-          else
-            echo "Storage snapshot is already tracked in main; newest runtime remains in Actions artifacts."
-          fi
+          cp -a "$SNAPSHOT/state" state
+          # main is the user's requested durable source of truth: publish every
+          # cycle's complete state, including all SQLite shards and runtime parts.
+          git add -f state/
           git add .gitignore docs/data.json
           if git diff --cached --quiet; then
-            echo "Dashboard JSON already current and runtime blobs are absent from Git."
+            echo "No state or dashboard changes to publish."
             exit 0
           fi
-          git commit -m "chore: publish dashboard and move runtime state to artifacts"
+          git commit -m "chore: persist complete runtime state and dashboard"
           git push origin HEAD:main
       - name: Dispatch next bounded cycle
         if: github.event_name == 'workflow_dispatch' && inputs.chain && fromJSON(inputs.remaining_cycles) > 1
