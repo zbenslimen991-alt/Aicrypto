@@ -140,6 +140,40 @@ def _baseline_entry_tier(probability, cfg):
     return "STANDARD" if probability >= threshold else None
 
 
+def _migrate_legacy_champion_schema(artifact, feature_names, feature_schema_hash, feature_schemas):
+    """Attach a missing legacy schema hash only when the saved schema proves an exact match."""
+    if not isinstance(artifact, dict) or not artifact:
+        return artifact
+    saved_hash = artifact.get("feature_schema_hash")
+    if saved_hash:
+        return artifact
+    if not isinstance(feature_schemas, dict):
+        return artifact
+    expected_names = list(feature_names or [])
+    matches = [
+        str(schema_hash) for schema_hash, names in feature_schemas.items()
+        if isinstance(names, list) and names == expected_names
+    ]
+    if len(matches) != 1 or matches[0] != str(feature_schema_hash):
+        return artifact
+    nn_state = artifact.get("nn_state")
+    try:
+        expected_size = len(expected_names)
+        artifact_size = int(artifact.get("input_size", -1))
+        nn_size = int((nn_state or {}).get("input_size", -1))
+    except (TypeError, ValueError, OverflowError):
+        return artifact
+    if expected_size <= 0 or artifact_size != expected_size or nn_size != expected_size:
+        return artifact
+    # Legacy Champion was saved without the fingerprint field. The persisted,
+    # unique ordered schema and both checkpoint dimensions now prove compatibility.
+    return {
+        **artifact,
+        "feature_schema_hash": matches[0],
+        "schema_migration": "verified_legacy_exact_feature_schema",
+    }
+
+
 def _training_schedule(prior_training, closed_count, has_champion=False, needs_report_refresh=False):
     """Make the first Champion attempt observable and retry rejected candidates every 10 closes."""
     prior_training = prior_training if isinstance(prior_training, dict) else {}
@@ -300,6 +334,15 @@ def run_cycle(state):
     model=DeepSignalModel(len(registry)+len(news_features),layers=cfg.model_layers,width=cfg.model_width,
                           learning_rate=cfg.learning_rate)
     current_artifact=state.get("model_artifact") if isinstance(state.get("model_artifact"),dict) else {}
+    current_artifact=_migrate_legacy_champion_schema(
+        current_artifact, feature_names, feature_schema_hash, feature_schemas
+    )
+    if current_artifact.get("schema_migration") == "verified_legacy_exact_feature_schema":
+        state["model_artifact"] = current_artifact
+        state["model_weights_feature_schema_hash"] = feature_schema_hash
+        log.info("CHAMPION_SCHEMA_MIGRATED selected=%s schema=%s input_size=%s",
+                 current_artifact.get("selected_model"), feature_schema_hash,
+                 current_artifact.get("input_size"))
     artifact_schema_matches=current_artifact.get("feature_schema_hash")==feature_schema_hash
     model_connected=(artifact_schema_matches
                      and model.load_state_dict(current_artifact.get("nn_state",state.get("model_weights",{}))))
