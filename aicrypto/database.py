@@ -10,7 +10,7 @@ from pathlib import Path
 from contextlib import contextmanager
 
 SCHEMA_VERSION = 1
-MAX_DB_SIZE_BYTES = 90 * 1024 * 1024
+MAX_DB_SIZE_BYTES = 65 * 1024 * 1024
 
 
 def _shard_paths(path):
@@ -184,7 +184,7 @@ def _persist_one(path, sig):
 
 
 def persist_signals(path, signals):
-    """Write each signal to its existing shard or the newest shard, rotating at 90 MiB."""
+    """Write each signal to its existing shard or the newest shard, rotating at 65 MiB."""
     base = Path(path)
     base.parent.mkdir(parents=True, exist_ok=True)
     for sig in signals:
