@@ -686,9 +686,8 @@ class ModelTournament:
                 )[0, 1])
                 raw_probability = (gbm_probability if name == "gbm"
                                    else weight * gbm_probability + (1-weight) * nn_probability)
-            except Exception:
-                raw_probability = nn_probability
-                calibration = {}
+            except Exception as exc:
+                raise RuntimeError("Champion GBM artifact is unavailable or invalid: "+str(exc)) from exc
             else:
                 calibration = artifact.get("calibration", {})
         if name == "nn":
