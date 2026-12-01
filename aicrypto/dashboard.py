@@ -155,7 +155,10 @@ def export_dashboard(db_path, output_path, state):
       "ai_health":{
         "model_layers":50,"model_connected":bool(state.get("model_connected",False)),
         "champion":{
-          "active":bool(state.get("model_connected",False) and isinstance(state.get("model_artifact"),dict) and state.get("model_artifact")),
+          "active":bool((state.get("champion_status") or {}).get("active",False)),
+          "status":(state.get("champion_status") or {}).get("status","unknown"),
+          "reason_code":(state.get("champion_status") or {}).get("reason_code"),
+          "reason":(state.get("champion_status") or {}).get("reason"),
           "selected_model":(state.get("model_champion") or {}).get("selected_model") or (state.get("model_artifact") or {}).get("selected_model"),
           "accepted_at":(state.get("model_champion") or {}).get("accepted_at") or (state.get("model_artifact") or {}).get("trained_at"),
           "threshold":(state.get("model_artifact") or {}).get("threshold"),
@@ -182,6 +185,7 @@ def export_dashboard(db_path, output_path, state):
         "market_correlations":state.get("ai_intelligence",{}).get("market_correlations",{}),
         "market_regime":state.get("ai_intelligence",{}).get("market_regime",{}),
         "genetic_evolution":state.get("ai_intelligence",{}).get("genetic_evolution",{}),
+        "champion_status":state.get("champion_status",{}),
         "mutation_validation":state.get("mutation_validation",{})
       },
       "ai_intelligence":state.get("ai_intelligence",{}),
