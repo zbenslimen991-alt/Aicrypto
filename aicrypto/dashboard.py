@@ -48,7 +48,7 @@ def _compact_public(value, array_limit=30, string_limit=500, depth=0, max_depth=
         return result
     if isinstance(value,(list,tuple)):
         rows=list(value)
-        limit=None if key_hint in ("closed_signals","closed_performance") else 20 if key_hint=="news" else array_limit
+        limit=None if key_hint in ("closed_signals","closed_performance","symbols","strategies","timeframes","regimes") else 20 if key_hint=="news" else array_limit
         if limit is not None and len(rows)>limit:
             rows=rows[-limit:] if key_hint in ("history","mutation_history","patterns","mutation_archive") else rows[:limit]
         return [_compact_public(x,array_limit,string_limit,depth+1,max_depth) for x in rows]
