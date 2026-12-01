@@ -25,31 +25,32 @@ def _open_signal_symbols(signals):
     return {s.get("symbol") for s in signals if s.get("status") == "OPEN" and s.get("symbol")}
 
 def _select_pre_champion_candidates(candidates, open_symbols, limit=50):
-    """Select up to the top N candidates this cycle, one per asset, excluding assets with OPEN signals."""
-    seen=set(open_symbols or ())
+    """Rank all candidates, freeze top-N, then skip open/duplicate assets without backfilling."""
+    open_symbols=set(open_symbols or ())
     ranked=sorted(candidates,key=lambda row:float(row.get("score",0.0)),reverse=True)
+    top_ranked=ranked[:max(0,int(limit))]
     selected=[]
+    seen=set()
     skipped_open=0
     skipped_duplicate=0
-    for row in ranked:
+    for rank,row in enumerate(top_ranked,start=1):
         symbol=row.get("symbol")
         if not symbol:
             continue
+        if symbol in open_symbols:
+            skipped_open+=1
+            continue
         if symbol in seen:
-            if symbol in (open_symbols or set()):
-                skipped_open+=1
-            else:
-                skipped_duplicate+=1
+            skipped_duplicate+=1
             continue
         seen.add(symbol)
-        selected.append(row)
-        if len(selected)>=max(0,int(limit)):
-            break
+        selected.append({**row,"_selection_rank":rank})
     return selected, {
-        "limit_per_cycle":int(limit), "selected_this_cycle":len(selected),
-        "candidates_available":len(ranked),
+        "limit_per_cycle":int(limit), "ranked_top_n":len(top_ranked),
+        "selected_this_cycle":len(selected), "candidates_available":len(ranked),
         "skipped_open_assets":skipped_open,
-        "skipped_duplicate_timeframes":skipped_duplicate
+        "skipped_duplicate_timeframes":skipped_duplicate,
+        "backfill_enabled":False
     }
 
 
@@ -312,7 +313,7 @@ def run_cycle(state):
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
-            if symbol not in open_symbols and entry_tier is not None:
+            if entry_tier is not None:
                 entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
                 candidate_strategies=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")})
                 trade_plan=_build_model_trade_plan(
@@ -344,16 +345,13 @@ def run_cycle(state):
                         "market_regime":current_regime.get("regime","unknown"),
                         "news_adjustment":news_adjustment,"news_features":list(news_features),
                     })
-    # Before the first validated Champion, choose the highest-ranked 50
-    # eligible unique assets in this cycle. There is no cumulative lifetime cap.
+    # Freeze the top 50 ranked candidates first. Skip open/duplicate assets afterward;
+    # never backfill from rank 51+, whether or not a Champion is active.
     champion_active=bool(model_connected and isinstance(state.get("model_artifact"),dict)
                          and state.get("model_artifact"))
-    if champion_active:
-        selected_candidates=sorted(pending_signal_candidates,key=lambda row:row["score"],reverse=True)
-    else:
-        selected_candidates,selection_budget=_select_pre_champion_candidates(
-            pending_signal_candidates,open_symbols,limit=50
-        )
+    selected_candidates,selection_budget=_select_pre_champion_candidates(
+        pending_signal_candidates,open_symbols,limit=50
+    )
     for candidate in selected_candidates:
         symbol=candidate["symbol"]
         if symbol in open_symbols:
@@ -410,21 +408,18 @@ def run_cycle(state):
             "news_items_24h":len(state.get("news",[])),
             "economic_events_24h":len(state.get("economic_events",[]))
         }
-        signal["pre_champion_selection"]=not champion_active
-        signal["pre_champion_rank"]=(
-            sum(1 for row in selected_candidates if row["score"]>candidate["score"])+1
-            if not champion_active else None
-        )
+        signal["top_50_selection"]=True
+        signal["selection_rank"]=candidate.get("_selection_rank")
         state["signals"].append(signal)
         open_symbols.add(symbol)
     state["pre_champion_signal_selection"]={
-        "enabled":not champion_active,
-        "limit_per_cycle":50 if not champion_active else None,
+        "enabled":True,
+        "limit_per_cycle":50,
         "candidates_this_cycle":len(pending_signal_candidates),
         "selected_this_cycle":len(selected_candidates),
-        "selection_details":selection_budget if not champion_active else {},
+        "selection_details":selection_budget,
         "open_asset_rule":"one_open_signal_per_asset_across_all_timeframes",
-        "ranking":"quality_adjusted_score_desc"
+        "ranking":"quality_adjusted_score_desc_top_50_no_backfill"
     }
     # Manage every signal timeframe using all newly confirmed 5m candles.
     # Processing the full unprocessed sequence prevents missed bars after delayed runs.
