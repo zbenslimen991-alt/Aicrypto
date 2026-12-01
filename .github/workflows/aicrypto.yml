@@ -76,14 +76,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          PREVIOUS_RUN_ID="$(gh run list --workflow aicrypto.yml --branch main --status success --limit 20 --json databaseId --jq '.[0].databaseId // empty')"
-          if [ -z "$PREVIOUS_RUN_ID" ]; then
-            echo "No prior successful artifact; retaining the repository bootstrap state."
-            exit 0
-          fi
           mkdir -p recovery
-          if ! gh run download "$PREVIOUS_RUN_ID" --name "aicrypto-data-$PREVIOUS_RUN_ID" --dir recovery; then
-            echo "Previous state artifact unavailable; retaining repository bootstrap state."
+          RESTORED=0
+          RUN_IDS="$(gh run list --workflow aicrypto.yml --branch main --limit 20 --json databaseId,conclusion --jq '[.[] | select(.conclusion != null) | .databaseId] | .[]')"
+          for PREVIOUS_RUN_ID in $RUN_IDS; do
+            rm -rf recovery/*
+            if gh run download "$PREVIOUS_RUN_ID" --name "aicrypto-data-$PREVIOUS_RUN_ID" --dir recovery; then
+              RESTORED=1
+              echo "Restored state artifact from run $PREVIOUS_RUN_ID."
+              break
+            fi
+          done
+          if [ "$RESTORED" -ne 1 ]; then
+            echo "No retained state artifact found; retaining repository bootstrap state."
             exit 0
           fi
           mkdir -p state docs
