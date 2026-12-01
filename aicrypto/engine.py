@@ -292,15 +292,17 @@ def run_cycle(state):
     feature_schema_hash=hashlib.sha256("|".join(feature_names).encode("utf-8")).hexdigest()[:20]
     # Keep one compact manifest per feature schema so older closed samples can
     # be remapped by feature ID instead of being silently discarded forever.
-    feature_schemas=state.setdefault("feature_schemas",{})
+    feature_schemas=state.get("feature_schemas")
+    if not isinstance(feature_schemas,dict):
+        feature_schemas={}
     feature_schemas[feature_schema_hash]=list(feature_names)
+    state["feature_schemas"]=feature_schemas
     model=DeepSignalModel(len(registry)+len(news_features),layers=cfg.model_layers,width=cfg.model_width,
                           learning_rate=cfg.learning_rate)
     current_artifact=state.get("model_artifact") if isinstance(state.get("model_artifact"),dict) else {}
     artifact_schema_matches=current_artifact.get("feature_schema_hash")==feature_schema_hash
     model_connected=(artifact_schema_matches
-                     and model.load_state_dict(current_artifact.get("nn_state",state.get("model_weights",{})))
-                     and bool(state.get("model_connected",False)))
+                     and model.load_state_dict(current_artifact.get("nn_state",state.get("model_weights",{}))))
     if model_connected:
         # Recover a missing legacy JSON checkpoint from the Champion artifact,
         # but only after its feature-schema fingerprint has been verified.
