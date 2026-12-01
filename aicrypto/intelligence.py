@@ -528,6 +528,8 @@ def _performance_groups(samples,field,output_key,tag_mode=False):
     for row in samples or []:
         if not isinstance(row,dict):continue
         raw=row.get(field)
+        if tag_mode and not raw:
+            raw=row.get("strategy_selected")
         values=raw if tag_mode and isinstance(raw,(list,tuple,set)) else [raw]
         for value in values:
             if value is not None and str(value).strip():
