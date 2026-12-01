@@ -2,7 +2,7 @@
 import base64
 import pickle
 import numpy as np
-from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
+from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor, RandomForestRegressor
 
 _CACHE = {}
 
@@ -89,12 +89,54 @@ def train_decision_policy(samples, expected_features=None, expected_schema_hash=
         levels={"model":base64.b64encode(pickle.dumps(model,protocol=4)).decode("ascii"),
                 "samples":len(level_rows),"targets":["max_favorable_pct","max_adverse_pct",
                                                        "best_entry_pullback_pct"]}
-    return {"version":2,"input_size":(len(rows[0][1]) if rows else expected_features),
+    heads={}
+    head_status={"profitability":{"status":"insufficient_data","samples":0},
+                 "expected_return":{"status":"insufficient_data","samples":0},
+                 "downside_risk":{"status":"insufficient_data","samples":0}}
+    # Diagnostic heads learn from unique, schema-compatible closed signals only.
+    # They do not change live entry decisions until separately walk-forward validated.
+    if len(rows)>=40:
+        X=np.stack([x for _,x,_ in rows])
+        returns=np.asarray([ret for _,_,ret in rows],dtype=float)
+        labels=(returns>0).astype(int)
+        if int(labels.sum())>=5 and int((1-labels).sum())>=5:
+            classifier=HistGradientBoostingClassifier(max_iter=80,learning_rate=.05,
+                max_leaf_nodes=7,l2_regularization=2.0,early_stopping=False,random_state=31)
+            classifier.fit(X,labels)
+            heads["profitability"]={"model":base64.b64encode(
+                pickle.dumps(classifier,protocol=4)).decode("ascii"),
+                "samples":len(rows),"positive_samples":int(labels.sum()),
+                "negative_samples":int((1-labels).sum())}
+            head_status["profitability"]={"status":"trained","samples":len(rows),
+                "positive_samples":int(labels.sum()),"negative_samples":int((1-labels).sum())}
+        expected=HistGradientBoostingRegressor(max_iter=80,learning_rate=.05,
+            max_leaf_nodes=7,l2_regularization=2.0,early_stopping=False,random_state=37)
+        expected.fit(X,returns)
+        heads["expected_return"]={"model":base64.b64encode(
+            pickle.dumps(expected,protocol=4)).decode("ascii"),"samples":len(rows)}
+        head_status["expected_return"]={"status":"trained","samples":len(rows)}
+        risk_rows=[]
+        for row,x,_ in rows:
+            try:
+                adverse=float(row["max_adverse_pct"])
+                if np.isfinite(adverse) and adverse>=0:
+                    risk_rows.append((x,adverse))
+            except (KeyError,TypeError,ValueError,OverflowError):
+                continue
+        if len(risk_rows)>=40:
+            risk=HistGradientBoostingRegressor(max_iter=80,learning_rate=.05,
+                max_leaf_nodes=7,l2_regularization=2.0,early_stopping=False,random_state=41)
+            risk.fit(np.stack([x for x,_ in risk_rows]),
+                     np.asarray([v for _,v in risk_rows],dtype=float))
+            heads["downside_risk"]={"model":base64.b64encode(
+                pickle.dumps(risk,protocol=4)).decode("ascii"),"samples":len(risk_rows)}
+            head_status["downside_risk"]={"status":"trained","samples":len(risk_rows)}
+    return {"version":3,"input_size":(len(rows[0][1]) if rows else expected_features),
             "input_samples":len(source_samples),"trained_samples":len(rows),
             "duplicate_samples":duplicate_samples,
             "schema_incompatible_samples":schema_excluded_samples,
             "feature_schema_hash":expected_schema_hash,
-            "strategies":strategies,"levels":levels,
+            "strategies":strategies,"levels":levels,"heads":heads,"head_status":head_status,
             "strategy_heads":len(strategies)}
 
 def _load(encoded):
@@ -127,6 +169,50 @@ def select_strategy(candidates, features, policy, samples, timeframe, regime):
         expected,name,source=max(scored,key=lambda item:item[0])
         return name,source,{"expected_return":expected,"candidates_scored":len(scored)}
     return names[0],"regime_fallback",None
+
+
+def predict_decision_heads(features, policy):
+    """Return multi-head diagnostics without changing the live entry gate."""
+    x=np.asarray(features,dtype=np.float32).reshape(1,-1)
+    result={"profit_probability":None,"expected_net_return":None,
+            "predicted_adverse_pct":None,"predicted_pullback_pct":None,
+            "return_to_adverse_ratio":None,"available_heads":[]}
+    heads=(policy or {}).get("heads") or {}
+    for name,key in (("profitability","profit_probability"),
+                     ("expected_return","expected_net_return"),
+                     ("downside_risk","predicted_adverse_pct")):
+        head=heads.get(name)
+        if not head:
+            continue
+        try:
+            model=_load(head["model"])
+            if name=="profitability":
+                probabilities=np.asarray(model.predict_proba(x)[0],dtype=float)
+                classes=list(model.classes_)
+                result[key]=float(probabilities[classes.index(1)]) if 1 in classes else 0.0
+            else:
+                value=float(model.predict(x)[0])
+                if np.isfinite(value):
+                    result[key]=max(0.0,value) if name=="downside_risk" else value
+            if result[key] is not None:
+                result["available_heads"].append(name)
+        except Exception:
+            continue
+    level_head=(policy or {}).get("levels")
+    if level_head:
+        try:
+            values=np.asarray(_load(level_head["model"]).predict(x)[0],dtype=float)
+            if values.size>=3 and np.isfinite(values[:3]).all():
+                result["predicted_pullback_pct"]=max(0.0,float(values[2]))
+                result["available_heads"].append("entry_timing")
+        except Exception:
+            pass
+    adverse=result["predicted_adverse_pct"]
+    expected=result["expected_net_return"]
+    if adverse is not None and expected is not None:
+        result["return_to_adverse_ratio"]=float(expected/max(adverse,0.001))
+    result["status"]="supervised_diagnostics" if result["available_heads"] else "collecting_closed_signal_history"
+    return result
 
 def predict_levels(features, close, atr, policy, regime):
     """Predict favorable/adverse excursions and future pullback from current features."""
