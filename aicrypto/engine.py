@@ -659,11 +659,13 @@ def run_cycle(state):
         "profitability_head_samples":((state.get("decision_policy") or {}).get("heads",{}).get("profitability") or {}).get("samples",0),
         "expected_return_head_samples":((state.get("decision_policy") or {}).get("heads",{}).get("expected_return") or {}).get("samples",0),
         "downside_risk_head_samples":((state.get("decision_policy") or {}).get("heads",{}).get("downside_risk") or {}).get("samples",0),
+        "entry_timing_head_samples":((state.get("decision_policy") or {}).get("entry_timing") or {}).get("samples",0),
+        "entry_timing_horizon_minutes":((state.get("decision_policy") or {}).get("entry_timing") or {}).get("horizon_minutes",60),
         "live_entry_gate":"validated_champion_probability_threshold",
         "multi_head_role":"diagnostic_only_until_walk_forward_validation",
         "level_model_samples":((state.get("decision_policy") or {}).get("levels") or {}).get("samples",0),
         "trained_at":(state.get("decision_policy") or {}).get("trained_at"),
-        "status":"supervised" if (state.get("decision_policy") or {}).get("levels") else "learning_from_closed_signals"
+        "status":"multi_head_supervised" if (state.get("decision_policy") or {}).get("heads") else "learning_from_closed_signals"
     }
     state["ai_intelligence"]["signal_quality_watchlist"]=sorted(quality_watchlist,key=lambda row:row["score"],reverse=True)[:100]
     state["stats"].update({"cycles":state["stats"].get("cycles",0)+1,"symbols_seen":len(symbols),
