@@ -18,7 +18,7 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
                     "market_regime":"bullish_trend",
                     "max_favorable_pct":0.02+x[0]*0.01,
                     "max_adverse_pct":0.006+x[1]*0.003,
-                    "best_entry_pullback_pct":0.004+x[2]*0.002,
+                    "best_entry_pullback_pct":0.004+x[2]*0.002,\n                    "entry_timing_label_version":1,"entry_timing_observed_bars":12,
                 })
         return rows
 
@@ -47,7 +47,7 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
         self.assertEqual(policy["version"],3)
         self.assertIn("profitability",policy["heads"])
         self.assertIn("expected_return",policy["heads"])
-        self.assertIn("downside_risk",policy["heads"])
+        self.assertIn("downside_risk",policy["heads"])\n        self.assertIsNotNone(policy["entry_timing"])
         result=predict_decision_heads([0.4,0.2,0.6],policy)
         self.assertIsNotNone(result["profit_probability"])
         self.assertIsNotNone(result["expected_net_return"])
@@ -84,13 +84,19 @@ class SignalExcursionLabelTests(unittest.TestCase):
     def test_closed_signal_contains_supervised_excursion_targets(self):
         signal=create_signal("BTC-USDT","1H",{"ts":1,"close":100.0},0.8,[0.1],
                              tp_pct=0.02,sl_pct=0.02,min_net_tp_pct=0.0)
-        sample=update_signal(signal,{"ts":2,"open":100.0,"high":103.0,
-                                     "low":99.0,"close":102.5},
+        for i in range(12):
+            sample=update_signal(signal,{"ts":300001+i*300000,"open":100.0,
+                "high":101.0,"low":99.0,"close":100.5},fee=0.0,slippage=0.0)
+            self.assertIsNone(sample)
+        sample=update_signal(signal,{"ts":3900001,"open":100.0,"high":103.0,
+                                     "low":100.0,"close":102.5},
                              fee=0.0,slippage=0.0)
         self.assertIsNotNone(sample)
         self.assertAlmostEqual(sample["max_favorable_pct"],0.03)
         self.assertAlmostEqual(sample["max_adverse_pct"],0.01)
         self.assertAlmostEqual(sample["best_entry_pullback_pct"],0.01)
+        self.assertEqual(sample["entry_timing_label_version"],1)
+        self.assertEqual(sample["entry_timing_observed_bars"],12)
 
 
 if __name__ == "__main__":
