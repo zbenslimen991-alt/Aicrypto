@@ -9,7 +9,7 @@ from pathlib import Path
 from .database import _connect, _initialize_one, _shard_paths, _size_bytes
 
 # Keep substantial headroom for SQLite indexes, pages and WAL growth.
-TARGET_ESTIMATED_BYTES = 60 * 1024 * 1024
+TARGET_ESTIMATED_BYTES = 72 * 1024 * 1024
 MAX_FINAL_BYTES = 90 * 1024 * 1024
 
 
