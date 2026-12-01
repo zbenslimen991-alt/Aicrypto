@@ -299,9 +299,14 @@ def run_cycle(state):
     current_artifact=state.get("model_artifact") if isinstance(state.get("model_artifact"),dict) else {}
     artifact_schema_matches=current_artifact.get("feature_schema_hash")==feature_schema_hash
     weights_schema_matches=state.get("model_weights_feature_schema_hash")==feature_schema_hash
-    model_connected=(artifact_schema_matches and weights_schema_matches
-                     and model.load_state_dict(state.get("model_weights",{}))
+    model_connected=(artifact_schema_matches
+                     and model.load_state_dict(current_artifact.get("nn_state",state.get("model_weights",{})))
                      and bool(state.get("model_connected",False)))
+    if model_connected:
+        # Recover a missing legacy JSON checkpoint from the Champion artifact,
+        # but only after its feature-schema fingerprint has been verified.
+        state["model_weights"]=model.state_dict()
+        state["model_weights_feature_schema_hash"]=feature_schema_hash
     state["model_connected"]=bool(model_connected)
     closed=[];quality_watchlist=[];pending_signal_candidates=[]
     # Enforce one active signal per asset, regardless of timeframe.
