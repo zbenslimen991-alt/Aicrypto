@@ -1,8 +1,52 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule
+from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema
 from aicrypto.paper import create_signal, update_signal, _net_return_at_price
+
+
+
+class LegacyChampionRestoreTests(unittest.TestCase):
+    def test_restores_legacy_checkpoint_when_unique_saved_schema_matches_exactly(self):
+        names = ["feature_a", "feature_b", "news_context_0"]
+        import hashlib
+        schema_hash = hashlib.sha256("|".join(names).encode()).hexdigest()[:20]
+        artifact = {
+            "selected_model": "nn", "threshold": 0.55, "input_size": 3,
+            "nn_state": {"input_size": 3, "weights": []},
+        }
+        restored = _migrate_legacy_champion_schema(
+            artifact, names, schema_hash, {schema_hash: names}
+        )
+        self.assertEqual(restored["feature_schema_hash"], schema_hash)
+        self.assertEqual(restored["schema_migration"], "verified_legacy_exact_feature_schema")
+        self.assertEqual(restored["threshold"], 0.55)
+
+    def test_does_not_restore_when_saved_schema_is_ambiguous_or_dimensions_differ(self):
+        names = ["feature_a", "feature_b"]
+        import hashlib
+        schema_hash = hashlib.sha256("|".join(names).encode()).hexdigest()[:20]
+        artifact = {"selected_model": "nn", "input_size": 3,
+                    "nn_state": {"input_size": 3}}
+        ambiguous = _migrate_legacy_champion_schema(
+            artifact, names, schema_hash,
+            {schema_hash: names, "another": ["different", "names"]}
+        )
+        wrong_size = _migrate_legacy_champion_schema(
+            artifact, names, schema_hash, {schema_hash: names}
+        )
+        self.assertNotIn("feature_schema_hash", ambiguous)
+        self.assertNotIn("feature_schema_hash", wrong_size)
+
+    def test_does_not_override_explicit_mismatched_schema(self):
+        names = ["feature_a"]
+        artifact = {"selected_model": "nn", "input_size": 1,
+                    "nn_state": {"input_size": 1},
+                    "feature_schema_hash": "old-different-schema"}
+        restored = _migrate_legacy_champion_schema(
+            artifact, names, "new-schema", {"new-schema": names}
+        )
+        self.assertEqual(restored["feature_schema_hash"], "old-different-schema")
 
 
 class TrainingScheduleTests(unittest.TestCase):
