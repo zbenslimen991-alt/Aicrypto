@@ -73,8 +73,7 @@ def train_decision_policy(samples, expected_features=None, expected_schema_hash=
     level_rows=[]
     for row,x,_ in rows:
         try:
-            targets=[float(row["max_favorable_pct"]),float(row["max_adverse_pct"]),
-                     float(row["best_entry_pullback_pct"])]
+            targets=[float(row["max_favorable_pct"]),float(row["max_adverse_pct"])]
             if np.isfinite(targets).all() and min(targets)>=0:
                 level_rows.append((x,targets))
         except (KeyError,TypeError,ValueError,OverflowError):
@@ -89,10 +88,30 @@ def train_decision_policy(samples, expected_features=None, expected_schema_hash=
         levels={"model":base64.b64encode(pickle.dumps(model,protocol=4)).decode("ascii"),
                 "samples":len(level_rows),"targets":["max_favorable_pct","max_adverse_pct",
                                                        "best_entry_pullback_pct"]}
+    entry_timing=None
+    timing_rows=[]
+    for row,x,_ in rows:
+        try:
+            pullback=float(row["best_entry_pullback_pct"])
+            if (int(row.get("entry_timing_label_version",0))==1
+                    and int(row.get("entry_timing_observed_bars",0))>=12
+                    and np.isfinite(pullback) and pullback>=0):
+                timing_rows.append((x,pullback))
+        except (KeyError,TypeError,ValueError,OverflowError):
+            continue
+    if len(timing_rows)>=40:
+        timing_model=RandomForestRegressor(n_estimators=80,max_depth=6,min_samples_leaf=4,
+                                           random_state=43,n_jobs=1)
+        timing_model.fit(np.stack([x for x,_ in timing_rows]),
+                         np.asarray([v for _,v in timing_rows],dtype=float))
+        entry_timing={"model":base64.b64encode(pickle.dumps(timing_model,protocol=4)).decode("ascii"),
+                      "samples":len(timing_rows),"horizon_bars":12,"horizon_minutes":60,
+                      "label_version":1}
     heads={}
     head_status={"profitability":{"status":"insufficient_data","samples":0},
                  "expected_return":{"status":"insufficient_data","samples":0},
-                 "downside_risk":{"status":"insufficient_data","samples":0}}
+                 "downside_risk":{"status":"insufficient_data","samples":0},
+                 "entry_timing":{"status":"insufficient_data","samples":len(timing_rows)}}
     # Diagnostic heads learn from unique, schema-compatible closed signals only.
     # They do not change live entry decisions until separately walk-forward validated.
     if len(rows)>=40:
@@ -131,12 +150,15 @@ def train_decision_policy(samples, expected_features=None, expected_schema_hash=
             heads["downside_risk"]={"model":base64.b64encode(
                 pickle.dumps(risk,protocol=4)).decode("ascii"),"samples":len(risk_rows)}
             head_status["downside_risk"]={"status":"trained","samples":len(risk_rows)}
+    if entry_timing:
+        head_status["entry_timing"]={"status":"trained","samples":entry_timing["samples"],
+                                     "horizon_minutes":60,"label_version":1}
     return {"version":3,"input_size":(len(rows[0][1]) if rows else expected_features),
             "input_samples":len(source_samples),"trained_samples":len(rows),
             "duplicate_samples":duplicate_samples,
             "schema_incompatible_samples":schema_excluded_samples,
             "feature_schema_hash":expected_schema_hash,
-            "strategies":strategies,"levels":levels,"heads":heads,"head_status":head_status,
+            "strategies":strategies,"levels":levels,"entry_timing":entry_timing,"heads":heads,"head_status":head_status,
             "strategy_heads":len(strategies)}
 
 def _load(encoded):
@@ -198,12 +220,12 @@ def predict_decision_heads(features, policy):
                 result["available_heads"].append(name)
         except Exception:
             continue
-    level_head=(policy or {}).get("levels")
-    if level_head:
+    timing_head=(policy or {}).get("entry_timing")
+    if timing_head:
         try:
-            values=np.asarray(_load(level_head["model"]).predict(x)[0],dtype=float)
-            if values.size>=3 and np.isfinite(values[:3]).all():
-                result["predicted_pullback_pct"]=max(0.0,float(values[2]))
+            value=float(_load(timing_head["model"]).predict(x)[0])
+            if np.isfinite(value):
+                result["predicted_pullback_pct"]=max(0.0,value)
                 result["available_heads"].append("entry_timing")
         except Exception:
             pass
@@ -234,6 +256,15 @@ def predict_levels(features, close, atr, policy, regime):
     else:
         favorable=float(predicted[0]); adverse=float(predicted[1]); pullback=float(predicted[2])
         source="supervised_excursion_model"
+    # The pullback target is trained only from the first 12 confirmed 5m bars.
+    timing_head=(policy or {}).get("entry_timing")
+    if timing_head:
+        try:
+            value=float(_load(timing_head["model"]).predict(x)[0])
+            if np.isfinite(value):
+                pullback=float(np.clip(value,0.0,0.04))
+        except Exception:
+            pass
     # Bound predictions to avoid unstable extrapolation beyond observed price scales.
     favorable=float(np.clip(favorable,0.002,0.12))
     adverse=float(np.clip(adverse,0.001,0.08))
