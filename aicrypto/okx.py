@@ -7,6 +7,23 @@ import requests
 
 log = logging.getLogger(__name__)
 
+# Fiat-pegged / cash-equivalent tokens are excluded as base assets from
+# the scanner universe. USDT remains the quote currency for the market.
+STABLECOIN_BASE_ASSETS = frozenset({
+    "USDT", "USDC", "USDE", "USDS", "DAI", "FDUSD", "TUSD", "USDD",
+    "PYUSD", "USDP", "BUSD", "USTC", "UST", "FRAX", "USDF", "USD0",
+    "USD1", "USDG", "RLUSD", "GUSD", "EURT", "EURC", "EURS", "EUROC",
+    "EURCV", "EURI", "AEUR", "BRZ", "TRYB", "IDRT", "BIDR",
+    "MIM", "USDX", "USDXL", "USDK", "USDS", "USX", "USYC",
+})
+
+
+def is_stablecoin_pair(symbol):
+    """Return True when the base asset of a market pair is a stablecoin."""
+    base, separator, quote = str(symbol or "").partition("-")
+    return bool(separator and quote == "USDT" and base.upper() in STABLECOIN_BASE_ASSETS)
+
+
 class OKXClient:
     def __init__(self, base_url, timeout=20, workers=6):
         self.base_url, self.timeout, self.workers = base_url.rstrip("/"), timeout, workers
@@ -61,7 +78,8 @@ class OKXClient:
     def instruments(self):
         rows = self._get("/api/v5/public/instruments", {"instType": "SPOT"})
         return sorted({x["instId"] for x in rows if x.get("state") == "live"
-                       and x.get("quoteCcy") == "USDT" and x.get("instId", "").endswith("-USDT")})
+                       and x.get("quoteCcy") == "USDT" and x.get("instId", "").endswith("-USDT")
+                       and not is_stablecoin_pair(x.get("instId"))})
 
     def tickers(self):
         """Fetch the current best bid/ask and 24h quote turnover for all spot instruments."""
@@ -69,7 +87,7 @@ class OKXClient:
         result = {}
         for row in rows:
             symbol = row.get("instId")
-            if not symbol or not symbol.endswith("-USDT"):
+            if not symbol or not symbol.endswith("-USDT") or is_stablecoin_pair(symbol):
                 continue
             try:
                 result[symbol] = {
