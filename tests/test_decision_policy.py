@@ -12,8 +12,10 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
             x=[float(i)/count, float(i%7)/7.0, float(i%5)/5.0]
             for name,base in (("alpha",0.008),("beta",0.001)):
                 ret=base + (0.02 if i%2 else -0.015) + x[0]*0.002
+                entry_ts=1700000000000+len(rows)*6*60*60*1000
                 rows.append({
                     "x":x,"net_return":ret,"label":int(ret>0),
+                    "entry_ts":entry_ts,"closed_ts":entry_ts+60*60*1000,
                     "strategy_tags":[name],"timeframe":"1H",
                     "market_regime":"bullish_trend",
                     "max_favorable_pct":0.02+x[0]*0.01,
@@ -45,7 +47,7 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
         for i,row in enumerate(samples):
             row["signal_id"]=str(i)
         policy=train_decision_policy(samples)
-        self.assertEqual(policy["version"],3)
+        self.assertEqual(policy["version"],4)
         self.assertIn("profitability",policy["heads"])
         self.assertIn("expected_return",policy["heads"])
         self.assertIn("downside_risk",policy["heads"])
@@ -57,6 +59,20 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
         self.assertIsNotNone(result["predicted_pullback_pct"])
         self.assertIn("entry_timing",result["available_heads"])
         self.assertEqual(result["status"],"supervised_diagnostics")
+
+    def test_walk_forward_validation_uses_temporal_embargo_and_reports_head_metrics(self):
+        samples=self.make_samples(80)
+        policy=train_decision_policy(samples)
+        validation=policy["walk_forward_validation"]
+        self.assertEqual(validation["method"],"purged_chronological_60_20_20")
+        self.assertGreater(validation["train_samples"],0)
+        self.assertGreater(validation["tune_samples"],0)
+        self.assertGreater(validation["test_samples"],0)
+        self.assertGreaterEqual(validation["train_to_tune_gap_ms"],4*60*60*1000)
+        self.assertGreaterEqual(validation["tune_to_test_gap_ms"],4*60*60*1000)
+        self.assertIn("expected_return",validation["heads"])
+        self.assertIn("downside_risk",validation["heads"])
+        self.assertEqual(validation["gap_hours"],4)
 
     def test_multi_head_models_wait_for_sufficient_closed_samples(self):
         policy=train_decision_policy(self.make_samples(10))
