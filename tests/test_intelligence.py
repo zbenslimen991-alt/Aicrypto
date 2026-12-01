@@ -1,9 +1,10 @@
 import unittest
 import numpy as np
 
+from aicrypto.features import mutate_candidates
 from aicrypto.intelligence import (
     build_ai_intelligence, market_correlations, market_memory, market_regime, model_drift,
-    performance_by_regime, performance_by_timeframe, portfolio_risk_monitor, risk_monitor,
+    performance_by_regime, performance_by_timeframe, performance_attribution, portfolio_risk_monitor, risk_monitor,
     signal_quality, strategy_arena, validate_mutations,
 )
 
@@ -55,6 +56,16 @@ class IntelligenceTests(unittest.TestCase):
         result = model_drift(rows, self.registry)
         self.assertEqual(result["outcome_drift"]["status"], "performance_degraded")
         self.assertLess(result["outcome_drift"]["standardized_return_shift"], 0)
+
+    def test_genetic_search_changes_search_mix_after_long_stagnation(self):
+        registry=[{"base":"return","other":None,"window":5,"transform":"raw"}]
+        normal=mutate_candidates(registry,50,generation=7,stagnation=0)
+        stalled=mutate_candidates(registry,50,generation=7,stagnation=30)
+        self.assertEqual(len(stalled),50)
+        self.assertEqual(len({x["id"] for x in stalled}),50)
+        self.assertTrue(all(x["requires_walk_forward_validation"] for x in stalled))
+        self.assertNotEqual([(x["base"],x["other"],x["operation"],x["window"],x["transform"]) for x in normal],
+                            [(x["base"],x["other"],x["operation"],x["window"],x["transform"]) for x in stalled])
 
     def test_genetic_candidate_requires_walk_forward_evidence(self):
         candidate = {
@@ -175,6 +186,20 @@ class IntelligenceTests(unittest.TestCase):
                 {"timeframe": "1H", "net_return": -.02}]
         result = performance_by_timeframe(rows)
         self.assertEqual({x["timeframe"] for x in result["timeframes"]}, {"5m", "1H"})
+
+    def test_performance_attribution_reports_net_return_and_drawdown_by_cohort(self):
+        rows=[
+            {"signal_id":"a","closed_ts":1,"symbol":"BTC-USDT","strategy_tags":["PULLBACK"],"timeframe":"5m","market_regime":"bullish","net_return":.10},
+            {"signal_id":"b","closed_ts":2,"symbol":"BTC-USDT","strategy_tags":["PULLBACK"],"timeframe":"5m","market_regime":"bullish","net_return":-.20},
+            {"signal_id":"c","closed_ts":3,"symbol":"ETH-USDT","strategy_tags":["BREAKOUT"],"timeframe":"1H","market_regime":"bearish","net_return":.05}
+        ]
+        result=performance_attribution(rows)
+        btc=next(x for x in result["symbols"] if x["symbol"]=="BTC-USDT")
+        self.assertAlmostEqual(btc["net_compounded_return"],-.12)
+        self.assertAlmostEqual(btc["max_drawdown"],.20)
+        self.assertEqual({x["strategy"] for x in result["strategies"]},{"PULLBACK","BREAKOUT"})
+        self.assertEqual({x["timeframe"] for x in result["timeframes"]},{"5m","1H"})
+        self.assertEqual({x["regime"] for x in result["regimes"]},{"bullish","bearish"})
 
 
     def test_market_memory_uses_only_historical_closed_samples(self):
