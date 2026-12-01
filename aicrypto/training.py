@@ -146,7 +146,7 @@ def _split_calibration_selection(tune_rows, min_calibration=20, min_selection=5,
         selection = rows[split:]
         if len(selection) < min_selection:
             continue
-        selection_start = min(row[4] for row in selection)
+        selection_start = min(row[3] for row in selection)
         calibration_indices = [
             i for i, row in enumerate(calibration_raw)
             if (row[4] <= selection_start - int(gap_ms) if gap_ms else row[4] < selection_start)
@@ -179,7 +179,7 @@ def _split_calibration_selection(tune_rows, min_calibration=20, min_selection=5,
         "purged_calibration_samples": len(calibration_raw) - len(calibration),
         "selection_samples": len(selection),
         "calibration_end_close": max((row[4] for row in calibration), default=None),
-        "selection_start": min((row[4] for row in selection), default=None),
+        "selection_start": min((row[3] for row in selection), default=None),
         "selection_end_close": max((row[4] for row in selection), default=None)
     }
 
@@ -299,7 +299,7 @@ class ModelTournament:
                         "dataset_fingerprint": dataset_fingerprint,
                         "feature_schema_hashes": schema_hashes,
                         "expected_feature_schema_hash": expected_schema_hash,
-                        "purging": "closed_ts_four_hour_embargo" if has_entry_timestamps else "unavailable_legacy_timestamps",
+                        "purging": "entry_ts_to_previous_closed_ts_four_hour_embargo" if has_entry_timestamps else "unavailable_legacy_timestamps",
                         "purged_train_samples": 0, "purged_tune_samples": 0,
                         "purged_calibration_samples": 0, "calibration_samples": 0,
                         "temporal_gap_ms": TEMPORAL_GAP_MS,
@@ -318,7 +318,7 @@ class ModelTournament:
         train,tune=train_raw,tune_raw
         calibration,selection,calibration_indices=[],[],[]
         if tune_raw and test:
-            tune_start=min(r[4] for r in tune_raw);test_start=min(r[4] for r in test)
+            tune_start=min(r[3] for r in tune_raw);test_start=min(r[3] for r in test)
             train=[r for r in train_raw if r[4] <= tune_start - TEMPORAL_GAP_MS];tune=[r for r in tune_raw if r[4] <= test_start - TEMPORAL_GAP_MS]
             data_quality["purged_train_samples"]=len(train_raw)-len(train);data_quality["purged_tune_samples"]=len(tune_raw)-len(tune)
             calibration_raw,calibration,selection,calibration_indices,tune_split_report = _split_calibration_selection(tune, gap_ms=TEMPORAL_GAP_MS)
@@ -327,19 +327,45 @@ class ModelTournament:
             data_quality["calibration_samples"] = len(calibration)
             data_quality["selection_samples"] = len(selection)
             data_quality["time_boundaries"] = {
-                "train_start": train[0][4] if train else None,
+                "train_start": min((r[3] for r in train), default=None),
                 "train_end_close": max((r[4] for r in train), default=None),
-                "train_to_tune_gap_ms": (tune[0][4] - max((r[4] for r in train), default=tune[0][4])) if train and tune else None,
-                "tune_start": tune[0][4] if tune else None,
+                "train_to_tune_gap_ms": (min(r[3] for r in tune) - max(r[4] for r in train)) if train and tune else None,
+                "tune_start": min((r[3] for r in tune), default=None),
                 "calibration_end_close": max((r[4] for r in calibration), default=None),
                 "calibration_to_selection_gap_ms": (min((r[3] for r in selection), default=0) - max((r[4] for r in calibration), default=0)) if calibration and selection else None,
-                "selection_start": selection[0][4] if selection else None,
+                "selection_start": min((r[3] for r in selection), default=None),
                 "selection_end_close": max((r[4] for r in selection), default=None),
-                "selection_to_test_gap_ms": (test[0][4] - max((r[4] for r in selection), default=test[0][4])) if selection and test else None,
-                "test_start": test[0][4] if test else None,
+                "selection_to_test_gap_ms": (min(r[3] for r in test) - max(r[4] for r in selection)) if selection and test else None,
+                "test_start": min((r[3] for r in test), default=None),
                 "test_end_close": max((r[4] for r in test), default=None)
             }
+        # Verify the embargo using the true event boundary: the next partition's
+        # earliest ENTRY must be at least four hours after the previous partition's
+        # latest CLOSED outcome. Never compare close-to-close timestamps here.
+        boundaries = data_quality.get("time_boundaries", {})
+        checked_gaps = {
+            "train_to_tune": boundaries.get("train_to_tune_gap_ms"),
+            "calibration_to_selection": boundaries.get("calibration_to_selection_gap_ms"),
+            "selection_to_test": boundaries.get("selection_to_test_gap_ms"),
+        }
+        invalid_gaps = {
+            name: value for name, value in checked_gaps.items()
+            if value is not None and int(value) < TEMPORAL_GAP_MS
+        }
+        gaps_complete = all(value is not None for value in checked_gaps.values())
+        data_quality["temporal_gap_checks"] = {
+            "required_gap_ms": TEMPORAL_GAP_MS,
+            "gaps_ms": checked_gaps,
+            "all_gaps_valid": bool(gaps_complete and not invalid_gaps),
+            "invalid_gaps": invalid_gaps,
+            "boundary_definition": "next_partition_min_entry_ts_minus_previous_partition_max_closed_ts"
+        }
         data_quality["effective_train_samples"]=len(train);data_quality["effective_tune_samples"]=len(tune);data_quality["effective_test_samples"]=len(test)
+        if gaps_complete and invalid_gaps:
+            return {"accepted": False, "reason": "temporal_embargo_violation",
+                    "reason_detail": "تم إيقاف المرشح لأن فاصل الأربع ساعات غير متحقق: " + str(invalid_gaps),
+                    "samples": n, "data_quality": data_quality,
+                    "model_config": model_config}, previous or {}
         if len(train) < 2 or len(set(x[1] for x in train)) < 2:
             return {"accepted": False, "reason": "training_partition_needs_both_classes", "reason_detail": _reason_detail("training_partition_needs_both_classes"),
                     "samples": n, "data_quality": data_quality, "model_config": model_config}, previous or {}
