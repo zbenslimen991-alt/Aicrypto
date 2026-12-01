@@ -48,6 +48,14 @@ class TournamentTests(unittest.TestCase):
             self.assertEqual(artifact, {})
 
 
+    def test_missing_gbm_checkpoint_fails_closed_instead_of_falling_back_to_nn(self):
+        class DummyNN:
+            def predict(self, x):
+                return 0.99
+        with self.assertRaises(RuntimeError):
+            ModelTournament.predict({"selected_model":"gbm","gbm_pickle":"not-a-valid-pickle",
+                                     "calibration":{}},[0.1,0.2],DummyNN())
+
     def test_negative_platt_slope_falls_back_to_original_scores(self):
         # Deliberately inverse labels produce a negative logistic slope.
         raw = np.linspace(.1, .9, 40)
