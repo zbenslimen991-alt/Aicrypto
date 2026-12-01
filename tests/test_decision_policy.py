@@ -104,7 +104,7 @@ class SignalExcursionLabelTests(unittest.TestCase):
                              tp_pct=0.02,sl_pct=0.02,min_net_tp_pct=0.0)
         for i in range(12):
             sample=update_signal(signal,{"ts":300001+i*300000,"open":100.0,
-                "high":101.0,"low":99.0,"close":100.5},fee=0.0,slippage=0.0)
+                "high":100.5,"low":99.0,"close":100.2},fee=0.0,slippage=0.0)
             self.assertIsNone(sample)
         sample=update_signal(signal,{"ts":3900001,"open":100.0,"high":103.0,
                                      "low":100.0,"close":102.5},
