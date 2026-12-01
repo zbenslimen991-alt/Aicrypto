@@ -13,10 +13,13 @@ class TournamentTests(unittest.TestCase):
         self.assertEqual(report["selection_samples"], 40)
         self.assertEqual(report["minimum_required_trades"], 5)
         self.assertEqual(len(report["thresholds"]), 17)
-        self.assertEqual(report["eligible_thresholds"], 0)
-        self.assertTrue(all(row["reason"] == "selected_trades_below_minimum"
-                            for row in report["thresholds"]))
+        self.assertGreater(report["eligible_thresholds"], 0)
+        self.assertTrue(any(row["selected_trades"] >= 5 for row in report["thresholds"]))
         self.assertEqual(report["probability_max"], float(probabilities.max()))
+        self.assertGreaterEqual(min(row["threshold"] for row in report["thresholds"]),
+                                float(probabilities.min()))
+        self.assertLessEqual(max(row["threshold"] for row in report["thresholds"]),
+                             float(probabilities.max()))
 
     def test_time_split_and_report_are_generated(self):
         rng = np.random.default_rng(12)
@@ -44,6 +47,20 @@ class TournamentTests(unittest.TestCase):
         if not report["accepted"]:
             self.assertEqual(artifact, {})
 
+
+    def test_negative_platt_slope_falls_back_to_original_scores(self):
+        # Deliberately inverse labels produce a negative logistic slope.
+        raw = np.linspace(.1, .9, 40)
+        labels = (raw < .5).astype(int)
+        evaluation = np.asarray([.2, .4, .6, .8])
+        test = np.asarray([.3, .7])
+        calibrated_eval, calibrated_test, report = _platt_calibrate(
+            raw, labels, evaluation, test
+        )
+        self.assertEqual(report["method"], "identity")
+        self.assertEqual(report["status"], "non_monotonic_calibration_fallback")
+        np.testing.assert_allclose(calibrated_eval, evaluation)
+        np.testing.assert_allclose(calibrated_test, test)
 
     def test_platt_calibration_is_fitted_on_separate_calibration_slice(self):
         raw = np.linspace(.1, .9, 40)
