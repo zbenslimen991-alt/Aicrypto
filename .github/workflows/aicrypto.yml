@@ -1,4 +1,5 @@
 name: Aicrypto Paper Scanner
+# Runtime JSON chunks and SQLite shards are bounded below the 80 MB repository file ceiling.
 
 on:
   push:
