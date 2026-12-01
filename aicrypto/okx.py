@@ -78,7 +78,8 @@ class OKXClient:
     def instruments(self):
         rows = self._get("/api/v5/public/instruments", {"instType": "SPOT"})
         return sorted({x["instId"] for x in rows if x.get("state") == "live"
-                       and x.get("quoteCcy") == "USDT" and x.get("instId", "").endswith("-USDT")\n                       and not is_stablecoin_pair(x.get("instId"))})
+                       and x.get("quoteCcy") == "USDT" and x.get("instId", "").endswith("-USDT")
+                       and not is_stablecoin_pair(x.get("instId"))})
 
     def tickers(self):
         """Fetch the current best bid/ask and 24h quote turnover for all spot instruments."""
