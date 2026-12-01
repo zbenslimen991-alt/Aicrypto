@@ -343,6 +343,8 @@ function attributionTable(title,rows,key){
 }
 attributionTable('Performance nette par actif',attribution.symbols,'symbol');
 attributionTable('Performance nette par stratégie',attribution.strategies,'strategy');
+attributionTable('Performance nette par timeframe',attribution.timeframes,'timeframe');
+attributionTable('Performance nette par régime de marché',attribution.regimes,'regime');
 $('strategyArenaDetails').innerHTML+='<div class="item" style="margin-top:14px"><strong>Performance par timeframe</strong>'+(timeframeRows.length?'<div class="table-wrap"><table><thead><tr><th>Timeframe</th><th>Trades</th><th>Win rate</th><th>Rendement moyen</th><th>Profit Factor</th></tr></thead><tbody>'+timeframeRows.map(x=>'<tr><td>'+safe(x.timeframe)+'</td><td>'+safe(x.trades)+'</td><td>'+pct(x.win_rate)+'</td><td>'+pct(x.average_return)+'</td><td>'+fmt(x.profit_factor,2)+'</td></tr>').join('')+'</tbody></table></div>':'<div class="empty">Les résultats par timeframe apparaîtront avec les prochaines clôtures.</div>')+'</div>';
 const evolution=(h.genetic_evolution||{}).evolution_status||{};
 $('mutationValidationStatus').textContent=evolution.stagnation_phase||'balanced_search';
