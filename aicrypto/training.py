@@ -70,13 +70,27 @@ def _platt_calibrate(raw_calibration, labels, raw_evaluation, raw_test):
         return raw_evaluation, raw_test, {"method": "identity", "status": "insufficient_calibration_data"}
     calibrator = LogisticRegression(C=1.0, solver="lbfgs", random_state=17)
     calibrator.fit(raw_calibration, labels)
+    coefficient = float(calibrator.coef_[0][0])
+    intercept = float(calibrator.intercept_[0])
+    # A negative Platt slope reverses the model ranking. That is not a
+    # meaningful probability calibration for this gate; keep the model's
+    # original scores rather than collapsing every score near zero.
+    if not np.isfinite(coefficient) or not np.isfinite(intercept) or coefficient <= 0.0:
+        return raw_evaluation, raw_test, {
+            "method": "identity",
+            "status": "non_monotonic_calibration_fallback",
+            "rejected_method": "platt_logistic",
+            "coefficient": coefficient if np.isfinite(coefficient) else None,
+            "intercept": intercept if np.isfinite(intercept) else None,
+            "calibration_samples": int(len(labels))
+        }
     evaluation = calibrator.predict_proba(raw_evaluation.reshape(-1, 1))[:, 1]
     test = calibrator.predict_proba(raw_test.reshape(-1, 1))[:, 1]
     return evaluation, test, {
         "method": "platt_logistic",
         "status": "fitted",
-        "coefficient": float(calibrator.coef_[0][0]),
-        "intercept": float(calibrator.intercept_[0]),
+        "coefficient": coefficient,
+        "intercept": intercept,
         "calibration_samples": int(len(labels))
     }
 
@@ -89,27 +103,40 @@ def _apply_calibration(probability, calibration):
                      + float(calibration["intercept"]), -30.0, 30.0)
     return 1.0 / (1.0 + np.exp(-logits))
 
+def _threshold_candidates(probabilities):
+    """Build a score-relative threshold grid; do not assume scores are 0.40-0.80."""
+    p = np.asarray(probabilities, dtype=float).reshape(-1)
+    p = p[np.isfinite(p)]
+    if not len(p):
+        return []
+    # Quantiles cover broad-to-selective signal counts while remaining inside
+    # the actual score range produced by this model and calibration pipeline.
+    values = np.quantile(p, np.linspace(0.0, 0.80, 17))
+    return sorted({float(value) for value in values})
+
+
 def _best_threshold(y, p, returns):
     best = None
-    for threshold in np.arange(.40, .801, .025):
-        m = _metrics(y, p, returns, float(threshold))
-        # Avoid selecting a threshold from a tiny number of tune trades.
+    for threshold in _threshold_candidates(p):
+        m = _metrics(y, p, returns, threshold)
+        # Keep the minimum sample floor; final acceptance is still decided on
+        # the untouched Test partition with the strict 10-trade quality gates.
         if m["trades"] < max(5, int(len(y) * .05)):
             continue
         score = (m["average_return"] or -1.0) + min(m["profit_factor"], 3.0) * .001
         if best is None or score > best[0]:
-            best = (score, float(threshold), m)
+            best = (score, threshold, m)
     return best[1] if best else None
 
 def _threshold_diagnostics(y, p, returns):
-    """Explain every tested selection threshold without changing selection rules."""
+    """Explain score-relative selection thresholds without changing selection rules."""
     y = np.asarray(y, dtype=int)
     p = np.asarray(p, dtype=float)
     returns = np.asarray(returns, dtype=float)
     minimum_trades = max(5, int(len(y) * .05))
     rows = []
-    for threshold in np.arange(.40, .801, .025):
-        metrics = _metrics(y, p, returns, float(threshold))
+    for threshold in _threshold_candidates(p):
+        metrics = _metrics(y, p, returns, threshold)
         eligible = metrics["trades"] >= minimum_trades
         rows.append({
             "threshold": round(float(threshold), 3),
@@ -156,21 +183,21 @@ def _split_calibration_selection(tune_rows, min_calibration=20, min_selection=5,
             continue
         if len({row[1] for row in calibration}) < 2:
             continue
-        # Prefer the boundary with the strongest balance of usable samples,
-        # while retaining a minimum calibration set and a meaningful selection set.
-        balance = min(len(calibration) / float(min_calibration),
-                      len(selection) / float(min_selection))
-        candidates.append((balance, len(calibration) + len(selection),
-                           split, calibration_raw, calibration, selection,
+        # Calibration only needs a stable minimum sample set. Once that is
+        # satisfied, preserve as much later Tune data as possible for threshold
+        # selection instead of balancing two minimums and shrinking selection.
+        candidates.append((len(selection), len(calibration), -split,
+                           calibration_raw, calibration, selection,
                            calibration_indices))
     if not candidates:
         return [], [], [], [], {
             "split_index": None, "candidate_boundaries_checked": max(0, len(rows) - 1),
             "failure": "no_chronological_boundary_with_minimum_samples"
         }
-    _, _, split, calibration_raw, calibration, selection, indices = max(
-        candidates, key=lambda item: (item[0], item[1], -item[2])
+    _, _, negative_split, calibration_raw, calibration, selection, indices = max(
+        candidates, key=lambda item: (item[0], item[1], item[2])
     )
+    split = -negative_split
     return calibration_raw, calibration, selection, indices, {
         "split_index": int(split),
         "candidate_boundaries_checked": max(0, len(rows) - 1),
