@@ -43,7 +43,7 @@ def create_signal(symbol,timeframe,candle,score,features,tp_pct=.03,sl_pct=.015,
       "tp_min_net_pct":max(.0,float(min_net_tp_pct)),
       "tp_net_target_pct":max(0.0,_net_return_at_price(entry,tp,fee,side_cost)),
       "sl":entry*(1-sl_pct),"initial_sl":entry*(1-sl_pct),
-      "status":"OPEN","score":float(score),"features":features.tolist() if hasattr(features,"tolist") else list(features),"high_watermark":entry,"lowest_price_seen":entry,"highest_price_seen":entry,"estimated_spread_pct":spread,"estimated_fee_rate":_finite_rate(fee),"estimated_slippage_rate":_finite_rate(slippage)}
+      "status":"OPEN","score":float(score),"features":features.tolist() if hasattr(features,"tolist") else list(features),"entry_timing_low":entry,"entry_timing_bars":0,"entry_timing_horizon_bars":12,"entry_timing_tracking_valid":True,"high_watermark":entry,"lowest_price_seen":entry,"highest_price_seen":entry,"estimated_spread_pct":spread,"estimated_fee_rate":_finite_rate(fee),"estimated_slippage_rate":_finite_rate(slippage)}
 
 
 def refresh_open_signal_levels(sig, fee=.001, slippage=.0005, min_net_tp_pct=.04,
@@ -88,6 +88,15 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
     if sig["status"]!="OPEN" or candle["ts"]<=sig.get("last_processed_ts",sig["created_ts"]):return None
     sig["last_processed_ts"]=candle["ts"]
     entry,tp=sig["entry"],sig["tp"]; distance=tp-entry
+    # True timing target: lowest price during the first 12 confirmed 5m bars.
+    if "entry_timing_tracking_valid" not in sig:
+        # Legacy open signals cannot reconstruct their first-hour path reliably.
+        sig["entry_timing_tracking_valid"]=False
+        sig["entry_timing_bars"]=12
+        sig["entry_timing_low"]=entry
+    if sig.get("entry_timing_tracking_valid") and int(sig.get("entry_timing_bars",0))<12:
+        sig["entry_timing_low"]=min(float(sig.get("entry_timing_low",entry)),float(candle["low"]))
+        sig["entry_timing_bars"]=int(sig.get("entry_timing_bars",0))+1
     # First evaluate the stop that was active before this candle. A high in this
     # candle cannot retroactively trigger a newly raised trailing stop.
     old_sl=sig["sl"]
@@ -146,7 +155,7 @@ def update_signal(sig,candle,fee=.001,slippage=.0005,start=.30,initial_lock=.01,
             "closed_ts":int(candle["ts"])+{"1m":60000,"3m":180000,"5m":300000,"15m":900000,"30m":1800000,"1H":3600000,"2H":7200000,"4H":14400000,"6H":21600000,"12H":43200000,"1D":86400000,"1W":604800000}.get(sig.get("monitor_timeframe","5m"),300000),"closed_ts_is_close_time":True,"net_return":net,"label":int(net>0)
         })
         entry_price=float(entry)
-        sample={"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"],"closed_ts":int(sig["closed_ts"]),"entry_ts":int(sig.get("created_ts",0)),"strategy_tags":sig.get("strategy_tags",[]),"market_regime":sig.get("market_regime"),"timeframe":sig.get("timeframe"),"max_favorable_pct":max(0.0,float(sig.get("highest_price_seen",entry))/entry_price-1.0),"max_adverse_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"best_entry_pullback_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"feature_schema_hash":sig.get("feature_schema_hash")}
+        sample={"x":sig["features"],"label":sig["label"],"net_return":net,"signal_id":sig["id"],"closed_ts":int(sig["closed_ts"]),"entry_ts":int(sig.get("created_ts",0)),"strategy_tags":sig.get("strategy_tags",[]),"market_regime":sig.get("market_regime"),"timeframe":sig.get("timeframe"),"max_favorable_pct":max(0.0,float(sig.get("highest_price_seen",entry))/entry_price-1.0),"max_adverse_pct":max(0.0,1.0-float(sig.get("lowest_price_seen",entry))/entry_price),"best_entry_pullback_pct":(max(0.0,1.0-float(sig.get("entry_timing_low",entry))/entry_price) if sig.get("entry_timing_tracking_valid") and int(sig.get("entry_timing_bars",0))>=12 else None),"entry_timing_label_version":1 if sig.get("entry_timing_tracking_valid") and int(sig.get("entry_timing_bars",0))>=12 else 0,"entry_timing_observed_bars":int(sig.get("entry_timing_bars",0)),"feature_schema_hash":sig.get("feature_schema_hash")}
         return sample
     high=max(sig.get("high_watermark",entry),candle["high"]); sig["high_watermark"]=high
     target_net=max(0.0,_net_return_at_price(entry,tp,fee_rate,side_cost))
