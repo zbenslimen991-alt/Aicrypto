@@ -1,0 +1,49 @@
+name: Aicrypto CI
+# Run a lightweight test-only workflow on repair branches and pull requests.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, fix/full-system-audit-2026-12]
+    paths:
+      - 'aicrypto/**'
+      - 'tests/**'
+      - 'config.py'
+      - 'requirements.txt'
+      - 'docs/index.html'
+      - '.github/workflows/ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile Python
+        run: python -m compileall -q aicrypto tests
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Validate dashboard JavaScript
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          html = Path("docs/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.S)
+          if not scripts:
+              raise SystemExit("No inline dashboard script found")
+          Path("/tmp/aicrypto-dashboard.js").write_text("\n".join(scripts), encoding="utf-8")
+          PY
+          node --check /tmp/aicrypto-dashboard.js

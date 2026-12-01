@@ -290,10 +290,25 @@ def run_cycle(state):
     state["features"]=registry
     feature_names=[spec.get("id",f"feature_{i}") for i,spec in enumerate(registry)] + [f"news_context_{i}" for i in range(len(news_features))]
     feature_schema_hash=hashlib.sha256("|".join(feature_names).encode("utf-8")).hexdigest()[:20]
+    # Keep one compact manifest per feature schema so older closed samples can
+    # be remapped by feature ID instead of being silently discarded forever.
+    feature_schemas=state.get("feature_schemas")
+    if not isinstance(feature_schemas,dict):
+        feature_schemas={}
+    feature_schemas[feature_schema_hash]=list(feature_names)
+    state["feature_schemas"]=feature_schemas
     model=DeepSignalModel(len(registry)+len(news_features),layers=cfg.model_layers,width=cfg.model_width,
                           learning_rate=cfg.learning_rate)
-    model_connected=model.load_state_dict(state.get("model_weights",{})) and bool(state.get("model_connected",False))
-    state["model_connected"]=model_connected
+    current_artifact=state.get("model_artifact") if isinstance(state.get("model_artifact"),dict) else {}
+    artifact_schema_matches=current_artifact.get("feature_schema_hash")==feature_schema_hash
+    model_connected=(artifact_schema_matches
+                     and model.load_state_dict(current_artifact.get("nn_state",state.get("model_weights",{}))))
+    if model_connected:
+        # Recover a missing legacy JSON checkpoint from the Champion artifact,
+        # but only after its feature-schema fingerprint has been verified.
+        state["model_weights"]=model.state_dict()
+        state["model_weights_feature_schema_hash"]=feature_schema_hash
+    state["model_connected"]=bool(model_connected)
     closed=[];quality_watchlist=[];pending_signal_candidates=[]
     # Enforce one active signal per asset, regardless of timeframe.
     open_symbols=_open_signal_symbols(state["signals"])
@@ -518,6 +533,10 @@ def run_cycle(state):
         or "invalid_samples_by_reason" not in prior_quality
         or not prior_quality.get("dataset_fingerprint")
     )
+    if not model_connected and current_artifact and prior_training.get("feature_schema_hash") != feature_schema_hash:
+        # A champion trained with a different feature order must never score live
+        # candles. Trigger one replacement attempt for the new schema.
+        prior_training={**prior_training,"first_champion_attempted":False}
     # Train once on first initialization, then only after each 10 newly closed signals.
     # A rejected candidate never replaces the current Champion; it is retried after
     # the next batch of 10 closed signals.
@@ -548,8 +567,10 @@ def run_cycle(state):
             feature_names=feature_names
         )
         try:
+            previous_artifact=(current_artifact if artifact_schema_matches else {})
             report, artifact = tournament.run(
-                state["closed_samples"], previous=state.get("model_artifact", {})
+                state["closed_samples"], previous=previous_artifact,
+                feature_schemas=feature_schemas
             )
         except Exception as exc:
             log.exception("MODEL_TRAINING_FAILED: %s", exc)
@@ -563,6 +584,7 @@ def run_cycle(state):
         state["model_training"] = {
             **report, "trained_at": training_stamp,
             "feature_count": len(registry) + len(news_features),
+            "feature_schema_hash": feature_schema_hash,
             "closed_samples_seen": closed_samples_seen,
             "first_champion_attempted": bool(
                 prior_training.get("first_champion_attempted", False)
@@ -575,6 +597,7 @@ def run_cycle(state):
             if artifact.get("nn_state"):
                 model.load_state_dict(artifact["nn_state"])
                 state["model_weights"] = model.state_dict()
+                state["model_weights_feature_schema_hash"] = feature_schema_hash
             state["model_connected"] = True
             state["model_champion"] = {
                 "selected_model": report["selected_model"],

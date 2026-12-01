@@ -193,10 +193,11 @@ class ModelTournament:
         self.width = int(width)
         self.learning_rate = float(learning_rate)
 
-    def run(self, samples, previous=None):
+    def run(self, samples, previous=None, feature_schemas=None):
         from .model import DeepSignalModel
         model_config = {
             "input_features": self.input_size,
+            "feature_schema_hash": (hashlib.sha256("|".join(self.feature_names).encode("utf-8")).hexdigest()[:20] if self.feature_names else None),
             "validation": "chronological_60_20_20",
             "split": {"train": 0.60, "tune": 0.20, "test": 0.20},
             "temporal_gap_ms": TEMPORAL_GAP_MS,
@@ -214,38 +215,64 @@ class ModelTournament:
                 "training_data": "closed_signals_only"
             }
         }
-        # Sort by actual close timestamp before any split. Legacy rows without timestamps
-        # retain their stored order; canonical SQLite rows always carry closed_ts.
+        # A split must be ordered by ENTRY time, not close time. Sorting by close
+        # time can interleave long-lived signals from both sides of a boundary and
+        # purge nearly the entire older partition. Keep all valid, schema-compatible
+        # closed samples; exclude only records whose timestamps cannot support a
+        # leakage-safe chronological split, and report that exclusion explicitly.
         all_source_rows = list(samples or [])
         expected_schema_hash = (hashlib.sha256("|".join(self.feature_names).encode("utf-8")).hexdigest()[:20]
                                 if self.feature_names else None)
-        incompatible_schema_samples = sum(
-            1 for row in all_source_rows
-            if expected_schema_hash is not None and isinstance(row, dict)
-            and row.get("feature_schema_hash") != expected_schema_hash
-        )
-        # Keep every closed signal in SQLite/adaptive history, but only train a live
-        # feature model on rows whose feature IDs match the current inference schema.
-        source_rows = ([row for row in all_source_rows
-                        if isinstance(row, dict) and row.get("feature_schema_hash") == expected_schema_hash]
-                       if expected_schema_hash is not None else all_source_rows)
-        has_timestamps = bool(source_rows) and all(
-            isinstance(row, dict) and row.get("closed_ts") is not None for row in source_rows
-        )
+        schema_registry = feature_schemas if isinstance(feature_schemas, dict) else {}
+        source_rows = []
+        incompatible_schema_samples = 0
+        schema_migrated_samples = 0
+        for original in all_source_rows:
+            if not isinstance(original, dict):
+                continue
+            if expected_schema_hash is None or original.get("feature_schema_hash") == expected_schema_hash:
+                source_rows.append(original)
+                continue
+            old_names = schema_registry.get(str(original.get("feature_schema_hash") or ""))
+            try:
+                old_vector = np.asarray(original["x"], dtype=np.float32).reshape(-1)
+                old_names = list(old_names) if isinstance(old_names, (list, tuple)) else []
+                if (not self.feature_names or len(old_names) != len(old_vector)
+                        or not old_names):
+                    raise ValueError("missing_feature_schema_manifest")
+                old_index = {str(name): index for index, name in enumerate(old_names)}
+                overlap = sum(1 for name in self.feature_names if str(name) in old_index)
+                coverage = overlap / max(1, len(self.feature_names))
+                if coverage < 0.80:
+                    raise ValueError("insufficient_feature_schema_overlap")
+                migrated_vector = np.asarray([
+                    old_vector[old_index[str(name)]] if str(name) in old_index else 0.0
+                    for name in self.feature_names
+                ], dtype=np.float32)
+                migrated = dict(original)
+                migrated["x"] = migrated_vector.tolist()
+                migrated["feature_schema_hash"] = expected_schema_hash
+                source_rows.append(migrated)
+                schema_migrated_samples += 1
+            except (KeyError, TypeError, ValueError, OverflowError):
+                incompatible_schema_samples += 1
         def _valid_ts(value):
             try:
                 return int(value) > 0
             except (TypeError, ValueError, OverflowError):
                 return False
-        has_entry_timestamps = bool(source_rows) and all(
-            isinstance(row, dict) and _valid_ts(row.get("entry_ts"))
-            and _valid_ts(row.get("closed_ts")) for row in source_rows
-        )
+        timestamped_rows = [
+            row for row in source_rows
+            if _valid_ts(row.get("entry_ts")) and _valid_ts(row.get("closed_ts"))
+        ]
+        missing_timestamp_samples = len(source_rows) - len(timestamped_rows)
+        source_rows = timestamped_rows
+        has_timestamps = bool(source_rows)
+        has_entry_timestamps = bool(source_rows)
         if has_entry_timestamps:
             model_config["validation"] = "purged_chronological_60_20_20"
-            source_rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
-        elif has_timestamps:
-            source_rows.sort(key=lambda row: (int(row["closed_ts"]), str(row.get("signal_id", ""))))
+            source_rows.sort(key=lambda row: (int(row["entry_ts"]), int(row["closed_ts"]),
+                                              str(row.get("signal_id", ""))))
         seen_ids = set()
         duplicate_ids = 0
         clean = []
@@ -292,10 +319,12 @@ class ModelTournament:
         data_quality = {"input_samples": len(all_source_rows),
                         "schema_compatible_samples": len(source_rows),
                         "schema_incompatible_samples": incompatible_schema_samples,
+                        "schema_migrated_samples": schema_migrated_samples,
                         "valid_samples": n,
                         "duplicate_signal_ids": duplicate_ids,
                         "invalid_samples_by_reason": invalid_reasons,
-                        "chronological_order": "closed_ts_ascending" if has_timestamps else "legacy_input_order",
+                        "chronological_order": "entry_ts_ascending" if has_entry_timestamps else "unavailable",
+                        "missing_reliable_timestamp_samples": missing_timestamp_samples,
                         "dataset_fingerprint": dataset_fingerprint,
                         "feature_schema_hashes": schema_hashes,
                         "expected_feature_schema_hash": expected_schema_hash,
@@ -600,7 +629,8 @@ class ModelTournament:
             "ensemble_gbm_weight": best_ensemble_weight,
             "gbm_pickle": base64.b64encode(pickle.dumps(gbm, protocol=4)).decode("ascii"),
             "nn_state": nn.state_dict(),
-            "input_size": self.input_size, "calibration": best_calibration,
+            "input_size": self.input_size, "feature_schema_hash": expected_schema_hash,
+            "calibration": best_calibration,
             "validation_metrics": {
                 "average_return": test_metrics["average_return"],
                 "profit_factor": test_metrics["profit_factor"],

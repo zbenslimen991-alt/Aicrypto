@@ -132,6 +132,7 @@ class TournamentTests(unittest.TestCase):
                                            feature_names=["new_a", "new_b"]).run(rows)
         self.assertFalse(report["accepted"])
         self.assertEqual(report["reason"], "stale_feature_schema")
+        self.assertEqual(report["data_quality"]["schema_incompatible_samples"], 150)
         self.assertEqual(artifact, {})
 
     def test_empty_purged_validation_partition_returns_without_crashing(self):
@@ -166,6 +167,55 @@ class TournamentTests(unittest.TestCase):
         self.assertIsInstance(report["accepted"], bool)
         if not report["accepted"]:
             self.assertEqual(artifact, {})
+
+
+    def test_unsorted_and_legacy_timestamp_rows_do_not_disable_training(self):
+        rng = np.random.default_rng(91)
+        rows = []
+        for i in range(300):
+            x = rng.normal(size=6).astype(float)
+            label = int(x[0] > 0)
+            entry = (i + 1) * 3_600_000
+            rows.append({
+                "x": x.tolist(), "label": label,
+                "net_return": .012 if label else -.009,
+                "signal_id": f"mixed-{i}", "entry_ts": entry,
+                "closed_ts": entry + 100
+            })
+        # One incomplete legacy row is excluded explicitly; shuffled input order
+        # must still be sorted by entry time before chronological partitioning.
+        rows[17].pop("entry_ts")
+        rng.shuffle(rows)
+        report, _ = ModelTournament(6, layers=2, width=4).run(rows)
+        dq = report["data_quality"]
+        self.assertEqual(dq["missing_reliable_timestamp_samples"], 1)
+        self.assertEqual(dq["chronological_order"], "entry_ts_ascending")
+        self.assertEqual(dq["valid_samples"], 299)
+        self.assertEqual(dq["input_samples"], 300)
+
+
+    def test_historical_schema_samples_are_remapped_by_feature_id(self):
+        import hashlib
+        rng = np.random.default_rng(101)
+        old_names = ["feature_b", "feature_a"]
+        old_hash = hashlib.sha256("|".join(old_names).encode("utf-8")).hexdigest()[:20]
+        rows = []
+        for i in range(300):
+            x = rng.normal(size=2).astype(float)
+            label = int(x[1] > 0)
+            entry = (i + 1) * 3_600_000
+            rows.append({
+                "x": x.tolist(), "label": label,
+                "net_return": .012 if label else -.009,
+                "signal_id": f"old-schema-{i}", "entry_ts": entry,
+                "closed_ts": entry + 100, "feature_schema_hash": old_hash
+            })
+        report, _ = ModelTournament(
+            2, layers=2, width=4, feature_names=["feature_a", "feature_b"]
+        ).run(rows, feature_schemas={old_hash: old_names})
+        self.assertEqual(report["data_quality"]["schema_migrated_samples"], 300)
+        self.assertEqual(report["data_quality"]["schema_incompatible_samples"], 0)
+        self.assertEqual(report["data_quality"]["valid_samples"], 300)
 
 
 if __name__ == "__main__":

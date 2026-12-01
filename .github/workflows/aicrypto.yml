@@ -34,40 +34,55 @@ concurrency:
 
 jobs:
   scan:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 250
     steps:
       - uses: actions/checkout@v4
-      - name: Restore latest state from the failed oversized-shard run (one time)
-        if: github.ref == 'refs/heads/main' && hashFiles('state/.recovered-run-46299491905') == ''
-        uses: actions/download-artifact@v4
         with:
-          name: aicrypto-data-46299491905
-          run-id: 46299491905
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: recovery
-      - name: Install recovered state before migration
+          fetch-depth: 1
+          sparse-checkout: |
+            aicrypto
+            .github
+            docs
+            tests
+          sparse-checkout-cone-mode: true
+      - name: Restore latest successful state artifact
         if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          MARKER="state/.recovered-run-46299491905"
-          if [ -f "$MARKER" ]; then
-            echo "Recovery marker already exists; keeping current repository state."
-            exit 0
+          mkdir -p recovery
+          RESTORED=0
+          RUN_IDS="$(gh run list --workflow aicrypto.yml --branch main --limit 100 --json databaseId,conclusion --jq '[.[] | select(.conclusion != null) | .databaseId] | .[]')"
+          for PREVIOUS_RUN_ID in $RUN_IDS; do
+            rm -rf recovery/*
+            if gh run download "$PREVIOUS_RUN_ID" --name "aicrypto-data-$PREVIOUS_RUN_ID" --dir recovery; then
+              RESTORED=1
+              echo "Restored state artifact from run $PREVIOUS_RUN_ID."
+              break
+            fi
+          done
+          if [ "$RESTORED" -ne 1 ]; then
+            echo "Trying the preserved recovery artifact from run 46299491905."
+            rm -rf recovery/*
+            if gh run download 46299491905 --name aicrypto-data-46299491905 --dir recovery; then
+              RESTORED=1
+            fi
+          fi
+          if [ "$RESTORED" -ne 1 ]; then
+            echo "No state artifact is available; refusing to start with an empty database." >&2
+            exit 1
           fi
           mkdir -p state docs
-          if [ -d recovery/state ]; then
+          if [ -f recovery/state/runtime.json ]; then
             cp -a recovery/state/. state/
-          else
-            find recovery -type f \( -name 'runtime.json' -o -name 'runtime.json.*.part*' -o -name 'aicrypto*.sqlite' \) -exec cp -a {} state/ \;
           fi
-          if [ -f recovery/docs/data.json ]; then
-            cp -a recovery/docs/data.json docs/data.json
-          else
-            find recovery -type f -name data.json -exec cp -a {} docs/data.json \;
+          if [ -d recovery/docs ]; then
+            cp -a recovery/docs/data.json docs/data.json 2>/dev/null || true
           fi
           test -f state/runtime.json
-          touch "$MARKER"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -100,48 +115,31 @@ jobs:
             state/runtime.json
             state/runtime.json.*.part*
             state/aicrypto*.sqlite
+            state/aicrypto*.sqlite-*
             docs/data.json
           retention-days: 90
-      - name: Persist SQL database shards and state in repository
+      - name: Publish dashboard JSON and remove bulky runtime blobs from Git
         if: github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           SNAPSHOT="$(mktemp -d)"
-          cp -a state/runtime.json state/aicrypto*.sqlite docs/data.json "$SNAPSHOT/"
-          if [ -f state/.recovered-run-46299491905 ]; then cp -a state/.recovered-run-46299491905 "$SNAPSHOT/"; fi
-          for part in state/runtime.json.*.part*; do
-            [ -e "$part" ] && cp -a "$part" "$SNAPSHOT/"
-          done
-          # Reapply the completed scan snapshot on top of the newest code commit.
-          # The scanner concurrency group guarantees only one writer to this state.
-          for attempt in 1 2 3; do
-            git fetch origin main
-            git reset --hard origin/main
-            mkdir -p state docs
-            cp -a "$SNAPSHOT/runtime.json" state/runtime.json
-            rm -f state/runtime.json.*.part*
-            for part in "$SNAPSHOT"/runtime.json.*.part*; do
-              [ -e "$part" ] && cp -a "$part" state/
-            done
-            cp -a "$SNAPSHOT"/aicrypto*.sqlite state/
-            if [ -f "$SNAPSHOT/.recovered-run-46299491905" ]; then cp -a "$SNAPSHOT/.recovered-run-46299491905" state/; fi
-            cp -a "$SNAPSHOT/data.json" docs/data.json
-            git add -A state/ docs/data.json
-            if git diff --cached --quiet; then
-              echo "State snapshot already current."
-              exit 0
-            fi
-            git commit -m "chore: persist chunked Aicrypto runtime state and SQL shards"
-            if git push origin HEAD:main; then
-              echo "State snapshot persisted."
-              exit 0
-            fi
-            echo "Push raced with another main commit; retrying on latest main."
-          done
-          echo "Unable to persist state after three attempts." >&2
-          exit 1
+          cp -a docs/data.json "$SNAPSHOT/data.json"
+          # State and SQLite remain available in the just-uploaded artifact.
+          # Remove tracked runtime blobs once so shallow checkouts stay small.
+          git fetch --depth=1 origin main
+          git reset --hard origin/main
+          mkdir -p docs state
+          cp -a "$SNAPSHOT/data.json" docs/data.json
+          git rm -r --cached --sparse --ignore-unmatch state/
+          git add .gitignore docs/data.json
+          if git diff --cached --quiet; then
+            echo "Dashboard JSON already current and runtime blobs are absent from Git."
+            exit 0
+          fi
+          git commit -m "chore: publish dashboard and move runtime state to artifacts"
+          git push origin HEAD:main
       - name: Dispatch next bounded cycle
         if: github.event_name == 'workflow_dispatch' && inputs.chain && fromJSON(inputs.remaining_cycles) > 1
         env:

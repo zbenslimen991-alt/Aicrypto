@@ -146,7 +146,7 @@ def export_dashboard(db_path, output_path, state):
       "open_signals":[_signal_summary(x) for x in opened],
       "closed_signals":[_signal_summary(x,closed=True) for x in closed[:100]],
       # Keep the chart history complete while the detailed table stays compact.
-      "closed_performance":[{"net_return":_safe_float(x.get("net_return")),"closed_ts":x.get("closed_ts")} for x in closed if x.get("net_return") is not None],
+      "closed_performance":[{"net_return":_safe_float(x.get("net_return")),"closed_ts":x.get("closed_ts")} for x in reversed(closed) if x.get("net_return") is not None],
       "news":news_rows[:20],
       "news_overview":news_overview,
       "economic_events":_recent_rows(state.get("economic_events",[])),

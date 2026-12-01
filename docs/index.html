@@ -151,8 +151,8 @@ function table(rows,closed){if(!rows?.length)return'<div class="empty">Aucun sig
 function renderCharts(closedRows){
  const allRows=(closedRows||[]).filter(x=>x.net_return!=null&&Number.isFinite(Number(x.net_return)));
  const rangeLimit=$("performanceRange")?.value||"100";
- const selectedRows=rangeLimit==="all"?allRows:allRows.slice(0,Math.max(1,Number(rangeLimit)||100));
- const rows=selectedRows.slice().reverse();
+ const selectedRows=rangeLimit==="all"?allRows:allRows.slice(-Math.max(1,Number(rangeLimit)||100));
+ const rows=selectedRows;
  const host=$('performanceChart'), donutHost=$('outcomeChart');
  if(!rows.length){host.innerHTML='<div class="empty">Les performances apparaîtront après la clôture de signaux.</div>';donutHost.innerHTML='<div class="empty">Aucun résultat clôturé disponible.</div>';return;}
  let equity=100;const values=[equity];rows.forEach(x=>{equity*=1+Number(x.net_return);values.push(equity);});
