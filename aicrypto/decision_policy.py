@@ -244,8 +244,8 @@ def predict_levels(features, close, atr, policy, regime):
     if level_head:
         try:
             values=np.asarray(_load(level_head["model"]).predict(x)[0],dtype=float)
-            if values.size>=3 and np.isfinite(values[:3]).all():
-                predicted=np.maximum(values[:3],0.0)
+            if values.size>=2 and np.isfinite(values[:2]).all():
+                predicted=np.maximum(values[:2],0.0)
         except Exception:
             predicted=None
     if predicted is None:
@@ -254,7 +254,7 @@ def predict_levels(features, close, atr, policy, regime):
         pullback=atr/close*0.15
         source="atr_fallback"
     else:
-        favorable=float(predicted[0]); adverse=float(predicted[1]); pullback=float(predicted[2])
+        favorable=float(predicted[0]); adverse=float(predicted[1]); pullback=atr/close*0.15
         source="supervised_excursion_model"
     # The pullback target is trained only from the first 12 confirmed 5m bars.
     timing_head=(policy or {}).get("entry_timing")
