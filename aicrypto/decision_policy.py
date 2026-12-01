@@ -3,6 +3,7 @@ import base64
 import pickle
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor, RandomForestRegressor
+from sklearn.metrics import roc_auc_score, brier_score_loss, mean_absolute_error
 
 _CACHE = {}
 
@@ -35,6 +36,115 @@ def _valid_rows(samples, expected_features=None, expected_schema_hash=None):
         widths[len(x)]=widths.get(len(x),0)+1
     expected=int(expected_features) if expected_features is not None else max(widths,key=widths.get)
     return [item for item in rows if len(item[1])==expected]
+
+
+def _walk_forward_validation(rows, min_train=40, min_test=10, gap_ms=4*60*60*1000):
+    """Chronological 60/20/20 validation with a four-hour close-to-next-entry embargo."""
+    ordered=[]
+    for row,x,ret in rows:
+        try:
+            entry=int(row.get("entry_ts") or 0)
+            closed=int(row.get("closed_ts") or 0)
+            if entry>0 and closed>=entry:
+                ordered.append((row,x,ret,entry,closed))
+        except (TypeError,ValueError,OverflowError):
+            continue
+    ordered.sort(key=lambda item:(item[3],str(item[0].get("signal_id",""))))
+    n=len(ordered)
+    result={"status":"insufficient_temporal_data","method":"purged_chronological_60_20_20",
+            "gap_hours":4,"samples":n,"train_samples":0,"tune_samples":0,"test_samples":0,
+            "heads":{}}
+    if n < min_train+min_test+10:
+        return result
+    train_end=max(min_train,int(n*.60))
+    tune_end=max(train_end+5,int(n*.80))
+    tune_end=min(tune_end,n-min_test)
+    train_raw=ordered[:train_end]
+    tune_raw=ordered[train_end:tune_end]
+    test_raw=ordered[tune_end:]
+    if not tune_raw or not test_raw:
+        return result
+    tune_start=min(item[3] for item in tune_raw)
+    train=[item for item in train_raw if item[4] <= tune_start-gap_ms]
+    test_start=min(item[3] for item in test_raw)
+    tune=[item for item in tune_raw if item[4] <= test_start-gap_ms]
+    test=test_raw
+    result.update({"train_samples":len(train),"tune_samples":len(tune),
+                   "test_samples":len(test),"train_to_tune_gap_ms":
+                   tune_start-max((item[4] for item in train),default=0),
+                   "tune_to_test_gap_ms":
+                   test_start-max((item[4] for item in tune),default=0)})
+    if len(train)<min_train or len(tune)<5 or len(test)<min_test:
+        return result
+    X=np.stack([item[1] for item in train])
+    y=np.asarray([item[2] for item in train],dtype=float)
+    Xt=np.stack([item[1] for item in test])
+    yt=np.asarray([item[2] for item in test],dtype=float)
+    metrics={}
+    labels=(y>0).astype(int)
+    test_labels=(yt>0).astype(int)
+    if len(np.unique(labels))==2 and len(np.unique(test_labels))==2:
+        model=HistGradientBoostingClassifier(max_iter=80,learning_rate=.05,
+            max_leaf_nodes=7,l2_regularization=2.0,early_stopping=False,random_state=101)
+        model.fit(X,labels)
+        probs=model.predict_proba(Xt)[:,list(model.classes_).index(1)]
+        auc=float(roc_auc_score(test_labels,probs))
+        brier=float(brier_score_loss(test_labels,probs))
+        baseline=float(brier_score_loss(test_labels,np.full(len(test_labels),labels.mean())))
+        metrics["profitability"]={"auc":auc,"brier":brier,"baseline_brier":baseline,
+            "validated":bool(auc>0.52 and brier<baseline),"samples":len(test)}
+    model=HistGradientBoostingRegressor(max_iter=80,learning_rate=.05,
+        max_leaf_nodes=7,l2_regularization=2.0,early_stopping=False,random_state=103)
+    model.fit(X,y)
+    pred=np.asarray(model.predict(Xt),dtype=float)
+    mae=float(mean_absolute_error(yt,pred))
+    baseline_mae=float(mean_absolute_error(yt,np.full(len(yt),float(np.mean(y)))))
+    metrics["expected_return"]={"mae":mae,"baseline_mae":baseline_mae,
+        "validated":bool(mae<baseline_mae),"samples":len(test)}
+    risk_train=[]; risk_test=[]
+    for item in train:
+        try:
+            v=float(item[0]["max_adverse_pct"])
+            if np.isfinite(v) and v>=0:risk_train.append((item[1],v))
+        except (KeyError,TypeError,ValueError,OverflowError):pass
+    for item in test:
+        try:
+            v=float(item[0]["max_adverse_pct"])
+            if np.isfinite(v) and v>=0:risk_test.append((item[1],v))
+        except (KeyError,TypeError,ValueError,OverflowError):pass
+    if len(risk_train)>=min_train and len(risk_test)>=min_test:
+        rx=np.stack([x for x,_ in risk_train]); ry=np.asarray([v for _,v in risk_train])
+        rtx=np.stack([x for x,_ in risk_test]); rty=np.asarray([v for _,v in risk_test])
+        risk_model=HistGradientBoostingRegressor(max_iter=80,learning_rate=.05,
+            max_leaf_nodes=7,l2_regularization=2.0,early_stopping=False,random_state=107)
+        risk_model.fit(rx,ry)
+        risk_mae=float(mean_absolute_error(rty,risk_model.predict(rtx)))
+        risk_base=float(mean_absolute_error(rty,np.full(len(rty),float(np.median(ry)))))
+        metrics["downside_risk"]={"mae":risk_mae,"baseline_mae":risk_base,
+            "validated":bool(risk_mae<risk_base),"samples":len(risk_test)}
+    timing_train=[]; timing_test=[]
+    for item,target in ((train,timing_train),(test,timing_test)):
+        for row,x,_,_,_ in item:
+            try:
+                v=float(row["best_entry_pullback_pct"])
+                if int(row.get("entry_timing_label_version",0))==1 and int(row.get("entry_timing_observed_bars",0))>=12 and np.isfinite(v) and v>=0:
+                    target.append((x,v))
+            except (KeyError,TypeError,ValueError,OverflowError):pass
+    if len(timing_train)>=min_train and len(timing_test)>=min_test:
+        tx=np.stack([x for x,_ in timing_train]); ty=np.asarray([v for _,v in timing_train])
+        ttx=np.stack([x for x,_ in timing_test]); tty=np.asarray([v for _,v in timing_test])
+        timing_model=RandomForestRegressor(n_estimators=80,max_depth=6,min_samples_leaf=4,random_state=109,n_jobs=1)
+        timing_model.fit(tx,ty)
+        timing_mae=float(mean_absolute_error(tty,timing_model.predict(ttx)))
+        timing_base=float(mean_absolute_error(tty,np.full(len(tty),float(np.median(ty)))))
+        metrics["entry_timing"]={"mae":timing_mae,"baseline_mae":timing_base,
+            "validated":bool(timing_mae<timing_base),"samples":len(timing_test)}
+    result["heads"]=metrics
+    result["validated_heads"]=[name for name,item in metrics.items() if item.get("validated")]
+    result["status"]="validated" if result["validated_heads"] else "no_head_beats_baseline"
+    result["all_heads_validated"]=len(result["validated_heads"])==4
+    return result
+
 
 def train_decision_policy(samples, expected_features=None, expected_schema_hash=None):
     """Fit expected-return strategy heads and excursion/entry-pullback regression."""
@@ -153,7 +263,9 @@ def train_decision_policy(samples, expected_features=None, expected_schema_hash=
     if entry_timing:
         head_status["entry_timing"]={"status":"trained","samples":entry_timing["samples"],
                                      "horizon_minutes":60,"label_version":1}
-    return {"version":3,"input_size":(len(rows[0][1]) if rows else expected_features),
+    walk_forward=_walk_forward_validation(rows)
+    return {"version":4,"walk_forward_validation":walk_forward,
+            "input_size":(len(rows[0][1]) if rows else expected_features),
             "input_samples":len(source_samples),"trained_samples":len(rows),
             "duplicate_samples":duplicate_samples,
             "schema_incompatible_samples":schema_excluded_samples,
