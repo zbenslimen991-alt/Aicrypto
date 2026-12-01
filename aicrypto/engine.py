@@ -129,15 +129,42 @@ def _model_entry_tier(probability, artifact, quality, cfg):
     return "STANDARD" if probability >= threshold else None
 
 def _baseline_entry_tier(probability, cfg):
-    """Use the technical-analysis score until a validated Champion is available."""
-    try:
-        probability = float(probability)
-        threshold = float(cfg.min_signal_score)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if not math.isfinite(probability) or not math.isfinite(threshold):
-        return None
-    return "STANDARD" if probability >= threshold else None
+    """Compatibility shim: technical analysis is never allowed to authorize entries."""
+    return None
+
+
+def _champion_connection_status(artifact, model_connected, expected_schema_hash):
+    """Return an auditable readiness state and a user-facing failure reason."""
+    if not isinstance(artifact, dict) or not artifact:
+        return {"active":False,"status":"missing","reason_code":"no_champion_artifact",
+                "reason":"Aucun modèle Champion approuvé n'est enregistré."}
+    selected=str(artifact.get("selected_model") or "").lower()
+    if selected not in {"gbm","nn","ens"}:
+        return {"active":False,"status":"invalid","reason_code":"invalid_selected_model",
+                "reason":"Le type du modèle Champion est absent ou non pris en charge.",
+                "selected_model":selected or None}
+    try: threshold=float(artifact.get("threshold"))
+    except (TypeError,ValueError,OverflowError): threshold=float("nan")
+    if not math.isfinite(threshold) or not 0.0<=threshold<=1.0:
+        return {"active":False,"status":"invalid","reason_code":"invalid_threshold",
+                "reason":"Le seuil de décision du Champion est invalide.","selected_model":selected}
+    saved_schema=artifact.get("feature_schema_hash")
+    if not saved_schema:
+        return {"active":False,"status":"schema_missing","reason_code":"champion_schema_missing",
+                "reason":"L'empreinte des caractéristiques du Champion est absente.","selected_model":selected}
+    if str(saved_schema)!=str(expected_schema_hash):
+        return {"active":False,"status":"schema_mismatch","reason_code":"champion_schema_mismatch",
+                "reason":"Le schéma des caractéristiques du Champion ne correspond pas au marché actuel.",
+                "selected_model":selected,"saved_schema":saved_schema,"expected_schema":expected_schema_hash}
+    if not model_connected:
+        return {"active":False,"status":"disconnected","reason_code":"champion_weights_not_loaded",
+                "reason":"Les poids ou l'état du Champion n'ont pas pu être chargés.",
+                "selected_model":selected,"feature_schema_hash":saved_schema}
+    return {"active":True,"status":"active","reason_code":None,
+            "reason":"Champion approuvé, schéma compatible et poids chargés.",
+            "selected_model":selected,"threshold":threshold,
+            "feature_schema_hash":saved_schema,
+            "accepted_at":artifact.get("trained_at") or artifact.get("accepted_at")}
 
 
 def _migrate_legacy_champion_schema(artifact, feature_names, feature_schema_hash, feature_schemas):
@@ -352,6 +379,7 @@ def run_cycle(state):
         state["model_weights"]=model.state_dict()
         state["model_weights_feature_schema_hash"]=feature_schema_hash
     state["model_connected"]=bool(model_connected)
+    state["champion_status"]=_champion_connection_status(current_artifact,model_connected,feature_schema_hash)
     closed=[];quality_watchlist=[];pending_signal_candidates=[]
     # Enforce one active signal per asset, regardless of timeframe.
     open_symbols=_open_signal_symbols(state["signals"])
@@ -367,9 +395,23 @@ def run_cycle(state):
             vector=np.concatenate((np.asarray(base_vector,dtype=np.float32),np.asarray(news_features,dtype=np.float32)))
             decision_diagnostics=predict_decision_heads(vector,state.get("decision_policy",{}))
             artifact=state.get("model_artifact", {})
-            champion_ready=bool(model_connected and isinstance(artifact,dict) and artifact)
-            model_probability=(ModelTournament.predict(artifact,vector,model)
-                               if champion_ready else None)
+            champion_ready=bool(state.get("champion_status",{}).get("active"))
+            model_probability=None
+            if champion_ready:
+                try:
+                    model_probability=ModelTournament.predict(artifact,vector,model)
+                    if model_probability is None or not math.isfinite(float(model_probability)):
+                        raise ValueError("Champion prediction is empty or non-finite")
+                    model_probability=float(model_probability)
+                except Exception as exc:
+                    champion_ready=False
+                    model_connected=False
+                    state["model_connected"]=False
+                    state["champion_status"]={"active":False,"status":"prediction_error",
+                        "reason_code":"champion_prediction_failed",
+                        "reason":"Échec de prédiction du Champion : "+str(exc)[:240],
+                        "selected_model":artifact.get("selected_model"),
+                        "feature_schema_hash":artifact.get("feature_schema_hash")}
             key=(symbol,tf)
             quality=signal_quality(candles,cfg.fee_rate,cfg.slippage_rate,ticker=tickers.get(symbol),
                 higher_timeframes=frames,timeframe=tf,
@@ -382,42 +424,36 @@ def run_cycle(state):
             # not independent hard execution gates.
             technical_score=max(0.0,min(1.0,
                 float(quality.get("quality_score",0.0))/100.0 + news_adjustment))
-            decision_probability=(float(model_probability) if model_probability is not None
-                                  else technical_score)
-            decision_source=("validated_champion_model" if champion_ready
-                             else "baseline_technical_analysis")
-            raw_score=decision_probability
+            decision_probability=float(model_probability) if champion_ready else None
+            decision_source="validated_champion_model" if champion_ready else "champion_unavailable_no_entry"
+            raw_score=decision_probability if decision_probability is not None else 0.0
             score=raw_score*(.75+.25*float(quality.get("quality_score",0.0))/100.0)
             ranking_adjustment,ranking_diagnostics=_validated_head_rank_adjustment(
                 decision_diagnostics,state.get("decision_policy",{})
             )
             score=float(np.clip(score*ranking_adjustment,0.0,1.0))
-            entry_tier=(_model_entry_tier(model_probability,artifact,quality,cfg)
-                        if champion_ready else _baseline_entry_tier(technical_score,cfg))
-            model_threshold=(artifact.get("threshold",cfg.min_signal_score)
-                             if champion_ready else cfg.min_signal_score)
+            entry_tier=_model_entry_tier(model_probability,artifact,quality,cfg) if champion_ready else None
+            model_threshold=artifact.get("threshold") if champion_ready else None
             quality_watchlist.append({"symbol":symbol,"timeframe":tf,"raw_score":raw_score,
                                       "score":float(score),"model_probability":model_probability,
                                       "baseline_score":technical_score,
                                       "model_threshold":model_threshold,
                                       "decision":quality.get("decision","unrated"),
                                       "decision_source":decision_source,
-                                      "entry_eligibility":entry_tier or ("BELOW_BASELINE_THRESHOLD" if not champion_ready else "BELOW_CHAMPION_THRESHOLD"),
+                                      "entry_eligibility":entry_tier or ("CHAMPION_UNAVAILABLE" if not champion_ready else "BELOW_CHAMPION_THRESHOLD"),
                                       "decision_explanation":{
                                           "accepted":entry_tier is not None,
-                                          "reason":"champion_probability_meets_threshold" if champion_ready and entry_tier is not None
-                                                   else "below_champion_threshold" if champion_ready
-                                                   else "baseline_score_meets_threshold" if entry_tier is not None
-                                                   else "below_baseline_threshold",
-                                          "probability":model_probability if champion_ready else technical_score,
-                                          "threshold":model_threshold,"source":decision_source
+                                          "reason":"champion_probability_meets_threshold" if champion_ready and entry_tier is not None else "champion_unavailable_no_entry" if not champion_ready else "below_champion_threshold",
+                                          "probability":model_probability if champion_ready else None,
+                                          "threshold":model_threshold,"source":decision_source,
+                                          "champion_status":state.get("champion_status",{})
                                       },
                                       "multi_head_diagnostics":decision_diagnostics,
                                       "validated_head_ranking":ranking_diagnostics,
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
-            if entry_tier is not None:
+            if champion_ready and entry_tier is not None:
                 entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
                 candidate_strategies=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")})
                 trade_plan=_build_model_trade_plan(
@@ -443,12 +479,11 @@ def run_cycle(state):
                         "model_probability":(float(model_probability) if model_probability is not None else None),
                         "baseline_technical_score":float(technical_score),
                         "model_threshold":float(model_threshold),"entry_tier":entry_tier,
-                        "decision_source":decision_source,"quality":quality,
+                        "decision_source":"validated_champion_model","quality":quality,
                         "decision_explanation":{
-                            "accepted":True,
-                            "reason":"champion_probability_meets_threshold" if champion_ready else "baseline_score_meets_threshold",
-                            "probability":model_probability if champion_ready else technical_score,
-                            "threshold":model_threshold,"source":decision_source
+                            "accepted":True,"reason":"champion_probability_meets_threshold",
+                            "probability":model_probability,"threshold":model_threshold,
+                            "source":"validated_champion_model"
                         },
                         "multi_head_diagnostics":decision_diagnostics,
                         "validated_head_ranking":ranking_diagnostics,
@@ -459,8 +494,7 @@ def run_cycle(state):
                     })
     # Freeze the top 50 ranked candidates first. Skip open/duplicate assets afterward;
     # never backfill from rank 51+, whether or not a Champion is active.
-    champion_active=bool(model_connected and isinstance(state.get("model_artifact"),dict)
-                         and state.get("model_artifact"))
+    champion_active=bool(state.get("champion_status",{}).get("active"))
     selected_candidates,selection_budget=_select_pre_champion_candidates(
         pending_signal_candidates,open_symbols,limit=50
     )
@@ -528,7 +562,8 @@ def run_cycle(state):
         state["signals"].append(signal)
         open_symbols.add(symbol)
     state["pre_champion_signal_selection"]={
-        "enabled":True,
+        "enabled":True,"champion_required":True,
+        "champion_active":champion_active,"no_champion_action":"no_new_signals",
         "limit_per_cycle":50,
         "candidates_this_cycle":len(pending_signal_candidates),
         "selected_this_cycle":len(selected_candidates),
@@ -686,8 +721,15 @@ def run_cycle(state):
             "dataset_fingerprint":(training_record.get("data_quality") or {}).get("dataset_fingerprint")
         })
         state["ai_history"]=history[-200:]
+    previous_generations=state.get("mutation_history",[])
+    stagnation=0
+    for generation_row in reversed(previous_generations):
+        if int(generation_row.get("validated",0) or 0)>0: break
+        stagnation+=1
+    evolutionary_parents=state.get("mutation_archive",[])+state.get("mutation_candidates",[])
     raw_candidates=mutate_candidates(registry,cfg.mutation_batch_size,
-        generation=state["stats"].get("cycles",0),parents=state.get("mutation_archive",[]))
+        generation=state["stats"].get("cycles",0),parents=evolutionary_parents,
+        stagnation=stagnation)
     # Genetic candidates must be tested only against the exact feature schema
     # that produced the current registry. Historical incompatible rows remain stored.
     all_mutation_samples=[row for row in state.get("closed_samples",[]) if isinstance(row,dict)]
@@ -728,11 +770,23 @@ def run_cycle(state):
         "pending":sum(1 for item in state["mutation_candidates"] if item.get("status")=="pending_data")
     })
     state["mutation_history"]=state["mutation_history"][-200:]
+    validated_now=sum(1 for item in state["mutation_candidates"] if item.get("status")=="validated_candidate")
+    state["genetic_evolution_status"]={
+        "generation":state["stats"].get("cycles",0)+1,
+        "consecutive_generations_without_promotion":0 if validated_now else stagnation+1,
+        "stagnation_phase":("breakthrough_exploration" if stagnation>=30 else
+            "high_diversity" if stagnation>=20 else "expanded_recombination" if stagnation>=10 else
+            "adaptive_exploration" if stagnation>=5 else "balanced_search"),
+        "search_strategy":"elite_recombination_plus_seeded_diverse_exploration",
+        "promotion_rule":"three_purged_walk_forward_folds; no automatic feature promotion"
+    }
     state["ai_intelligence"]=build_ai_intelligence(
         state.get("closed_samples",[]),registry,state.get("model_training",{}),
         state.get("mutation_candidates",[])
     )
     state["ai_intelligence"]["pre_champion_signal_selection"]=state.get("pre_champion_signal_selection",{})
+    state["ai_intelligence"]["champion_status"]=state.get("champion_status",{})
+    state["ai_intelligence"]["genetic_evolution"]["evolution_status"]=state.get("genetic_evolution_status",{})
     state["ai_intelligence"]["market_correlations"]=market_correlations(market)
     state["ai_intelligence"]["portfolio_risk"]=portfolio_risk_monitor(state.get("signals",[]),state["ai_intelligence"]["market_correlations"])
     state["ai_intelligence"]["market_regime"]=current_regime
@@ -779,5 +833,13 @@ def run_cycle(state):
       "economic_events_24h":len(state.get("economic_events",[])),
       "news_sources_ok":state.get("news_stats",{}).get("successful_sources",0),
       "last_cycle_utc":datetime.now(timezone.utc).isoformat()})
+    final_artifact=state.get("model_artifact") if isinstance(state.get("model_artifact"),dict) else {}
+    state["champion_status"]=_champion_connection_status(
+        final_artifact,bool(state.get("model_connected",False)),feature_schema_hash)
+    state["model_connected"]=bool(state["champion_status"].get("active"))
+    state["ai_intelligence"]["champion_status"]=state["champion_status"]
+    log.info("CHAMPION_STATUS active=%s status=%s reason=%s model=%s",
+        state["champion_status"].get("active"),state["champion_status"].get("status"),
+        state["champion_status"].get("reason_code"),state["champion_status"].get("selected_model"))
     log.info("Cycle stats: %s",state["stats"])
     return state
