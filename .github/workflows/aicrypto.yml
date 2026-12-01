@@ -40,6 +40,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          sparse-checkout: |
+            aicrypto
+            .github
+            docs
+            tests
+          sparse-checkout-cone-mode: true
       - name: Restore latest successful state artifact
         if: github.ref == 'refs/heads/main'
         env:
@@ -58,8 +64,15 @@ jobs:
             fi
           done
           if [ "$RESTORED" -ne 1 ]; then
-            echo "No retained state artifact found; retaining repository bootstrap state."
-            exit 0
+            echo "Trying the preserved recovery artifact from run 46299491905."
+            rm -rf recovery/*
+            if gh run download 46299491905 --name aicrypto-data-46299491905 --dir recovery; then
+              RESTORED=1
+            fi
+          fi
+          if [ "$RESTORED" -ne 1 ]; then
+            echo "No state artifact is available; refusing to start with an empty database." >&2
+            exit 1
           fi
           mkdir -p state docs
           if [ -f recovery/state/runtime.json ]; then
@@ -117,7 +130,7 @@ jobs:
           git reset --hard origin/main
           mkdir -p docs state
           cp -a "$SNAPSHOT/data.json" docs/data.json
-          find state -maxdepth 1 -type f \( -name 'runtime.json' -o -name 'runtime.json.*.part*' -o -name 'aicrypto*.sqlite*' -o -name '*.db*' \) -print0 | xargs -0 -r git rm -f --ignore-unmatch --
+          git rm -r --cached --sparse --ignore-unmatch state/ || true
           git add .gitignore docs/data.json
           if git diff --cached --quiet; then
             echo "Dashboard JSON already current and runtime blobs are absent from Git."
