@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 
-from aicrypto.decision_policy import train_decision_policy, select_strategy, predict_levels
+from aicrypto.decision_policy import train_decision_policy, select_strategy, predict_levels, predict_decision_heads
 from aicrypto.paper import create_signal, update_signal
 
 
@@ -38,6 +38,30 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
         self.assertLess(plan["stop_loss"],100.0)
         self.assertGreater(plan["take_profit"],100.0)
         self.assertLessEqual(plan["entry_zone_low"],100.0)
+
+    def test_multi_head_models_learn_probability_return_risk_and_entry_timing(self):
+        samples=self.make_samples(50)
+        for i,row in enumerate(samples):
+            row["signal_id"]=str(i)
+        policy=train_decision_policy(samples)
+        self.assertEqual(policy["version"],3)
+        self.assertIn("profitability",policy["heads"])
+        self.assertIn("expected_return",policy["heads"])
+        self.assertIn("downside_risk",policy["heads"])
+        result=predict_decision_heads([0.4,0.2,0.6],policy)
+        self.assertIsNotNone(result["profit_probability"])
+        self.assertIsNotNone(result["expected_net_return"])
+        self.assertIsNotNone(result["predicted_adverse_pct"])
+        self.assertIsNotNone(result["predicted_pullback_pct"])
+        self.assertIn("entry_timing",result["available_heads"])
+        self.assertEqual(result["status"],"supervised_diagnostics")
+
+    def test_multi_head_models_wait_for_sufficient_closed_samples(self):
+        policy=train_decision_policy(self.make_samples(10))
+        result=predict_decision_heads([0.4,0.2,0.6],policy)
+        self.assertEqual(policy["heads"],{})
+        self.assertEqual(result["status"],"collecting_closed_signal_history")
+        self.assertIsNone(result["profit_probability"])
 
     def test_duplicate_signal_ids_are_not_trained_twice(self):
         rows=self.make_samples(30)
