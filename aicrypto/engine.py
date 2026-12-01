@@ -371,8 +371,11 @@ def run_cycle(state):
                  current_artifact.get("selected_model"), feature_schema_hash,
                  current_artifact.get("input_size"))
     artifact_schema_matches=current_artifact.get("feature_schema_hash")==feature_schema_hash
-    model_connected=(artifact_schema_matches
-                     and model.load_state_dict(current_artifact.get("nn_state",state.get("model_weights",{}))))
+    champion_checkpoint=current_artifact.get("nn_state")
+    if not champion_checkpoint and state.get("model_weights_feature_schema_hash")==feature_schema_hash:
+        champion_checkpoint=state.get("model_weights")
+    model_connected=bool(artifact_schema_matches and champion_checkpoint
+                         and model.load_state_dict(champion_checkpoint))
     if model_connected:
         # Recover a missing legacy JSON checkpoint from the Champion artifact,
         # but only after its feature-schema fingerprint has been verified.
@@ -671,17 +674,24 @@ def run_cycle(state):
             "attempt_status": "accepted" if report.get("accepted") else "rejected"
         }
         if report.get("accepted"):
-            state["model_artifact"] = artifact
             checkpoint_loaded=bool(artifact.get("nn_state") and model.load_state_dict(artifact["nn_state"]))
             if checkpoint_loaded:
+                # Commit a Champion only after its complete inference checkpoint loads.
+                state["model_artifact"] = artifact
                 state["model_weights"] = model.state_dict()
                 state["model_weights_feature_schema_hash"] = feature_schema_hash
-            state["model_connected"] = checkpoint_loaded
-            state["model_champion"] = {
-                "selected_model": report["selected_model"],
-                "accepted_at": state["model_training"]["trained_at"],
-                "test": report.get("test", {})
-            }
+                state["model_connected"] = True
+                state["model_champion"] = {
+                    "selected_model": report["selected_model"],
+                    "accepted_at": state["model_training"]["trained_at"],
+                    "test": report.get("test", {})
+                }
+            else:
+                report={**report,"accepted":False,"reason":"champion_checkpoint_load_failed",
+                        "reason_detail":"اجتاز المرشح الاختبارات لكن تعذر تحميل أوزانه؛ تم الاحتفاظ بالـ Champion السابق."}
+                state["model_training"].update({"accepted":False,"attempt_status":"rejected",
+                    "reason":report["reason"],"reason_detail":report["reason_detail"]})
+                state["model_connected"]=bool(model_connected)
         elif not state.get("model_artifact") and not model_connected:
             state["model_connected"] = False
         state["model_training_status"] = {
