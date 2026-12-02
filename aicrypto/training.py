@@ -65,39 +65,57 @@ def _metrics(y, p, returns, threshold):
         "win_rate": float((selected > 0).mean()) if len(selected) else None,
     }
 
+def _calibration_ece(labels, probabilities):
+    labels=np.asarray(labels,dtype=int);probabilities=np.asarray(probabilities,dtype=float)
+    if not len(labels):return None
+    error=0.0;edges=np.linspace(0.0,1.0,11)
+    for i in range(10):
+        mask=(probabilities>=edges[i]) & (probabilities<edges[i+1] if i<9 else probabilities<=1.0)
+        if np.any(mask):error+=float(mask.mean())*abs(float(probabilities[mask].mean())-float(labels[mask].mean()))
+    return float(error)
+
+
 def _platt_calibrate(raw_calibration, labels, raw_evaluation, raw_test):
-    """Fit calibration on the first tune slice; evaluate thresholds on a separate tune slice."""
-    raw_calibration = np.asarray(raw_calibration, dtype=float).reshape(-1, 1)
-    labels = np.asarray(labels, dtype=int)
-    raw_evaluation = np.asarray(raw_evaluation, dtype=float)
-    raw_test = np.asarray(raw_test, dtype=float)
-    if len(labels) < 20 or len(np.unique(labels)) < 2:
-        return raw_evaluation, raw_test, {"method": "identity", "status": "insufficient_calibration_data"}
-    calibrator = LogisticRegression(C=1.0, solver="lbfgs", random_state=17)
-    calibrator.fit(raw_calibration, labels)
-    coefficient = float(calibrator.coef_[0][0])
-    intercept = float(calibrator.intercept_[0])
-    # A negative Platt slope reverses the model ranking. That is not a
-    # meaningful probability calibration for this gate; keep the model's
-    # original scores rather than collapsing every score near zero.
-    if not np.isfinite(coefficient) or not np.isfinite(intercept) or coefficient <= 0.0:
-        return raw_evaluation, raw_test, {
-            "method": "identity",
-            "status": "non_monotonic_calibration_fallback",
-            "rejected_method": "platt_logistic",
-            "coefficient": coefficient if np.isfinite(coefficient) else None,
-            "intercept": intercept if np.isfinite(intercept) else None,
-            "calibration_samples": int(len(labels))
-        }
-    evaluation = calibrator.predict_proba(raw_evaluation.reshape(-1, 1))[:, 1]
-    test = calibrator.predict_proba(raw_test.reshape(-1, 1))[:, 1]
-    return evaluation, test, {
-        "method": "platt_logistic",
-        "status": "fitted",
-        "coefficient": coefficient,
-        "intercept": intercept,
-        "calibration_samples": int(len(labels))
-    }
+    """Adopt Platt scaling only when leave-one-out validation improves reliability."""
+    raw_calibration=np.asarray(raw_calibration,dtype=float).reshape(-1)
+    labels=np.asarray(labels,dtype=int);raw_evaluation=np.asarray(raw_evaluation,dtype=float);raw_test=np.asarray(raw_test,dtype=float)
+    identity={"method":"identity","status":"insufficient_calibration_data","calibration_samples":int(len(labels))}
+    if len(labels)<20 or len(np.unique(labels))<2:return raw_evaluation,raw_test,identity
+    full=LogisticRegression(C=0.25,solver="lbfgs",random_state=17,max_iter=500)
+    full.fit(raw_calibration.reshape(-1,1),labels)
+    coefficient=float(full.coef_[0][0]);intercept=float(full.intercept_[0])
+    if not np.isfinite(coefficient) or not np.isfinite(intercept) or coefficient<=0.0:
+        return raw_evaluation,raw_test,{**identity,"status":"non_monotonic_calibration_fallback",
+            "rejected_method":"platt_logistic","coefficient":coefficient if np.isfinite(coefficient) else None,
+            "intercept":intercept if np.isfinite(intercept) else None}
+    cv_predictions=[];cv_labels=[]
+    try:
+        for i in range(len(labels)):
+            keep=np.ones(len(labels),dtype=bool);keep[i]=False
+            if len(np.unique(labels[keep]))<2:raise ValueError("single_class_calibration_fold")
+            fold=LogisticRegression(C=0.25,solver="lbfgs",random_state=17,max_iter=500)
+            fold.fit(raw_calibration[keep].reshape(-1,1),labels[keep])
+            slope=float(fold.coef_[0][0])
+            if not np.isfinite(slope) or slope<=0.0:raise ValueError("non_monotonic_calibration_fold")
+            cv_predictions.append(float(fold.predict_proba(raw_calibration[i:i+1].reshape(-1,1))[0,1]))
+            cv_labels.append(int(labels[i]))
+    except (ValueError,FloatingPointError):
+        return raw_evaluation,raw_test,{**identity,"status":"identity_cross_validation_unstable",
+            "rejected_method":"platt_logistic","coefficient":coefficient,"intercept":intercept}
+    cv_predictions=np.asarray(cv_predictions,dtype=float);cv_labels=np.asarray(cv_labels,dtype=int)
+    raw_brier=float(brier_score_loss(cv_labels,np.clip(raw_calibration,1e-6,1-1e-6)))
+    calibrated_brier=float(brier_score_loss(cv_labels,np.clip(cv_predictions,1e-6,1-1e-6)))
+    raw_ece=_calibration_ece(cv_labels,raw_calibration);calibrated_ece=_calibration_ece(cv_labels,cv_predictions)
+    if (not np.isfinite(calibrated_brier) or calibrated_brier>=raw_brier-1e-5
+            or calibrated_ece>raw_ece+0.025):
+        return raw_evaluation,raw_test,{**identity,"status":"identity_no_out_of_fold_improvement",
+            "rejected_method":"platt_logistic","coefficient":coefficient,"intercept":intercept,
+            "validation_method":"leave_one_out","raw_brier":raw_brier,"calibrated_brier":calibrated_brier,
+            "raw_ece":raw_ece,"calibrated_ece":calibrated_ece}
+    return full.predict_proba(raw_evaluation.reshape(-1,1))[:,1],full.predict_proba(raw_test.reshape(-1,1))[:,1],{
+        "method":"platt_logistic","status":"fitted","coefficient":coefficient,"intercept":intercept,
+        "calibration_samples":int(len(labels)),"validation_method":"leave_one_out",
+        "raw_brier":raw_brier,"calibrated_brier":calibrated_brier,"raw_ece":raw_ece,"calibrated_ece":calibrated_ece}
 
 
 def _apply_calibration(probability, calibration):
@@ -214,6 +232,26 @@ def _split_calibration_selection(tune_rows, min_calibration=20, min_selection=5,
         "selection_start": min((row[3] for row in selection), default=None),
         "selection_end_close": max((row[4] for row in selection), default=None)
     }
+
+
+def _split_forward_test(test_rows, gap_ms=TEMPORAL_GAP_MS, min_each=10):
+    """Reserve a later disjoint holdout, excluded from model selection and acceptance."""
+    rows=list(test_rows or [])
+    if len(rows)<2*int(min_each):
+        return rows,[],{"status":"insufficient_test_rows","acceptance_samples":len(rows),"forward_samples":0,"used_for_acceptance":False}
+    choices=[]
+    for split in range(int(min_each),len(rows)-int(min_each)+1):
+        forward=rows[split:];start=min(row[3] for row in forward)
+        acceptance=[row for row in rows[:split] if row[4]<=start-int(gap_ms)]
+        if len(acceptance)>=int(min_each):
+            choices.append((min(len(acceptance),len(forward)),-abs(len(acceptance)-len(forward)),acceptance,forward,split))
+    if not choices:
+        return rows,[],{"status":"insufficient_after_embargo","acceptance_samples":len(rows),"forward_samples":0,"used_for_acceptance":False}
+    _,_,acceptance,forward,split=max(choices,key=lambda x:(x[0],x[1]))
+    gap=min(row[3] for row in forward)-max(row[4] for row in acceptance)
+    return acceptance,forward,{"status":"available","acceptance_samples":len(acceptance),"forward_samples":len(forward),
+        "purged_between_cohorts":split-len(acceptance),"embargo_ms":int(gap),"required_embargo_ms":int(gap_ms),
+        "used_for_acceptance":False,"chronological":True}
 
 
 class ModelTournament:
@@ -445,10 +483,14 @@ class ModelTournament:
                     "reason_detail": detail,
                     "samples": n, "data_quality": data_quality,
                     "model_config": model_config}, previous or {}
-        Xtr = np.stack([x[0] for x in train]); ytr = np.asarray([x[1] for x in train])
-        Xtu = np.stack([x[0] for x in tune]); ytu = np.asarray([x[1] for x in tune])
-        Xte = np.stack([x[0] for x in test]); yte = np.asarray([x[1] for x in test])
-        rtu = np.asarray([x[2] for x in tune]); rte = np.asarray([x[2] for x in test])
+        test_gate,forward_rows,forward_split_report=_split_forward_test(test,gap_ms=TEMPORAL_GAP_MS,min_each=10)
+        Xtr=np.stack([x[0] for x in train]);ytr=np.asarray([x[1] for x in train])
+        Xtu=np.stack([x[0] for x in tune]);ytu=np.asarray([x[1] for x in tune])
+        Xte=np.stack([x[0] for x in test_gate]);yte=np.asarray([x[1] for x in test_gate])
+        rte=np.asarray([x[2] for x in test_gate])
+        Xforward=np.stack([x[0] for x in forward_rows]) if forward_rows else np.empty((0,self.input_size))
+        yforward=np.asarray([x[1] for x in forward_rows],dtype=int)
+        rforward=np.asarray([x[2] for x in forward_rows],dtype=float)
 
         gbm = HistGradientBoostingClassifier(
             max_iter=120, learning_rate=.06, max_leaf_nodes=15,
@@ -459,6 +501,7 @@ class ModelTournament:
         gbm.fit(Xtr, ytr)
         pg_tu = gbm.predict_proba(Xtu)[:, 1]
         pg_te = gbm.predict_proba(Xte)[:, 1]
+        pg_forward=gbm.predict_proba(Xforward)[:,1] if len(Xforward) else np.asarray([],dtype=float)
 
         nn = DeepSignalModel(self.input_size, self.layers, self.width,
                              learning_rate=self.learning_rate)
@@ -466,25 +509,30 @@ class ModelTournament:
                                  for x, y, _, _, _ in train], epochs=2)
         pn_tu = np.asarray([nn.predict(x) for x in Xtu])
         pn_te = np.asarray([nn.predict(x) for x in Xte])
+        pn_forward=np.asarray([nn.predict(x) for x in Xforward]) if len(Xforward) else np.asarray([],dtype=float)
 
         candidates = {"gbm": (pg_tu, pg_te), "nn": (pn_tu, pn_te)}
         calibration_y=np.asarray([r[1] for r in calibration],dtype=int)
         selection_y=np.asarray([r[1] for r in selection],dtype=int)
         selection_returns=np.asarray([r[2] for r in selection],dtype=float)
-        best_name, best_threshold, best_score = None, .5, -float("inf")
+        best_name, best_threshold, best_score = None, .5, None
         best_tune_metrics = None
         best_ensemble_weight = 0.0
         best_calibration = {"method": "identity", "status": "insufficient_calibration_data"}
-        best_test_prediction = None
-        candidate_diagnostics = []
-
-        def evaluate_candidate(raw_tune, raw_test):
-            calibrated_tune,calibrated_test,calibration_report=_platt_calibrate(raw_tune[calibration_indices],calibration_y,raw_tune[len(calibration_raw):],raw_test)
-            threshold_report = _threshold_diagnostics(selection_y, calibrated_tune, selection_returns)
+        best_test_prediction=None;best_forward_prediction=None;candidate_diagnostics=[]
+        def evaluate_candidate(raw_tune,raw_test):
+            calibrated_tune,calibrated_test,calibration_report=_platt_calibrate(
+                raw_tune[calibration_indices],calibration_y,raw_tune[len(calibration_raw):],raw_test)
+            threshold_report=_threshold_diagnostics(selection_y,calibrated_tune,selection_returns)
             threshold=_best_threshold(selection_y,calibrated_tune,selection_returns)
             if threshold is None:return None,None,calibrated_test,calibration_report,threshold_report
-            metrics=_metrics(selection_y,calibrated_tune,selection_returns,threshold)
-            return threshold,metrics,calibrated_test,calibration_report,threshold_report
+            return threshold,_metrics(selection_y,calibrated_tune,selection_returns,threshold),calibrated_test,calibration_report,threshold_report
+        def candidate_rank(metrics):
+            # Net return and PF remain primary; AUC is a tie-breaker, not a return sacrifice.
+            return (float(metrics["average_return"] if metrics["average_return"] is not None else -1e9),
+                    float(metrics["profit_factor"] or 0.0),
+                    float(metrics["auc"] if metrics["auc"] is not None else -1.0),
+                    -float(metrics["brier"] if metrics["brier"] is not None else 1e9))
 
         for name, (raw_tune, raw_test) in candidates.items():
             threshold, metrics, calibrated_test, calibration, threshold_report = evaluate_candidate(raw_tune, raw_test)
@@ -493,12 +541,13 @@ class ModelTournament:
                                           "selected_threshold": threshold,
                                           "selected_metrics": metrics})
             if metrics is None: continue
-            score = metrics["average_return"] if metrics["average_return"] is not None else -1.0
-            if metrics["trades"] >= 5 and score > best_score:
-                best_name, best_threshold, best_score = name, threshold, score
-                best_tune_metrics, best_calibration = metrics, calibration
-                best_test_prediction = calibrated_test
-                best_ensemble_weight = 1.0 if name == "gbm" else 0.0
+            score=candidate_rank(metrics)
+            if metrics["trades"]>=5 and (best_score is None or score>best_score):
+                best_name,best_threshold,best_score=name,threshold,score
+                best_tune_metrics,best_calibration=metrics,calibration
+                best_test_prediction=calibrated_test
+                best_forward_prediction=_apply_calibration(pg_forward if name=="gbm" else pn_forward,calibration)
+                best_ensemble_weight=1.0 if name=="gbm" else 0.0
 
         # Blend weights are also selected on the second, non-calibration tune slice.
         for weight in (0.25, 0.50, 0.75):
@@ -511,12 +560,13 @@ class ModelTournament:
                                           "selected_threshold": threshold,
                                           "selected_metrics": metrics})
             if metrics is None: continue
-            score = metrics["average_return"] if metrics["average_return"] is not None else -1.0
-            if metrics["trades"] >= 5 and score > best_score:
-                best_name, best_threshold, best_score = "ens", threshold, score
-                best_tune_metrics, best_calibration = metrics, calibration
-                best_test_prediction = calibrated_test
-                best_ensemble_weight = weight
+            score=candidate_rank(metrics)
+            if metrics["trades"]>=5 and (best_score is None or score>best_score):
+                best_name,best_threshold,best_score="ens",threshold,score
+                best_tune_metrics,best_calibration=metrics,calibration
+                best_test_prediction=calibrated_test
+                best_forward_prediction=_apply_calibration(weight*pg_forward+(1-weight)*pn_forward,calibration)
+                best_ensemble_weight=weight
 
         if best_name is None or best_test_prediction is None:
             eligible = [{"model": row["model"], "gbm_weight": row.get("gbm_weight"),
@@ -547,7 +597,16 @@ class ModelTournament:
                     "reason_detail":detail,"candidate_diagnostics":candidate_diagnostics,
                     "samples":n,"data_quality":data_quality,"model_config":model_config},previous or {}
         test_pred=np.asarray(best_test_prediction,dtype=float)
-        test_metrics = _metrics(yte, test_pred, rte, best_threshold)
+        test_metrics=_metrics(yte,test_pred,rte,best_threshold)
+        if len(forward_rows) and best_forward_prediction is not None:
+            forward_test_metrics=_metrics(yforward,np.asarray(best_forward_prediction,dtype=float),rforward,best_threshold)
+            forward_test_metrics.update({"status":"evaluated","used_for_acceptance":False,
+                "used_for_threshold_selection":False,"model":best_name})
+        else:
+            forward_test_metrics={"status":forward_split_report.get("status","unavailable"),
+                "used_for_acceptance":False,"used_for_threshold_selection":False,"trades":0,
+                "average_return":None,"profit_factor":0.0,"auc":None,"brier":None,
+                "expected_calibration_error":None}
 
         # Post-hoc permutation explanation on the untouched test partition.
         # It is diagnostic only and never feeds back into model/threshold selection.
@@ -624,9 +683,24 @@ class ModelTournament:
             rejection_reasons.append({"code":"incumbent_not_evaluable","message":"تعذر تقييم Champion الحالي على نفس نافذة Test؛ لذلك لم يُسمح باستبداله."})
         elif has_incumbent and not champion_improved:
             rejection_reasons.append({"code":"candidate_not_better_than_champion","message":"المرشح لم يتفوق على Champion الحالي. ترتيب المرشح: "+str(candidate_rank)+"؛ الحالي: "+str(previous_rank)})
+        forward_comparison={"available":False,"evaluation":"separate_later_holdout_not_used_for_acceptance"}
+        if len(forward_rows):
+            try:
+                if incumbent.get("selected_model") and incumbent.get("threshold") is not None:
+                    old_forward=np.asarray([ModelTournament.predict(incumbent,row,old_nn) for row in Xforward],dtype=float)
+                    old_metrics=_metrics(yforward,old_forward,rforward,float(incumbent["threshold"]))
+                    forward_comparison={"available":True,"evaluation":"same_independent_forward_window",
+                        "candidate":forward_test_metrics,"champion":old_metrics,
+                        "candidate_better_net_return":(forward_test_metrics.get("average_return") is not None
+                            and old_metrics.get("average_return") is not None
+                            and forward_test_metrics["average_return"]>old_metrics["average_return"])}
+            except Exception as exc:forward_comparison={"available":False,"evaluation":"same_independent_forward_window","reason":str(exc)[:240]}
         report = {
             "samples": n, "data_quality": data_quality, "train_samples": len(train), "tune_samples": len(tune),
-            "test_samples": len(test), "auc": aucs, "gate_auc": gate_auc,
+            "test_samples": len(test), "acceptance_test_samples":len(test_gate),
+            "forward_test_samples":len(forward_rows),"forward_test_split":forward_split_report,
+            "forward_test":forward_test_metrics,"forward_test_comparison":forward_comparison,
+            "auc": aucs, "gate_auc": gate_auc,
             "selected_model": best_name, "ensemble_gbm_weight": best_ensemble_weight,
             "tune": best_tune_metrics, "test": test_metrics,
             "calibration": {**best_calibration, "selection_samples": int(len(selection_y))},
