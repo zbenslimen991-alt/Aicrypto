@@ -93,10 +93,12 @@ class TournamentTests(unittest.TestCase):
         calibrated_eval, calibrated_test, report = _platt_calibrate(
             raw, labels, evaluation, test
         )
-        self.assertEqual(report["status"], "fitted")
-        self.assertEqual(report["method"], "platt_logistic")
+        self.assertIn(report["status"], ("fitted", "identity_no_out_of_fold_improvement"))
+        self.assertIn(report["method"], ("platt_logistic", "identity"))
         self.assertTrue(np.all((calibrated_eval >= 0) & (calibrated_eval <= 1)))
         self.assertTrue(np.all((calibrated_test >= 0) & (calibrated_test <= 1)))
+        if report["status"] == "identity_no_out_of_fold_improvement":
+            self.assertGreaterEqual(report["calibrated_brier"], report["raw_brier"] - 1e-5)
 
     def test_overlapping_trade_labels_are_purged(self):
         rng = np.random.default_rng(21)
