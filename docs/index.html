@@ -264,6 +264,12 @@ const champion=h.champion||{}, championTest=champion.test||{};
     ['Forward Test · statut',safe((tr.forward_test||{}).status||'pending')],
     ['Seuil de décision',num(test.threshold)],
     ['Brier Test',num(test.brier)],
+    ['Calibration',safe((tr.calibration||{}).method||'identity')+' · '+safe((tr.calibration||{}).status||'pending')],
+    ['Brier calibration CV',num((tr.calibration||{}).raw_brier)+' → '+num((tr.calibration||{}).calibrated_brier)],
+    ['ECE calibration CV',num((tr.calibration||{}).raw_ece)+' → '+num((tr.calibration||{}).calibrated_ece)],
+    ['Forward · candidat vs Champion',((tr.forward_test_comparison||{}).available
+      ? pctTraining((((tr.forward_test_comparison||{}).candidate||{}).average_return))- ' / '+pctTraining((((tr.forward_test_comparison||{}).champion||{}).average_return))
+      : 'Comparaison en attente')],
     ['Trades Test',safe(test.trades??0)],
     ['Rendement moyen Test',pctTraining(test.average_return)],
     ['Profit Factor Test',num(test.profit_factor)],
