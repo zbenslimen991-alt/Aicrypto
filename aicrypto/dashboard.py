@@ -2,7 +2,7 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from .database import get_dashboard_snapshot
+from .database import get_dashboard_snapshot, MAX_DB_SIZE_BYTES
 
 
 def _safe_float(value, default=0.0):
@@ -48,7 +48,7 @@ def _compact_public(value, array_limit=30, string_limit=500, depth=0, max_depth=
         return result
     if isinstance(value,(list,tuple)):
         rows=list(value)
-        limit=None if key_hint in ("closed_signals","closed_performance","symbols","strategies","timeframes","regimes") else 20 if key_hint=="news" else array_limit
+        limit=None if key_hint in ("open_signals","closed_signals","closed_performance","symbols","strategies","timeframes","regimes") else 20 if key_hint=="news" else array_limit
         if limit is not None and len(rows)>limit:
             rows=rows[-limit:] if key_hint in ("history","mutation_history","patterns","mutation_archive") else rows[:limit]
         return [_compact_public(x,array_limit,string_limit,depth+1,max_depth) for x in rows]
@@ -59,9 +59,9 @@ def _compact_public(value, array_limit=30, string_limit=500, depth=0, max_depth=
 
 def _signal_summary(row, closed=False):
     """Keep only fields rendered by the public signal tables; never publish feature vectors."""
-    common=("id","symbol","timeframe","entry","tp","sl","decision_probability","model_probability","model_threshold","decision_source","decision_explanation","multi_head_diagnostics","validated_head_ranking")
+    common=("id","symbol","timeframe","entry","tp","sl","decision_probability","model_probability","model_threshold","decision_source","model_id","model_version","champion_accepted_at","decision_explanation","multi_head_diagnostics","validated_head_ranking")
     closed_fields=("exit_price","gross_return","net_return","fee_cost_pct",
-                   "execution_cost_pct","total_cost_pct","closed_ts","exit_reason")
+                   "execution_cost_pct","total_cost_pct","created_ts","closed_ts","exit_reason")
     open_fields=("strategy_selected","entry_zone_low","entry_zone_high","plan_source",
                  "strategy_selection_source","score","created_ts","tp_min_net_pct",
                  "tp_net_target_pct","trailing_progress_net_pct","trailing_progress_ratio",
@@ -102,6 +102,43 @@ def export_dashboard(db_path, output_path, state):
     patterns=state.get("patterns",[])
     stats=state.get("stats",{})
     samples=snapshot["samples"]
+    champion_meta=state.get("model_champion") or {};champion_artifact=state.get("model_artifact") or {}
+    champion_accepted_at=champion_meta.get("accepted_at") or champion_artifact.get("accepted_at") or champion_artifact.get("trained_at")
+    champion_model_id=champion_meta.get("model_id") or champion_artifact.get("model_id")
+    def _timestamp_ms(value):
+        try:
+            if isinstance(value,(int,float)):return int(value if value>10**12 else value*1000)
+            return int(datetime.fromisoformat(str(value).replace("Z","+00:00")).timestamp()*1000)
+        except (TypeError,ValueError,OverflowError):return None
+    accepted_ms=_timestamp_ms(champion_accepted_at);champion_closed=[]
+    for row in closed:
+        if row.get("decision_source")!="validated_champion_model":continue
+        row_id=row.get("model_id")
+        if champion_model_id and row_id:
+            if row_id==champion_model_id:champion_closed.append(row)
+        elif accepted_ms is not None and int(row.get("created_ts") or 0)>=accepted_ms:
+            champion_closed.append(row)
+    champion_returns=[]
+    for row in champion_closed:
+        try:
+            value=float(row.get("net_return"))
+            if value==value and abs(value)!=float("inf"):champion_returns.append(value)
+        except (TypeError,ValueError,OverflowError):continue
+    champion_wins=sum(1 for value in champion_returns if value>0);champion_losses=sum(1 for value in champion_returns if value<0)
+    gains=sum(value for value in champion_returns if value>0);losses=-sum(value for value in champion_returns if value<0)
+    compounded=1.0
+    for value in champion_returns:compounded*=1.0+value
+    champion_performance={"model_id":champion_model_id,
+        "model_version":champion_meta.get("model_version") or champion_meta.get("selected_model") or champion_artifact.get("selected_model"),
+        "accepted_at":champion_accepted_at,
+        "cohort_basis":"model_id" if champion_model_id else ("created_ts_after_acceptance" if accepted_ms is not None else "decision_source_legacy"),
+        "closed_signals":len(champion_returns),
+        "open_signals":sum(1 for row in opened if row.get("model_id")==champion_model_id) if champion_model_id else 0,
+        "wins":champion_wins,"losses":champion_losses,
+        "win_rate":champion_wins/len(champion_returns) if champion_returns else None,
+        "average_return":sum(champion_returns)/len(champion_returns) if champion_returns else None,
+        "sum_net_return":sum(champion_returns),"compounded_return":compounded-1.0 if champion_returns else None,
+        "profit_factor":gains/losses if losses else (999.0 if gains else 0.0)}
     news_rows=_recent_rows(state.get("news",[]))
     news_positive=sum(1 for x in news_rows if x.get("sentiment")=="positive")
     news_negative=sum(1 for x in news_rows if x.get("sentiment")=="negative")
@@ -147,6 +184,7 @@ def export_dashboard(db_path, output_path, state):
       "closed_signals":[_signal_summary(x,closed=True) for x in closed[:100]],
       # Keep the chart history complete while the detailed table stays compact.
       "closed_performance":[{"net_return":_safe_float(x.get("net_return")),"closed_ts":x.get("closed_ts")} for x in reversed(closed) if x.get("net_return") is not None],
+      "champion_performance":champion_performance,
       "news":news_rows[:20],
       "news_overview":news_overview,
       "economic_events":_recent_rows(state.get("economic_events",[])),
@@ -204,8 +242,11 @@ def export_dashboard(db_path, output_path, state):
         {"title":"Évaluation statistique des nouveaux motifs","status":"En attente de labels de stratégie fiables"},
         {"title":"Historique de performance par stratégie et timeframe","status":"Attribution de stratégie à intégrer avant classement"}
       ]),
-      "database":{"engine":"SQLite","shards":snapshot["shards"],"max_shard_mb":90,
+      "database":{"engine":"SQLite","shards":snapshot["shards"],
+                  "max_shard_bytes":MAX_DB_SIZE_BYTES,"max_shard_mb":round(MAX_DB_SIZE_BYTES/(1024*1024),2),
                   "health":state.get("stats",{}).get("database_health",{}),
+                  "total_size_bytes":state.get("stats",{}).get("database_health",{}).get("total_size_bytes"),
+                  "max_shard_size_bytes":state.get("stats",{}).get("database_health",{}).get("max_shard_size_bytes"),
                   "events":snapshot["events"],"learning_samples":samples,"public_endpoint":"data.json"}
     }
     # The HTML shell is small; this JSON snapshot is the actual page-load payload.
