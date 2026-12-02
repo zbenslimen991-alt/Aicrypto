@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 
-from aicrypto.training import ModelTournament, _platt_calibrate, _split_calibration_selection, _threshold_diagnostics
+from aicrypto.training import ModelTournament, _platt_calibrate, _split_calibration_selection, _split_forward_test, _threshold_diagnostics
 
 
 class TournamentTests(unittest.TestCase):
@@ -42,11 +42,26 @@ class TournamentTests(unittest.TestCase):
         self.assertIn("explainability", report)
         self.assertIn("calibration", report)
         self.assertIn("expected_calibration_error", report["test"])
+        self.assertIn("forward_test", report)
+        self.assertFalse(report["forward_test"].get("used_for_acceptance", True))
+        self.assertFalse(report["forward_test_split"]["used_for_acceptance"])
         self.assertIn("invalid_samples_by_reason", report["data_quality"])
         self.assertIsInstance(report["accepted"], bool)
         if not report["accepted"]:
             self.assertEqual(artifact, {})
 
+
+    def test_forward_test_is_disjoint_and_has_four_hour_embargo(self):
+        rows=[]
+        for i in range(80):
+            entry=(i+1)*3_600_000
+            rows.append(([float(i)],i%2,.01 if i%2 else -.01,entry,entry+60_000))
+        acceptance,forward,report=_split_forward_test(rows,gap_ms=4*60*60*1000,min_each=10)
+        self.assertGreaterEqual(len(acceptance),10)
+        self.assertGreaterEqual(len(forward),10)
+        self.assertLess(max(row[3] for row in acceptance),min(row[3] for row in forward))
+        self.assertGreaterEqual(min(row[3] for row in forward)-max(row[4] for row in acceptance),4*60*60*1000)
+        self.assertFalse(report["used_for_acceptance"])
 
     def test_missing_gbm_checkpoint_fails_closed_instead_of_falling_back_to_nn(self):
         class DummyNN:
