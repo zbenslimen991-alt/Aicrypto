@@ -88,13 +88,13 @@ class DashboardTests(unittest.TestCase):
             for i in range(45):
                 signals.append({"id":f"open-{i}","symbol":f"COIN{i}-USDT","timeframe":"5m",
                     "created_ts":1_800_000_000_000+i,"last_processed_ts":1_800_000_000_000+i,
-                    "entry":100.0,"tp":104.0,"sl":98.0,"initial_sl":98.0,"status":"OPEN",
+                    "entry":100.0,"tp":104.0,"sl":98.0,"initial_sl":98.0,"score":0.8,"status":"OPEN",
                     "score":0.8,"features":[0.1],"decision_source":"validated_champion_model",
                     "model_id":"champ-123","model_version":"ens","champion_accepted_at":"2026-01-01T00:00:00+00:00"})
             for i,ret in enumerate((0.02,-0.01,0.03)):
                 signals.append({"id":f"closed-{i}","symbol":"BTC-USDT","timeframe":"5m",
                     "created_ts":1_800_000_000_000+i,"last_processed_ts":1_800_000_000_100,
-                    "entry":100.0,"tp":104.0,"sl":98.0,"initial_sl":98.0,"status":"CLOSED",
+                    "entry":100.0,"tp":104.0,"sl":98.0,"initial_sl":98.0,"score":0.8,"status":"CLOSED",
                     "closed_ts":1_800_000_000_100+i,"exit_price":101.0,"exit_reason":"TEST",
                     "net_return":ret,"label":1 if ret>0 else 0,"features":[0.1],
                     "decision_source":"validated_champion_model","model_id":"champ-123","model_version":"ens"})
