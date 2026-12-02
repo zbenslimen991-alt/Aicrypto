@@ -199,9 +199,10 @@ def _champion_connection_status(artifact, model_connected, expected_schema_hash)
                 "selected_model":selected,"feature_schema_hash":saved_schema}
     return {"active":True,"status":"active","reason_code":None,
             "reason":"Champion approuvé, schéma compatible et poids chargés.",
-            "selected_model":selected,"threshold":threshold,
-            "feature_schema_hash":saved_schema,
-            "accepted_at":artifact.get("trained_at") or artifact.get("accepted_at")}
+            "selected_model":selected,"model_id":artifact.get("model_id"),
+            "model_version":artifact.get("model_version") or selected,
+            "threshold":threshold,"feature_schema_hash":saved_schema,
+            "accepted_at":artifact.get("accepted_at") or artifact.get("trained_at")}
 
 
 def _migrate_legacy_champion_schema(artifact, feature_names, feature_schema_hash, feature_schemas):
@@ -447,6 +448,139 @@ def run_cycle(state):
         state["champion_status"]={**state["champion_status"],"status":"inference_artifact_missing",
             "reason_code":"champion_inference_artifact_invalid",
             "reason":"Les poids NN sont chargés, mais le composant GBM/ensemble est absent ou invalide : "+inference_error}
+    # Close existing paper signals before model selection so their outcomes
+    # can enter this cycle's training set. New signals are created only afterwards.
+    closed=_advance_signals_on_5m(state["signals"],market,cfg)
+    state.setdefault("closed_samples",[]).extend(closed)
+
+    # Run a chronological model tournament after new closed signals arrive.
+    # The newest 20% remains untouched until the final test report is produced.
+    prior_training=state.get("model_training") or {}
+    prior_quality=prior_training.get("data_quality") or {}
+    needs_training_report_refresh=(
+        not prior_training
+        or "invalid_samples_by_reason" not in prior_quality
+        or not prior_quality.get("dataset_fingerprint")
+    )
+    if not model_connected and current_artifact and prior_training.get("feature_schema_hash") != feature_schema_hash:
+        # A champion trained with a different feature order must never score live
+        # candles. Trigger one replacement attempt for the new schema.
+        prior_training={**prior_training,"first_champion_attempted":False}
+    # Train once on first initialization, then only after each 10 newly closed signals.
+    # A rejected candidate never replaces the current Champion; it is retried after
+    # the next batch of 10 closed signals.
+    closed_samples_seen = len(state.get("closed_samples", []))
+    last_training_closed_count = int(prior_training.get(
+        "closed_samples_seen", prior_training.get("samples", 0)) or 0)
+    training_schedule = _training_schedule(
+        prior_training, closed_samples_seen,
+        has_champion=bool(state.get("model_artifact") and model_connected),
+        needs_report_refresh=needs_training_report_refresh
+    )
+    state["model_training_status"] = {
+        **training_schedule,
+        "last_attempt_at": prior_training.get("trained_at"),
+        "last_reason": prior_training.get("reason"),
+        "last_reason_detail": prior_training.get("reason_detail")
+    }
+    if training_schedule["training_due"]:
+        log.info(
+            "MODEL_TRAINING_START status=%s reason=%s closed=%s previous=%s new_closed=%s",
+            training_schedule["status"], training_schedule["reason"],
+            closed_samples_seen, training_schedule["last_training_closed_count"],
+            training_schedule["new_closed_since_last_training"]
+        )
+        tournament = ModelTournament(
+            len(registry) + len(news_features), layers=cfg.model_layers,
+            width=cfg.model_width, learning_rate=cfg.learning_rate,
+            feature_names=feature_names
+        )
+        try:
+            previous_artifact=(current_artifact if artifact_schema_matches else {})
+            report, artifact = tournament.run(
+                state["closed_samples"], previous=previous_artifact,
+                feature_schemas=feature_schemas
+            )
+        except Exception as exc:
+            log.exception("MODEL_TRAINING_FAILED: %s", exc)
+            report, artifact = {
+                "accepted": False, "reason": "training_exception",
+                "reason_detail": "تعذر إكمال التدريب بسبب خطأ تقني: " + str(exc)[:500],
+                "rejection_reasons": [{"code": "training_exception", "message": str(exc)[:500]}],
+                "samples": 0, "data_quality": {}
+            }, {}
+        training_stamp = datetime.now(timezone.utc).isoformat()
+        state["model_training"] = {
+            **report, "trained_at": training_stamp,
+            "feature_count": len(registry) + len(news_features),
+            "feature_schema_hash": feature_schema_hash,
+            "closed_samples_seen": closed_samples_seen,
+            "first_champion_attempted": bool(
+                prior_training.get("first_champion_attempted", False)
+                or not training_schedule["has_champion"]
+            ),
+            "attempt_status": "accepted" if report.get("accepted") else "rejected"
+        }
+        if report.get("accepted"):
+            identity_seed=str(report.get("selected_model"))+"|"+str(feature_schema_hash)+"|"+training_stamp
+            artifact={**artifact,"accepted_at":training_stamp,"model_version":report.get("selected_model"),
+                      "model_id":hashlib.sha256(identity_seed.encode("utf-8")).hexdigest()[:16]}
+            candidate_model,candidate_checkpoint_loaded,candidate_checkpoint_source,candidate_checkpoint_error=_restore_model_checkpoint(
+                len(registry)+len(news_features),
+                [("candidate_nn_state",artifact.get("nn_state"))],
+                cfg.learning_rate
+            )
+            candidate_inference_ok,candidate_inference_error=(
+                _validate_champion_inference(artifact,candidate_model,len(registry)+len(news_features))
+                if candidate_checkpoint_loaded else (False,candidate_checkpoint_error)
+            )
+            if candidate_checkpoint_loaded and candidate_inference_ok:
+                # Activate only after both the saved NN architecture and the exact
+                # selected NN/GBM/ensemble inference path pass validation.
+                model=candidate_model
+                current_artifact=artifact
+                artifact_schema_matches=True
+                model_connected=True
+                state["model_artifact"] = artifact
+                state["model_weights"] = model.state_dict()
+                state["model_weights_feature_schema_hash"] = feature_schema_hash
+                state["model_connected"] = True
+                state["model_champion"] = {
+                    "selected_model": report["selected_model"],"model_version":report["selected_model"],
+                    "model_id":artifact.get("model_id"),
+                    "accepted_at": state["model_training"]["trained_at"],
+                    "test": report.get("test", {})
+                }
+                state["champion_status"]=_champion_connection_status(artifact,True,feature_schema_hash)
+                log.info("CHAMPION_ACTIVATED model=%s model_id=%s threshold=%.8f accepted_at=%s",
+                    artifact.get("selected_model"),artifact.get("model_id"),
+                    float(artifact.get("threshold")),artifact.get("accepted_at"))
+            else:
+                report={**report,"accepted":False,"reason":"champion_checkpoint_load_failed",
+                        "reason_detail":"اجتاز المرشح الاختبارات لكن تعذر تحميل أوزانه؛ تم الاحتفاظ بالـ Champion السابق. السبب: "+str(candidate_inference_error or candidate_checkpoint_error or candidate_checkpoint_source or "unknown")}
+                state["model_training"].update({"accepted":False,"attempt_status":"rejected",
+                    "reason":report["reason"],"reason_detail":report["reason_detail"]})
+                state["model_connected"]=bool(model_connected)
+        elif not state.get("model_artifact") and not model_connected:
+            state["model_connected"] = False
+        state["model_training_status"] = {
+            **training_schedule,
+            "status": "champion_accepted" if report.get("accepted") else "candidate_rejected",
+            "last_attempt_at": training_stamp,
+            "last_reason": report.get("reason"),
+            "last_reason_detail": report.get("reason_detail"),
+            "new_signals_until_retry": 10
+        }
+        log.info(
+            "MODEL_TRAINING_RESULT accepted=%s selected=%s samples=%s train=%s tune=%s test=%s auc=%s avg_return=%s profit_factor=%s reason=%s detail=%s",
+            bool(report.get("accepted")), report.get("selected_model"),
+            report.get("samples"), report.get("train_samples"),
+            report.get("tune_samples"), report.get("test_samples"),
+            report.get("auc"), (report.get("test") or {}).get("average_return"),
+            (report.get("test") or {}).get("profit_factor"),
+            report.get("reason"), report.get("reason_detail")
+        )
+
     closed=[];quality_watchlist=[];pending_signal_candidates=[]
     # Enforce one active signal per asset, regardless of timeframe.
     open_symbols=_open_signal_symbols(state["signals"])
@@ -462,7 +596,19 @@ def run_cycle(state):
             vector=np.concatenate((np.asarray(base_vector,dtype=np.float32),np.asarray(news_features,dtype=np.float32)))
             decision_diagnostics=predict_decision_heads(vector,state.get("decision_policy",{}))
             artifact=state.get("model_artifact", {})
-            champion_ready=bool(state.get("champion_status",{}).get("active"))
+            champion_status=state.get("champion_status",{})
+            champion_ready=bool(
+                champion_status.get("active")
+                and artifact.get("model_id")
+                and champion_status.get("model_id")==artifact.get("model_id")
+                and float(champion_status.get("threshold",-1))==float(artifact.get("threshold",-2))
+                and champion_status.get("feature_schema_hash")==feature_schema_hash
+            )
+            if champion_status.get("active") and not champion_ready:
+                state["champion_status"]={**champion_status,"active":False,
+                    "status":"identity_mismatch","reason_code":"champion_identity_mismatch",
+                    "reason":"L'identité, le seuil ou le schéma du modèle chargé ne correspond pas au Champion approuvé."}
+                state["model_connected"]=False
             model_probability=None
             if champion_ready:
                 try:
@@ -646,10 +792,7 @@ def run_cycle(state):
         "open_asset_rule":"one_open_signal_per_asset_across_all_timeframes",
         "ranking":"quality_adjusted_score_desc_top_50_no_backfill"
     }
-    # Manage every signal timeframe using all newly confirmed 5m candles.
-    # Processing the full unprocessed sequence prevents missed bars after delayed runs.
-    closed.extend(_advance_signals_on_5m(state["signals"], market, cfg))
-    state.setdefault("closed_samples",[]).extend(closed)
+    # Existing signals were advanced before Champion selection and market scoring.
     # Keep the complete closed-signal history; SQLite is the durable canonical store.
     # Separate supervised heads: expected strategy return + future price excursions.
     policy_input_size=len(registry)+len(news_features)
@@ -676,122 +819,6 @@ def run_cycle(state):
         )
         state["pattern_discovery"]["feature_schema_hash"]=feature_schema_hash
         state["pattern_discovery"]["updated_at"]=datetime.now(timezone.utc).isoformat()
-
-    # Run a chronological model tournament after new closed signals arrive.
-    # The newest 20% remains untouched until the final test report is produced.
-    prior_training=state.get("model_training") or {}
-    prior_quality=prior_training.get("data_quality") or {}
-    needs_training_report_refresh=(
-        not prior_training
-        or "invalid_samples_by_reason" not in prior_quality
-        or not prior_quality.get("dataset_fingerprint")
-    )
-    if not model_connected and current_artifact and prior_training.get("feature_schema_hash") != feature_schema_hash:
-        # A champion trained with a different feature order must never score live
-        # candles. Trigger one replacement attempt for the new schema.
-        prior_training={**prior_training,"first_champion_attempted":False}
-    # Train once on first initialization, then only after each 10 newly closed signals.
-    # A rejected candidate never replaces the current Champion; it is retried after
-    # the next batch of 10 closed signals.
-    closed_samples_seen = len(state.get("closed_samples", []))
-    last_training_closed_count = int(prior_training.get(
-        "closed_samples_seen", prior_training.get("samples", 0)) or 0)
-    training_schedule = _training_schedule(
-        prior_training, closed_samples_seen,
-        has_champion=bool(state.get("model_artifact") and model_connected),
-        needs_report_refresh=needs_training_report_refresh
-    )
-    state["model_training_status"] = {
-        **training_schedule,
-        "last_attempt_at": prior_training.get("trained_at"),
-        "last_reason": prior_training.get("reason"),
-        "last_reason_detail": prior_training.get("reason_detail")
-    }
-    if training_schedule["training_due"]:
-        log.info(
-            "MODEL_TRAINING_START status=%s reason=%s closed=%s previous=%s new_closed=%s",
-            training_schedule["status"], training_schedule["reason"],
-            closed_samples_seen, training_schedule["last_training_closed_count"],
-            training_schedule["new_closed_since_last_training"]
-        )
-        tournament = ModelTournament(
-            len(registry) + len(news_features), layers=cfg.model_layers,
-            width=cfg.model_width, learning_rate=cfg.learning_rate,
-            feature_names=feature_names
-        )
-        try:
-            previous_artifact=(current_artifact if artifact_schema_matches else {})
-            report, artifact = tournament.run(
-                state["closed_samples"], previous=previous_artifact,
-                feature_schemas=feature_schemas
-            )
-        except Exception as exc:
-            log.exception("MODEL_TRAINING_FAILED: %s", exc)
-            report, artifact = {
-                "accepted": False, "reason": "training_exception",
-                "reason_detail": "تعذر إكمال التدريب بسبب خطأ تقني: " + str(exc)[:500],
-                "rejection_reasons": [{"code": "training_exception", "message": str(exc)[:500]}],
-                "samples": 0, "data_quality": {}
-            }, {}
-        training_stamp = datetime.now(timezone.utc).isoformat()
-        state["model_training"] = {
-            **report, "trained_at": training_stamp,
-            "feature_count": len(registry) + len(news_features),
-            "feature_schema_hash": feature_schema_hash,
-            "closed_samples_seen": closed_samples_seen,
-            "first_champion_attempted": bool(
-                prior_training.get("first_champion_attempted", False)
-                or not training_schedule["has_champion"]
-            ),
-            "attempt_status": "accepted" if report.get("accepted") else "rejected"
-        }
-        if report.get("accepted"):
-            identity_seed=str(report.get("selected_model"))+"|"+str(feature_schema_hash)+"|"+training_stamp
-            artifact={**artifact,"accepted_at":training_stamp,"model_version":report.get("selected_model"),
-                      "model_id":hashlib.sha256(identity_seed.encode("utf-8")).hexdigest()[:16]}
-            candidate_model,candidate_checkpoint_loaded,candidate_checkpoint_source,candidate_checkpoint_error=_restore_model_checkpoint(
-                len(registry)+len(news_features),
-                [("candidate_nn_state",artifact.get("nn_state"))],
-                cfg.learning_rate
-            )
-            if candidate_checkpoint_loaded:
-                # Commit a Champion only after its own saved architecture loads.
-                model=candidate_model
-                state["model_artifact"] = artifact
-                state["model_weights"] = model.state_dict()
-                state["model_weights_feature_schema_hash"] = feature_schema_hash
-                state["model_connected"] = True
-                state["model_champion"] = {
-                    "selected_model": report["selected_model"],"model_version":report["selected_model"],
-                    "model_id":artifact.get("model_id"),
-                    "accepted_at": state["model_training"]["trained_at"],
-                    "test": report.get("test", {})
-                }
-            else:
-                report={**report,"accepted":False,"reason":"champion_checkpoint_load_failed",
-                        "reason_detail":"اجتاز المرشح الاختبارات لكن تعذر تحميل أوزانه؛ تم الاحتفاظ بالـ Champion السابق. السبب: "+str(candidate_checkpoint_error or candidate_checkpoint_source or "unknown")}
-                state["model_training"].update({"accepted":False,"attempt_status":"rejected",
-                    "reason":report["reason"],"reason_detail":report["reason_detail"]})
-                state["model_connected"]=bool(model_connected)
-        elif not state.get("model_artifact") and not model_connected:
-            state["model_connected"] = False
-        state["model_training_status"] = {
-            **training_schedule,
-            "status": "champion_accepted" if report.get("accepted") else "candidate_rejected",
-            "last_attempt_at": training_stamp,
-            "last_reason": report.get("reason"),
-            "last_reason_detail": report.get("reason_detail"),
-            "new_signals_until_retry": 10
-        }
-        log.info(
-            "MODEL_TRAINING_RESULT accepted=%s selected=%s samples=%s train=%s tune=%s test=%s auc=%s avg_return=%s profit_factor=%s reason=%s detail=%s",
-            bool(report.get("accepted")), report.get("selected_model"),
-            report.get("samples"), report.get("train_samples"),
-            report.get("tune_samples"), report.get("test_samples"),
-            report.get("auc"), (report.get("test") or {}).get("average_return"),
-            (report.get("test") or {}).get("profit_factor"),
-            report.get("reason"), report.get("reason_detail")
-        )
 
     training_record=state.get("model_training",{})
     trained_at=training_record.get("trained_at")
