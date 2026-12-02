@@ -81,4 +81,35 @@ class DashboardTests(unittest.TestCase):
             points=data["closed_performance"]
             self.assertEqual([p["closed_ts"] for p in points],[200,300])
 
+    def test_all_open_signals_and_champion_attribution_are_exported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);db=root/"signals.sqlite";out=root/"docs"/"data.json"
+            initialize(db);signals=[]
+            for i in range(45):
+                signals.append({"id":f"open-{i}","symbol":f"COIN{i}-USDT","timeframe":"5m",
+                    "created_ts":1_800_000_000_000+i,"last_processed_ts":1_800_000_000_000+i,
+                    "entry":100.0,"tp":104.0,"sl":98.0,"initial_sl":98.0,"status":"OPEN",
+                    "score":0.8,"features":[0.1],"decision_source":"validated_champion_model",
+                    "model_id":"champ-123","model_version":"ens","champion_accepted_at":"2026-01-01T00:00:00+00:00"})
+            for i,ret in enumerate((0.02,-0.01,0.03)):
+                signals.append({"id":f"closed-{i}","symbol":"BTC-USDT","timeframe":"5m",
+                    "created_ts":1_800_000_000_000+i,"last_processed_ts":1_800_000_000_100,
+                    "entry":100.0,"tp":104.0,"sl":98.0,"initial_sl":98.0,"status":"CLOSED",
+                    "closed_ts":1_800_000_000_100+i,"exit_price":101.0,"exit_reason":"TEST",
+                    "net_return":ret,"label":1 if ret>0 else 0,"features":[0.1],
+                    "decision_source":"validated_champion_model","model_id":"champ-123","model_version":"ens"})
+            persist_signals(db,signals)
+            state={"stats":{"cycles":1,"database_health":{"total_size_bytes":1234,"max_shard_size_bytes":1234}},
+                "features":[],"patterns":[],"model_champion":{"selected_model":"ens","model_id":"champ-123",
+                "accepted_at":"2026-01-01T00:00:00+00:00"}}
+            data=export_dashboard(db,out,state)
+            self.assertEqual(len(data["open_signals"]),45)
+            self.assertEqual(data["open_signals"][0]["model_id"],"champ-123")
+            self.assertEqual(data["champion_performance"]["closed_signals"],3)
+            self.assertEqual(data["champion_performance"]["wins"],2)
+            self.assertEqual(data["champion_performance"]["losses"],1)
+            self.assertEqual(data["champion_performance"]["model_id"],"champ-123")
+            self.assertEqual(data["database"]["max_shard_mb"],65.0)
+
+
 if __name__=="__main__":unittest.main()
