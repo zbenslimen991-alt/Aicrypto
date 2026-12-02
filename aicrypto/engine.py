@@ -625,7 +625,7 @@ def run_cycle(state):
         try:
             # Append-only feature schemas keep every old Champion input at the same prefix,
             # allowing a fair same-window comparison before any replacement.
-            previous_artifact=(current_artifact if current_artifact else {})
+            previous_artifact=(current_artifact if (artifact_schema_matches or artifact_schema_compatible) else {})
             report, artifact = tournament.run(
                 state["closed_samples"], previous=previous_artifact,
                 feature_schemas=feature_schemas
@@ -641,7 +641,8 @@ def run_cycle(state):
         training_stamp = datetime.now(timezone.utc).isoformat()
         architecture_candidate.update({"status":"accepted" if report.get("accepted") else "rejected",
             "tested_at":training_stamp,"selected_model":report.get("selected_model"),
-            "test_metrics":report.get("test",{}),"reason":report.get("reason")})
+            "test_metrics":report.get("test",{}),"reason":report.get("reason"),
+            "weight_mutation":(report.get("model_config",{}).get("nn",{}).get("weight_mutation") or {})})
         state["genetic_architecture_candidate"]=architecture_candidate
         state.setdefault("genetic_architecture_archive",[]).append(dict(architecture_candidate))
         state["genetic_architecture_archive"]=state["genetic_architecture_archive"][-100:]

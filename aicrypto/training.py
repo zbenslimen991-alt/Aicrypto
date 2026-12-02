@@ -505,6 +505,16 @@ class ModelTournament:
 
         nn = DeepSignalModel(self.input_size, self.layers, self.width,
                              learning_rate=self.learning_rate)
+        weight_mutation={"applied":False,"scale":0.01,"source":"no_compatible_champion_checkpoint"}
+        parent_state=(previous or {}).get("nn_state") if isinstance(previous,dict) else None
+        if isinstance(parent_state,dict):
+            mutation_seed=int(hashlib.sha256((str(expected_schema_hash)+"|"+str(n)+"|"+
+                str(self.layers)+"|"+str(self.width)).encode("utf-8")).hexdigest()[:8],16)
+            inherited=nn.mutate_from_state_dict(parent_state,noise_scale=0.01,seed=mutation_seed)
+            weight_mutation={"applied":bool(inherited),"scale":0.01,
+                "source":"champion_nn_state" if inherited else "incompatible_checkpoint",
+                "seed":mutation_seed}
+        model_config["nn"]["weight_mutation"]=weight_mutation
         nn.train_closed_samples([{"x": x.tolist(), "label": int(y)}
                                  for x, y, _, _, _ in train], epochs=2)
         pn_tu = np.asarray([nn.predict(x) for x in Xtu])

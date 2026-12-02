@@ -116,6 +116,46 @@ class DeepSignalModel:
         except (KeyError, TypeError, ValueError, OverflowError):
             return False
 
+    def mutate_from_state_dict(self, state, noise_scale=0.01, seed=17):
+        """Inherit overlapping Champion weights, expand dimensions safely, then apply a small genetic perturbation."""
+        try:
+            if not isinstance(state,dict) or int(state.get("layers",-1))!=self.layers:
+                return False
+            old_weights=[np.asarray(x,dtype=np.float32) for x in state["weights"]]
+            old_biases=[np.asarray(x,dtype=np.float32) for x in state["biases"]]
+            if len(old_weights)!=len(self.w) or len(old_biases)!=len(self.b): return False
+            rng=np.random.default_rng(int(seed))
+            scale=max(0.0,float(noise_scale))
+            for index,(old_w,old_b,new_w,new_b) in enumerate(zip(old_weights,old_biases,self.w,self.b)):
+                if old_w.ndim!=2 or old_b.ndim!=2 or old_b.shape[1]!=new_b.shape[1]: return False
+                rows=min(old_w.shape[0],new_w.shape[0]); cols=min(old_w.shape[1],new_w.shape[1])
+                if rows<=0 or cols<=0: return False
+                new_w[:rows,:cols]=old_w[:rows,:cols]
+                bias_rows=min(old_b.shape[0],new_b.shape[0])
+                new_b[:bias_rows,:]=old_b[:bias_rows,:]
+                inherited=new_w[:rows,:cols]
+                sigma=max(float(np.std(inherited))*scale,1e-7)
+                inherited += rng.normal(0.0,sigma,inherited.shape).astype(np.float32)
+            old_input=int(state.get("input_size",self.input_size))
+            old_mu=np.asarray(state.get("mean",np.zeros((1,old_input))),dtype=np.float32)
+            old_sd=np.asarray(state.get("scale",np.ones((1,old_input))),dtype=np.float32)
+            if old_mu.shape!=(1,old_input) or old_sd.shape!=(1,old_input): return False
+            copied=min(old_input,self.input_size)
+            self.mu[:,:copied]=old_mu[:,:copied]
+            self.sd[:,:copied]=old_sd[:,:copied]
+            self.scaler_count=max(0,int(state.get("scaler_count",0)))
+            self.scaler_m2=np.zeros((1,self.input_size),dtype=np.float64)
+            if "scaler_m2" in state:
+                old_m2=np.asarray(state["scaler_m2"],dtype=np.float64)
+                if old_m2.shape!=(1,old_input) or not np.isfinite(old_m2).all() or np.any(old_m2<0): return False
+                self.scaler_m2[:,:copied]=old_m2[:,:copied]
+            elif self.scaler_count:
+                self.scaler_m2[:,:copied]=np.square(old_sd[:,:copied].astype(np.float64))*self.scaler_count
+            self.sd=np.maximum(self.sd,1e-5)
+            return all(np.isfinite(x).all() for x in self.w+self.b) and np.isfinite(self.mu).all() and np.isfinite(self.sd).all()
+        except (KeyError,TypeError,ValueError,OverflowError):
+            return False
+
     def train_closed_samples(self, samples, epochs=1):
         """Train only on supplied closed-signal samples; preserve scaler history across cycles."""
         valid = []
