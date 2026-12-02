@@ -263,7 +263,7 @@ def _champion_identity_matches(artifact, status, expected_schema_hash):
         return False
     if status.get("feature_schema_hash")!=artifact.get("feature_schema_hash"):
         return False
-    if status.get("expected_feature_schema_hash")!=expected_schema_hash:
+    if status.get("expected_feature_schema_hash",expected_schema_hash)!=expected_schema_hash:
         return False
     if artifact.get("feature_schema_hash")!=expected_schema_hash and not status.get("schema_compatible"):
         return False
