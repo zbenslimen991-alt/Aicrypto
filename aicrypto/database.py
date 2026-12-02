@@ -1,4 +1,4 @@
-"""SQLite sharding: each database file is kept below a 60 MiB safety ceiling.
+"""SQLite sharding: each database file is kept below a 65 MiB safety ceiling.
 
 Signals and their events/learning samples always stay in the same shard.
 The public API reads across every shard as one logical database.
