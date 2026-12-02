@@ -8,6 +8,11 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score, brier_score_loss
 
 
+# Cache only the currently selected GBM payload used by live inference.
+# The artifact remains the source of truth; this cache is process-local only.
+_GBM_CACHE = {}
+
+
 # Fixed embargo between chronological model partitions.
 TEMPORAL_GAP_MS = 4 * 60 * 60 * 1000
 
@@ -680,6 +685,8 @@ class ModelTournament:
                 gbm = _GBM_CACHE.get(encoded)
                 if gbm is None:
                     gbm = pickle.loads(base64.b64decode(encoded))
+                    # Keep one decoded estimator at a time to avoid retaining stale models.
+                    _GBM_CACHE.clear()
                     _GBM_CACHE[encoded] = gbm
                 gbm_probability = float(gbm.predict_proba(
                     np.asarray(x, dtype=np.float32).reshape(1, -1)
