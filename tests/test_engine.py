@@ -1,8 +1,46 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema
+from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint
 from aicrypto.paper import create_signal, update_signal, _net_return_at_price
+from aicrypto.model import DeepSignalModel
+
+
+
+class ChampionCheckpointArchitectureTests(unittest.TestCase):
+    def test_restores_saved_architecture_instead_of_current_defaults(self):
+        trained=DeepSignalModel(input_size=4,layers=3,width=5,learning_rate=.001)
+        trained.train_closed_samples([
+            {"x":[1,2,3,4],"label":1},
+            {"x":[4,3,2,1],"label":0},
+        ],epochs=1)
+        restored,loaded,source,error=_restore_model_checkpoint(
+            4,[("champion_artifact_nn_state",trained.state_dict())],.0002
+        )
+        self.assertTrue(loaded,error)
+        self.assertEqual(source,"champion_artifact_nn_state")
+        self.assertEqual(restored.layers,3)
+        self.assertEqual(restored.width,5)
+        self.assertAlmostEqual(restored.predict([1,2,3,4]),
+                               trained.predict([1,2,3,4]),places=7)
+
+    def test_rejects_checkpoint_with_different_feature_count(self):
+        trained=DeepSignalModel(input_size=5,layers=2,width=4)
+        restored,loaded,source,error=_restore_model_checkpoint(
+            4,[("champion_artifact_nn_state",trained.state_dict())],.0002
+        )
+        self.assertFalse(loaded)
+        self.assertIsNone(source)
+        self.assertIn("input_size_mismatch",error)
+
+    def test_falls_back_to_compatible_persisted_checkpoint(self):
+        bad={"input_size":4,"layers":2,"width":4,"weights":[],"biases":[]}
+        good=DeepSignalModel(input_size=4,layers=2,width=4).state_dict()
+        restored,loaded,source,error=_restore_model_checkpoint(
+            4,[("champion_artifact_nn_state",bad),("persisted_model_weights",good)],.0002
+        )
+        self.assertTrue(loaded,error)
+        self.assertEqual(source,"persisted_model_weights")
 
 
 
