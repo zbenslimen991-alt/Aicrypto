@@ -79,7 +79,8 @@ class DashboardTests(unittest.TestCase):
             persist_signals(db,[newer,older])
             data=export_dashboard(db,out,{"stats":{"cycles":1},"features":[],"patterns":[]})
             points=data["closed_performance"]
-            self.assertEqual([p["closed_ts"] for p in points],[200,300])
+            self.assertEqual([p[1] for p in points],[200,300])
+            self.assertEqual([p[0] for p in points],[-0.01,0.02])
 
     def test_all_open_signals_and_champion_attribution_are_exported(self):
         with tempfile.TemporaryDirectory() as tmp:
