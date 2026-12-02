@@ -205,6 +205,27 @@ def _champion_connection_status(artifact, model_connected, expected_schema_hash)
             "accepted_at":artifact.get("accepted_at") or artifact.get("trained_at")}
 
 
+
+def _champion_identity_matches(artifact, status, expected_schema_hash):
+    """Fail closed unless the loaded inference artifact is exactly the active Champion."""
+    if not isinstance(artifact,dict) or not isinstance(status,dict) or not status.get("active"):
+        return False
+    model_id=artifact.get("model_id")
+    if not model_id or status.get("model_id")!=model_id:
+        return False
+    if status.get("feature_schema_hash")!=expected_schema_hash:
+        return False
+    if artifact.get("feature_schema_hash")!=expected_schema_hash:
+        return False
+    try:
+        artifact_threshold=float(artifact.get("threshold"))
+        status_threshold=float(status.get("threshold"))
+    except (TypeError,ValueError,OverflowError):
+        return False
+    return (math.isfinite(artifact_threshold) and math.isfinite(status_threshold)
+            and artifact_threshold==status_threshold)
+
+
 def _migrate_legacy_champion_schema(artifact, feature_names, feature_schema_hash, feature_schemas):
     """Attach a missing legacy schema hash only when the saved schema proves an exact match."""
     if not isinstance(artifact, dict) or not artifact:
@@ -597,13 +618,7 @@ def run_cycle(state):
             decision_diagnostics=predict_decision_heads(vector,state.get("decision_policy",{}))
             artifact=state.get("model_artifact", {})
             champion_status=state.get("champion_status",{})
-            champion_ready=bool(
-                champion_status.get("active")
-                and artifact.get("model_id")
-                and champion_status.get("model_id")==artifact.get("model_id")
-                and float(champion_status.get("threshold",-1))==float(artifact.get("threshold",-2))
-                and champion_status.get("feature_schema_hash")==feature_schema_hash
-            )
+            champion_ready=_champion_identity_matches(artifact,champion_status,feature_schema_hash)
             if champion_status.get("active") and not champion_ready:
                 state["champion_status"]={**champion_status,"active":False,
                     "status":"identity_mismatch","reason_code":"champion_identity_mismatch",
