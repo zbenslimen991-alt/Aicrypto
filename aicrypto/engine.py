@@ -10,6 +10,31 @@ from .paper import create_signal,update_signal,refresh_open_signal_levels
 from .news import fetch_and_analyze,market_news_adjustment
 from .model import DeepSignalModel
 from .training import ModelTournament
+
+def _restore_model_checkpoint(input_size, checkpoints, learning_rate=.0002):
+    """Restore a checkpoint using its own saved architecture, not today's defaults."""
+    errors=[]
+    for source, checkpoint in checkpoints:
+        if not isinstance(checkpoint,dict) or not checkpoint:
+            continue
+        try:
+            saved_input=int(checkpoint.get("input_size",-1))
+            layers=int(checkpoint.get("layers",50))
+            width=int(checkpoint.get("width",16))
+            if saved_input != int(input_size) or layers < 1 or width < 1:
+                errors.append(source+":architecture_or_input_size_mismatch")
+                continue
+            restored=DeepSignalModel(saved_input,layers=layers,width=width,
+                                     learning_rate=float(checkpoint.get("learning_rate",learning_rate)))
+            if restored.load_state_dict(checkpoint):
+                return restored, True, source, None
+            errors.append(source+":checkpoint_validation_failed")
+        except (TypeError,ValueError,OverflowError) as exc:
+            errors.append(source+":"+str(exc)[:160])
+    return DeepSignalModel(input_size,layers=50,width=16,learning_rate=learning_rate),False,None,(
+        ";".join(errors) if errors else "no_usable_checkpoint"
+    )
+
 from .decision_policy import train_decision_policy,select_strategy,predict_levels,predict_decision_heads
 from .pattern_discovery import discover_feature_interactions
 from .adaptive_learning import build_adaptive_learning
@@ -358,8 +383,6 @@ def run_cycle(state):
         feature_schemas={}
     feature_schemas[feature_schema_hash]=list(feature_names)
     state["feature_schemas"]=feature_schemas
-    model=DeepSignalModel(len(registry)+len(news_features),layers=cfg.model_layers,width=cfg.model_width,
-                          learning_rate=cfg.learning_rate)
     current_artifact=state.get("model_artifact") if isinstance(state.get("model_artifact"),dict) else {}
     current_artifact=_migrate_legacy_champion_schema(
         current_artifact, feature_names, feature_schema_hash, feature_schemas
@@ -371,16 +394,23 @@ def run_cycle(state):
                  current_artifact.get("selected_model"), feature_schema_hash,
                  current_artifact.get("input_size"))
     artifact_schema_matches=current_artifact.get("feature_schema_hash")==feature_schema_hash
-    champion_checkpoint=current_artifact.get("nn_state")
-    if not champion_checkpoint and state.get("model_weights_feature_schema_hash")==feature_schema_hash:
-        champion_checkpoint=state.get("model_weights")
-    model_connected=bool(artifact_schema_matches and champion_checkpoint
-                         and model.load_state_dict(champion_checkpoint))
+    checkpoint_candidates=[]
+    if artifact_schema_matches:
+        checkpoint_candidates.append(("champion_artifact_nn_state",current_artifact.get("nn_state")))
+        if state.get("model_weights_feature_schema_hash")==feature_schema_hash:
+            checkpoint_candidates.append(("persisted_model_weights",state.get("model_weights")))
+    model,model_connected,checkpoint_source,checkpoint_error=_restore_model_checkpoint(
+        len(registry)+len(news_features),checkpoint_candidates,cfg.learning_rate
+    )
     if model_connected:
-        # Recover a missing legacy JSON checkpoint from the Champion artifact,
-        # but only after its feature-schema fingerprint has been verified.
+        # Normalize the restored checkpoint in the runtime snapshot only after
+        # validating its saved architecture and the exact ordered feature schema.
         state["model_weights"]=model.state_dict()
         state["model_weights_feature_schema_hash"]=feature_schema_hash
+        log.info("CHAMPION_WEIGHTS_RESTORED source=%s layers=%s width=%s input=%s",
+                 checkpoint_source,model.layers,model.width,model.input_size)
+    else:
+        log.error("CHAMPION_WEIGHTS_RESTORE_FAILED reason=%s",checkpoint_error)
     state["model_connected"]=bool(model_connected)
     state["champion_status"]=_champion_connection_status(current_artifact,model_connected,feature_schema_hash)
     closed=[];quality_watchlist=[];pending_signal_candidates=[]
@@ -674,9 +704,14 @@ def run_cycle(state):
             "attempt_status": "accepted" if report.get("accepted") else "rejected"
         }
         if report.get("accepted"):
-            checkpoint_loaded=bool(artifact.get("nn_state") and model.load_state_dict(artifact["nn_state"]))
-            if checkpoint_loaded:
-                # Commit a Champion only after its complete inference checkpoint loads.
+            candidate_model,candidate_checkpoint_loaded,candidate_checkpoint_source,candidate_checkpoint_error=_restore_model_checkpoint(
+                len(registry)+len(news_features),
+                [("candidate_nn_state",artifact.get("nn_state"))],
+                cfg.learning_rate
+            )
+            if candidate_checkpoint_loaded:
+                # Commit a Champion only after its own saved architecture loads.
+                model=candidate_model
                 state["model_artifact"] = artifact
                 state["model_weights"] = model.state_dict()
                 state["model_weights_feature_schema_hash"] = feature_schema_hash
@@ -688,7 +723,7 @@ def run_cycle(state):
                 }
             else:
                 report={**report,"accepted":False,"reason":"champion_checkpoint_load_failed",
-                        "reason_detail":"اجتاز المرشح الاختبارات لكن تعذر تحميل أوزانه؛ تم الاحتفاظ بالـ Champion السابق."}
+                        "reason_detail":"اجتاز المرشح الاختبارات لكن تعذر تحميل أوزانه؛ تم الاحتفاظ بالـ Champion السابق. السبب: "+str(candidate_checkpoint_error or candidate_checkpoint_source or "unknown")}
                 state["model_training"].update({"accepted":False,"attempt_status":"rejected",
                     "reason":report["reason"],"reason_detail":report["reason_detail"]})
                 state["model_connected"]=bool(model_connected)
