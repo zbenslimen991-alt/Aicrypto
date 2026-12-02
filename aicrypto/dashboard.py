@@ -124,6 +124,14 @@ def export_dashboard(db_path, output_path, state):
             value=float(row.get("net_return"))
             if value==value and abs(value)!=float("inf"):champion_returns.append(value)
         except (TypeError,ValueError,OverflowError):continue
+    champion_open_count=0
+    for row in opened:
+        if row.get("decision_source")!="validated_champion_model":continue
+        row_id=row.get("model_id")
+        if champion_model_id and row_id:
+            champion_open_count+=int(row_id==champion_model_id)
+        elif accepted_ms is not None and int(row.get("created_ts") or 0)>=accepted_ms:
+            champion_open_count+=1
     champion_wins=sum(1 for value in champion_returns if value>0);champion_losses=sum(1 for value in champion_returns if value<0)
     gains=sum(value for value in champion_returns if value>0);losses=-sum(value for value in champion_returns if value<0)
     compounded=1.0
@@ -133,7 +141,7 @@ def export_dashboard(db_path, output_path, state):
         "accepted_at":champion_accepted_at,
         "cohort_basis":"model_id" if champion_model_id else ("created_ts_after_acceptance" if accepted_ms is not None else "decision_source_legacy"),
         "closed_signals":len(champion_returns),
-        "open_signals":sum(1 for row in opened if row.get("model_id")==champion_model_id) if champion_model_id else 0,
+        "open_signals":champion_open_count,
         "wins":champion_wins,"losses":champion_losses,
         "win_rate":champion_wins/len(champion_returns) if champion_returns else None,
         "average_return":sum(champion_returns)/len(champion_returns) if champion_returns else None,
