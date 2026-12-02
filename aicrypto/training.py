@@ -682,7 +682,7 @@ class ModelTournament:
         if has_incumbent and not comparison_available:
             rejection_reasons.append({"code":"incumbent_not_evaluable","message":"تعذر تقييم Champion الحالي على نفس نافذة Test؛ لذلك لم يُسمح باستبداله."})
         elif has_incumbent and not champion_improved:
-            rejection_reasons.append({"code":"candidate_not_better_than_champion","message":"المرشح لم يتفوق على Champion الحالي. ترتيب المرشح: "+str(candidate_rank)+"؛ الحالي: "+str(previous_rank)})
+            rejection_reasons.append({"code":"candidate_not_better_than_champion","message":"المرشح لم يتفوق على Champion الحالي. ترتيب المرشح: "+str(candidate_test_rank)+"؛ الحالي: "+str(previous_rank)})
         forward_comparison={"available":False,"evaluation":"separate_later_holdout_not_used_for_acceptance"}
         if len(forward_rows):
             try:
