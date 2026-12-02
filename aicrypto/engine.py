@@ -527,10 +527,12 @@ def run_cycle(state):
         state.setdefault("model_champion",{}).setdefault("model_id",current_artifact["model_id"])
     artifact_schema_matches=current_artifact.get("feature_schema_hash")==feature_schema_hash
     saved_feature_names=feature_schemas.get(str(current_artifact.get("feature_schema_hash") or ""),[])
+    try: saved_input_size=int(current_artifact.get("input_size",-1))
+    except (TypeError,ValueError,OverflowError): saved_input_size=-1
     artifact_schema_compatible=(not artifact_schema_matches and isinstance(saved_feature_names,list)
-        and len(saved_feature_names)<=len(feature_names)
+        and len(saved_feature_names)>0 and len(saved_feature_names)<=len(feature_names)
         and feature_names[:len(saved_feature_names)]==saved_feature_names
-        and int(current_artifact.get("input_size",-1))==len(saved_feature_names))
+        and saved_input_size==len(saved_feature_names))
     checkpoint_candidates=[]
     if artifact_schema_matches or artifact_schema_compatible:
         checkpoint_candidates.append(("champion_artifact_nn_state",current_artifact.get("nn_state")))
