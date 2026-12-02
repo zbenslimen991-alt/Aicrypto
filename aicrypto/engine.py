@@ -943,8 +943,15 @@ def run_cycle(state):
         # Interaction discovery requires identical feature semantics, not merely equal vector width.
         pattern_samples,_pattern_incompatible=_migrate_samples_to_schema(
             state.get("closed_samples",[]),feature_schemas,feature_names,feature_schema_hash)
+        # Pattern gates refer to registry IDs, so remove the inserted news block and
+        # keep the exact registry order for this discovery-only view.
+        registry_feature_names=[registry[i].get("id",f"feature_{i}") for i in range(len(registry))]
+        for sample in pattern_samples:
+            x=np.asarray(sample.get("x",[]),dtype=np.float32)
+            sample["x"]=np.concatenate((x[:len(core_indices)],
+                x[len(core_indices)+len(news_features):])).tolist()
         state["pattern_discovery"]=discover_feature_interactions(
-            pattern_samples, feature_names,
+            pattern_samples, registry_feature_names,
             max_features=18, min_total_samples=120,
             min_train=20, min_validation=8, min_test=12, max_patterns=12
         )
