@@ -963,10 +963,11 @@ def run_cycle(state):
         for pattern in (state["pattern_discovery"].get("validated_patterns") or []):
             conditions=pattern.get("condition") or []; thresholds=pattern.get("feature_thresholds") or {}
             if len(conditions)!=2 or not thresholds.get("left") or not thresholds.get("right"): continue
-            if int(pattern.get("samples") or 0)<30 or float(pattern.get("test_effect_vs_baseline") or 0)<=0: continue
-            if pattern.get("type")=="winning" and (float(pattern.get("average_return") or 0)<=0
+            effect=float(pattern.get("test_effect_vs_baseline") or 0)
+            if int(pattern.get("samples") or 0)<30: continue
+            if pattern.get("type")=="winning" and (effect<=0 or float(pattern.get("average_return") or 0)<=0
                     or float(pattern.get("profit_factor") or 0)<=1.05): continue
-            if pattern.get("type")=="loss_risk" and float(pattern.get("average_return") or 0)>=0: continue
+            if pattern.get("type")=="loss_risk" and (effect>=0 or float(pattern.get("average_return") or 0)>=0): continue
             seed=(str(conditions)+str(thresholds)+str(pattern.get("type")))
             pattern_id="discovered_pattern_"+hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12]
             pattern_archive[pattern_id]={"id":pattern_id,"kind":"pattern_gate",
