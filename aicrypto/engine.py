@@ -11,6 +11,18 @@ from .news import fetch_and_analyze,market_news_adjustment
 from .model import DeepSignalModel
 from .training import ModelTournament
 
+def _validate_champion_inference(artifact, model, input_size):
+    """Validate every component needed by the selected live inference path."""
+    try:
+        probe=np.zeros(int(input_size),dtype=np.float32)
+        probability=ModelTournament.predict(artifact,probe,model)
+        if not math.isfinite(float(probability)):
+            raise ValueError("non_finite_champion_probability")
+        return True,None
+    except Exception as exc:
+        return False,str(exc)[:400]
+
+
 def _restore_model_checkpoint(input_size, checkpoints, learning_rate=.0002):
     """Restore a checkpoint using its own saved architecture, not today's defaults."""
     errors=[]
@@ -402,17 +414,31 @@ def run_cycle(state):
     model,model_connected,checkpoint_source,checkpoint_error=_restore_model_checkpoint(
         len(registry)+len(news_features),checkpoint_candidates,cfg.learning_rate
     )
+    inference_error=None
     if model_connected:
-        # Normalize the restored checkpoint in the runtime snapshot only after
-        # validating its saved architecture and the exact ordered feature schema.
-        state["model_weights"]=model.state_dict()
-        state["model_weights_feature_schema_hash"]=feature_schema_hash
-        log.info("CHAMPION_WEIGHTS_RESTORED source=%s layers=%s width=%s input=%s",
-                 checkpoint_source,model.layers,model.width,model.input_size)
+        # A loaded NN checkpoint alone is insufficient for GBM/ensemble Champions.
+        # Validate the complete selected inference path before marking Champion active.
+        inference_ok,inference_error=_validate_champion_inference(
+            current_artifact,model,len(registry)+len(news_features)
+        )
+        if not inference_ok:
+            model_connected=False
+            log.error("CHAMPION_INFERENCE_ARTIFACT_INVALID selected=%s reason=%s",
+                      current_artifact.get("selected_model"),inference_error)
+        else:
+            # Normalize the runtime checkpoint only after full inference validation.
+            state["model_weights"]=model.state_dict()
+            state["model_weights_feature_schema_hash"]=feature_schema_hash
+            log.info("CHAMPION_WEIGHTS_RESTORED source=%s layers=%s width=%s input=%s",
+                     checkpoint_source,model.layers,model.width,model.input_size)
     else:
         log.error("CHAMPION_WEIGHTS_RESTORE_FAILED reason=%s",checkpoint_error)
     state["model_connected"]=bool(model_connected)
     state["champion_status"]=_champion_connection_status(current_artifact,model_connected,feature_schema_hash)
+    if inference_error:
+        state["champion_status"]={**state["champion_status"],"status":"inference_artifact_missing",
+            "reason_code":"champion_inference_artifact_invalid",
+            "reason":"Les poids NN sont chargés, mais le composant GBM/ensemble est absent ou invalide : "+inference_error}
     closed=[];quality_watchlist=[];pending_signal_candidates=[]
     # Enforce one active signal per asset, regardless of timeframe.
     open_symbols=_open_signal_symbols(state["signals"])
@@ -442,9 +468,11 @@ def run_cycle(state):
                     state["model_connected"]=False
                     state["champion_status"]={"active":False,"status":"prediction_error",
                         "reason_code":"champion_prediction_failed",
-                        "reason":"Échec de prédiction du Champion : "+str(exc)[:240],
+                        "reason":"Échec de prédiction du Champion : "+str(exc)[:400],
                         "selected_model":artifact.get("selected_model"),
                         "feature_schema_hash":artifact.get("feature_schema_hash")}
+                    log.exception("CHAMPION_PREDICTION_FAILED selected=%s",
+                                  artifact.get("selected_model"))
             key=(symbol,tf)
             quality=signal_quality(candles,cfg.fee_rate,cfg.slippage_rate,ticker=tickers.get(symbol),
                 higher_timeframes=frames,timeframe=tf,
@@ -879,8 +907,16 @@ def run_cycle(state):
       "news_sources_ok":state.get("news_stats",{}).get("successful_sources",0),
       "last_cycle_utc":datetime.now(timezone.utc).isoformat()})
     final_artifact=state.get("model_artifact") if isinstance(state.get("model_artifact"),dict) else {}
-    state["champion_status"]=_champion_connection_status(
-        final_artifact,bool(state.get("model_connected",False)),feature_schema_hash)
+    previous_champion_status=state.get("champion_status") or {}
+    if previous_champion_status.get("reason_code") in {
+        "champion_inference_artifact_invalid","champion_prediction_failed"
+    }:
+        # Preserve the actionable inference failure; do not overwrite it with the
+        # misleading generic "weights not loaded" status at cycle end.
+        state["champion_status"]=previous_champion_status
+    else:
+        state["champion_status"]=_champion_connection_status(
+            final_artifact,bool(state.get("model_connected",False)),feature_schema_hash)
     state["model_connected"]=bool(state["champion_status"].get("active"))
     state["ai_intelligence"]["champion_status"]=state["champion_status"]
     log.info("CHAMPION_STATUS active=%s status=%s reason=%s model=%s",
