@@ -405,6 +405,14 @@ def run_cycle(state):
         log.info("CHAMPION_SCHEMA_MIGRATED selected=%s schema=%s input_size=%s",
                  current_artifact.get("selected_model"), feature_schema_hash,
                  current_artifact.get("input_size"))
+    accepted_at=(state.get("model_champion") or {}).get("accepted_at") or current_artifact.get("accepted_at") or current_artifact.get("trained_at")
+    if current_artifact.get("selected_model") and accepted_at:
+        current_artifact.setdefault("accepted_at",accepted_at)
+        current_artifact.setdefault("model_version",current_artifact.get("selected_model"))
+        current_artifact.setdefault("model_id",hashlib.sha256((str(current_artifact.get("selected_model"))+"|"+
+            str(current_artifact.get("feature_schema_hash"))+"|"+str(accepted_at)).encode("utf-8")).hexdigest()[:16])
+        state["model_artifact"]=current_artifact
+        state.setdefault("model_champion",{}).setdefault("model_id",current_artifact["model_id"])
     artifact_schema_matches=current_artifact.get("feature_schema_hash")==feature_schema_hash
     checkpoint_candidates=[]
     if artifact_schema_matches:
@@ -538,6 +546,9 @@ def run_cycle(state):
                         "score":float(score),"raw_score":float(raw_score),
                         "decision_probability":float(decision_probability),
                         "model_probability":(float(model_probability) if model_probability is not None else None),
+                        "model_id":artifact.get("model_id"),
+                        "model_version":artifact.get("model_version") or artifact.get("selected_model"),
+                        "champion_accepted_at":artifact.get("accepted_at") or (state.get("model_champion") or {}).get("accepted_at"),
                         "baseline_technical_score":float(technical_score),
                         "model_threshold":float(model_threshold),"entry_tier":entry_tier,
                         "decision_source":"validated_champion_model","quality":quality,
@@ -596,6 +607,9 @@ def run_cycle(state):
         signal["multi_head_diagnostics"]=candidate["multi_head_diagnostics"]
         signal["validated_head_ranking"]=candidate["validated_head_ranking"]
         signal["model_probability"]=candidate["model_probability"]
+        signal["model_id"]=candidate.get("model_id")
+        signal["model_version"]=candidate.get("model_version")
+        signal["champion_accepted_at"]=candidate.get("champion_accepted_at")
         signal["baseline_technical_score"]=candidate["baseline_technical_score"]
         signal["model_threshold"]=candidate["model_threshold"]
         signal["technical_score_diagnostic"]=candidate["baseline_technical_score"]
@@ -732,6 +746,9 @@ def run_cycle(state):
             "attempt_status": "accepted" if report.get("accepted") else "rejected"
         }
         if report.get("accepted"):
+            identity_seed=str(report.get("selected_model"))+"|"+str(feature_schema_hash)+"|"+training_stamp
+            artifact={**artifact,"accepted_at":training_stamp,"model_version":report.get("selected_model"),
+                      "model_id":hashlib.sha256(identity_seed.encode("utf-8")).hexdigest()[:16]}
             candidate_model,candidate_checkpoint_loaded,candidate_checkpoint_source,candidate_checkpoint_error=_restore_model_checkpoint(
                 len(registry)+len(news_features),
                 [("candidate_nn_state",artifact.get("nn_state"))],
@@ -745,7 +762,8 @@ def run_cycle(state):
                 state["model_weights_feature_schema_hash"] = feature_schema_hash
                 state["model_connected"] = True
                 state["model_champion"] = {
-                    "selected_model": report["selected_model"],
+                    "selected_model": report["selected_model"],"model_version":report["selected_model"],
+                    "model_id":artifact.get("model_id"),
                     "accepted_at": state["model_training"]["trained_at"],
                     "test": report.get("test", {})
                 }
