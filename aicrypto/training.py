@@ -666,9 +666,9 @@ class ModelTournament:
                 previous_metrics=_metrics(yte,old_predictions,rte,float(incumbent["threshold"]))
             except Exception:previous_metrics=None
         comparison_available=previous_metrics is not None
-        candidate_rank=(float(test_metrics["average_return"] if test_metrics["average_return"] is not None else -1e9),float(test_metrics["profit_factor"] or 0.0),float(test_metrics["auc"] or 0.0))
+        candidate_test_rank=(float(test_metrics["average_return"] if test_metrics["average_return"] is not None else -1e9),float(test_metrics["profit_factor"] or 0.0),float(test_metrics["auc"] or 0.0))
         previous_rank=((float(previous_metrics["average_return"] if previous_metrics["average_return"] is not None else -1e9),float(previous_metrics["profit_factor"] or 0.0),float(previous_metrics["auc"] or 0.0)) if comparison_available else None)
-        has_incumbent=bool(incumbent.get("selected_model"));champion_improved=(not has_incumbent) or (comparison_available and candidate_rank>previous_rank)
+        has_incumbent=bool(incumbent.get("selected_model"));champion_improved=(not has_incumbent) or (comparison_available and candidate_test_rank>previous_rank)
         accepted=passes_quality_gates and champion_improved
         rejection_reasons=[]
         if test_metrics["trades"] < 10:
@@ -716,7 +716,7 @@ class ModelTournament:
             "champion_comparison": {
                 "available": comparison_available,
                 "ranking": ["average_return", "profit_factor", "auc"],
-                "candidate_rank": list(candidate_rank),
+                "candidate_rank": list(candidate_test_rank),
                 "previous_rank": list(previous_rank) if comparison_available else None,
                 "evaluation":"same_untouched_test_window","incumbent_evaluable":comparison_available,
                 "improved": champion_improved
