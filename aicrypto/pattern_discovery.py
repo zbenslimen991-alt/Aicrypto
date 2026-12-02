@@ -176,6 +176,8 @@ def discover_feature_interactions(samples, feature_names, max_features=18,
             "validation_samples": p["validation_samples"],
             "validation_average_return": p["validation_average_return"],
             "test_effect_vs_baseline": test_effect,
+            "feature_thresholds": {"left": ql.astype(float).tolist(),
+                                   "right": qr.astype(float).tolist()},
             **m,
             "status": "validated_out_of_sample",
         })

@@ -64,23 +64,61 @@ def base_values(rows):
       "volume_momentum":float(np.mean(np.diff(v[-5:]))/(np.mean(v[-5:])+1e-12)),
       "range_position":(p-l[-20:].min())/(h[-20:].max()-l[-20:].min()+1e-12)}
 
+def ensure_pattern_features(registry):
+    """Append a stable candle-pattern vocabulary without changing existing feature order."""
+    rows=list(registry or [])
+    known={str(item.get("id")) for item in rows if isinstance(item,dict)}
+    for name in ("doji_like","hammer_candidate","shooting_star_candidate",
+                 "bullish_engulfing","bearish_engulfing"):
+        feature_id="candle_pattern_"+name
+        if feature_id not in known:
+            rows.append({"id":feature_id,"kind":"candle_pattern","pattern":name,
+                         "window":20,"origin":"candle_pattern","status":"active"})
+    return rows
+
+
 def vectorize(rows,registry):
+    """Build core, candle-pattern, and discovered interaction features deterministically."""
     cache={}; out=[]
-    for s in registry:
-        n=int(s["window"])
-        if n not in cache: cache[n]=base_values(rows[-n:])
-        b=cache[n]; x=float(b.get(s["base"],0.))
-        if s.get("other"):
-            y=float(b.get(s["other"],0.)); op=s["operation"]
-            if op=="mul": x=x*y
-            elif op=="difference": x=x-y
-            elif op=="sum": x=x+y
-            elif op=="ratio": x=x/(abs(y)+1e-8)
-            elif op=="signed_max": x=math.copysign(max(abs(x),abs(y)),x if abs(x)>=abs(y) else y)
-        t=s["transform"]
-        if t=="abs": x=abs(x)
-        elif t=="signed_log": x=math.copysign(math.log1p(abs(x)),x)
-        elif t=="tanh": x=math.tanh(x)
+    try:
+        from .patterns import detect_entry_patterns
+        detected={item.get("name") for item in detect_entry_patterns(rows,20)}
+    except Exception:
+        detected=set()
+    indexes={str(spec.get("id")):i for i,spec in enumerate(registry or []) if isinstance(spec,dict)}
+    for index,s in enumerate(registry):
+        kind=s.get("kind")
+        if kind=="candle_pattern":
+            x=float(str(s.get("pattern")) in detected)
+        elif kind=="pattern_gate":
+            li=indexes.get(str(s.get("left_feature"))); ri=indexes.get(str(s.get("right_feature")))
+            if li is None or ri is None or li>=len(out) or ri>=len(out):
+                x=0.0
+            else:
+                left_bin=int(s.get("left_bin",-1)); right_bin=int(s.get("right_bin",-1))
+                left_value=float(out[li]); right_value=float(out[ri])
+                left_edges=np.asarray(s.get("left_thresholds",[]),dtype=float)
+                right_edges=np.asarray(s.get("right_thresholds",[]),dtype=float)
+                if len(left_edges)!=2 or len(right_edges)!=2:
+                    x=0.0
+                else:
+                    x=float(int(np.digitize(left_value,left_edges))==left_bin and
+                            int(np.digitize(right_value,right_edges))==right_bin)
+        else:
+            n=int(s["window"])
+            if n not in cache: cache[n]=base_values(rows[-n:])
+            b=cache[n]; x=float(b.get(s["base"],0.))
+            if s.get("other"):
+                y=float(b.get(s["other"],0.)); op=s["operation"]
+                if op=="mul": x=x*y
+                elif op=="difference": x=x-y
+                elif op=="sum": x=x+y
+                elif op=="ratio": x=x/(abs(y)+1e-8)
+                elif op=="signed_max": x=math.copysign(max(abs(x),abs(y)),x if abs(x)>=abs(y) else y)
+            t=s.get("transform","raw")
+            if t=="abs": x=abs(x)
+            elif t=="signed_log": x=math.copysign(math.log1p(abs(x)),x)
+            elif t=="tanh": x=math.tanh(x)
         out.append(x if math.isfinite(x) else 0.)
     return np.asarray(out,dtype=np.float32)
 

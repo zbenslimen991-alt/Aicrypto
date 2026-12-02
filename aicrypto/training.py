@@ -660,9 +660,15 @@ class ModelTournament:
         incumbent=previous or {};previous_metrics=None
         if incumbent.get("selected_model") and incumbent.get("threshold") is not None:
             try:
-                old_nn=DeepSignalModel(self.input_size,self.layers,self.width,learning_rate=self.learning_rate)
-                if not old_nn.load_state_dict(incumbent.get("nn_state",{})):raise ValueError("incumbent_nn_state_unavailable")
-                old_predictions=np.asarray([ModelTournament.predict(incumbent,row,old_nn) for row in Xte],dtype=float)
+                old_state=incumbent.get("nn_state",{})
+                old_input_size=int(incumbent.get("input_size",old_state.get("input_size",self.input_size)))
+                old_layers=int(old_state.get("layers",self.layers)); old_width=int(old_state.get("width",self.width))
+                old_nn=DeepSignalModel(old_input_size,old_layers,old_width,
+                    learning_rate=float(old_state.get("learning_rate",self.learning_rate)))
+                if not old_nn.load_state_dict(old_state):raise ValueError("incumbent_nn_state_unavailable")
+                if old_input_size>self.input_size:raise ValueError("incumbent_feature_schema_is_not_append_only")
+                old_test=np.asarray([row[:old_input_size] for row in Xte],dtype=np.float32)
+                old_predictions=np.asarray([ModelTournament.predict(incumbent,row,old_nn) for row in old_test],dtype=float)
                 previous_metrics=_metrics(yte,old_predictions,rte,float(incumbent["threshold"]))
             except Exception:previous_metrics=None
         comparison_available=previous_metrics is not None
@@ -687,7 +693,8 @@ class ModelTournament:
         if len(forward_rows):
             try:
                 if incumbent.get("selected_model") and incumbent.get("threshold") is not None:
-                    old_forward=np.asarray([ModelTournament.predict(incumbent,row,old_nn) for row in Xforward],dtype=float)
+                    old_forward_rows=np.asarray([row[:old_input_size] for row in Xforward],dtype=np.float32)
+                    old_forward=np.asarray([ModelTournament.predict(incumbent,row,old_nn) for row in old_forward_rows],dtype=float)
                     old_metrics=_metrics(yforward,old_forward,rforward,float(incumbent["threshold"]))
                     forward_comparison={"available":True,"evaluation":"same_independent_forward_window",
                         "candidate":forward_test_metrics,"champion":old_metrics,
@@ -762,9 +769,11 @@ class ModelTournament:
                     # Keep one decoded estimator at a time to avoid retaining stale models.
                     _GBM_CACHE.clear()
                     _GBM_CACHE[encoded] = gbm
-                gbm_probability = float(gbm.predict_proba(
-                    np.asarray(x, dtype=np.float32).reshape(1, -1)
-                )[0, 1])
+                expected_size=int(artifact.get("input_size",len(np.asarray(x).reshape(-1))))
+                fitted=np.asarray(x,dtype=np.float32).reshape(-1)[:expected_size]
+                if len(fitted)!=expected_size:
+                    raise ValueError("Champion input vector is shorter than its saved feature schema")
+                gbm_probability = float(gbm.predict_proba(fitted.reshape(1, -1))[0, 1])
                 raw_probability = (gbm_probability if name == "gbm"
                                    else weight * gbm_probability + (1-weight) * nn_probability)
             except Exception as exc:

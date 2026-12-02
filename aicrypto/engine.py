@@ -4,7 +4,7 @@ import numpy as np
 from datetime import datetime,timezone
 from config import SETTINGS
 from .okx import OKXClient,summarize_api_errors
-from .features import build_registry,vectorize,mutate_candidates
+from .features import build_registry,vectorize,mutate_candidates,ensure_pattern_features
 from .patterns import detect_patterns,detect_entry_patterns
 from .paper import create_signal,update_signal,refresh_open_signal_levels
 from .news import fetch_and_analyze,market_news_adjustment
@@ -55,6 +55,52 @@ from .intelligence import (validate_mutations,build_ai_intelligence,market_corre
                             market_memory,signal_quality,portfolio_risk_monitor)
 
 log=logging.getLogger(__name__)
+
+
+def _migrate_samples_to_schema(samples, feature_schemas, feature_names, expected_hash):
+    """Map historical vectors by stable feature ID; new features are zero until observed."""
+    migrated=[]; incompatible=0
+    schemas=feature_schemas if isinstance(feature_schemas,dict) else {}
+    for original in samples or []:
+        if not isinstance(original,dict): continue
+        if original.get("feature_schema_hash")==expected_hash:
+            migrated.append(original); continue
+        old_names=schemas.get(str(original.get("feature_schema_hash") or ""))
+        try:
+            old_x=np.asarray(original.get("x"),dtype=np.float32).reshape(-1)
+            old_names=list(old_names) if isinstance(old_names,(list,tuple)) else []
+            if not old_names or len(old_names)!=len(old_x): raise ValueError("missing_schema_manifest")
+            old_index={str(name):i for i,name in enumerate(old_names)}
+            overlap=sum(1 for name in feature_names if str(name) in old_index)
+            if overlap/max(1,len(feature_names))<0.80: raise ValueError("insufficient_schema_overlap")
+            row=dict(original)
+            row["x"]=[float(old_x[old_index[str(name)]]) if str(name) in old_index else 0.0
+                       for name in feature_names]
+            row["feature_schema_hash"]=expected_hash
+            migrated.append(row)
+        except (TypeError,ValueError,OverflowError):
+            incompatible+=1
+    return migrated,incompatible
+
+
+def _next_genetic_architecture(state,cfg):
+    """Mutate the width and learning rate of the fixed 50-layer network per tournament."""
+    current=state.get("genetic_architecture_candidate") or {}
+    if current.get("status")=="pending": return dict(current)
+    if current.get("status")=="rejected": parent=current
+    else: parent=(state.get("model_artifact") or {}).get("nn_state") or {}
+    widths=(12,16,20,24,32); rates=(0.0001,0.0002,0.0003,0.0004)
+    try: parent_width=int(parent.get("width",cfg.model_width))
+    except (TypeError,ValueError): parent_width=int(cfg.model_width)
+    try: parent_rate=float(parent.get("learning_rate",cfg.learning_rate))
+    except (TypeError,ValueError): parent_rate=float(cfg.learning_rate)
+    width=widths[(widths.index(parent_width)+1)%len(widths)] if parent_width in widths else widths[0]
+    nearest=min(range(len(rates)),key=lambda i:abs(rates[i]-parent_rate))
+    rate=rates[(nearest+1)%len(rates)]
+    generation=int(state.get("genetic_architecture_generation",0))+1
+    return {"generation":generation,"layers":50,"width":width,"learning_rate":rate,
+            "parent_width":parent_width,"parent_learning_rate":parent_rate,
+            "origin":"genetic_architecture_mutation","status":"pending"}
 
 
 def _open_signal_symbols(signals):
@@ -170,7 +216,7 @@ def _baseline_entry_tier(probability, cfg):
     return None
 
 
-def _champion_connection_status(artifact, model_connected, expected_schema_hash):
+def _champion_connection_status(artifact, model_connected, expected_schema_hash, schema_compatible=False):
     """Return an auditable readiness state and a user-facing failure reason."""
     if not isinstance(artifact, dict) or not artifact:
         return {"active":False,"status":"missing","reason_code":"no_champion_artifact",
@@ -189,7 +235,7 @@ def _champion_connection_status(artifact, model_connected, expected_schema_hash)
     if not saved_schema:
         return {"active":False,"status":"schema_missing","reason_code":"champion_schema_missing",
                 "reason":"L'empreinte des caractéristiques du Champion est absente.","selected_model":selected}
-    if str(saved_schema)!=str(expected_schema_hash):
+    if str(saved_schema)!=str(expected_schema_hash) and not schema_compatible:
         return {"active":False,"status":"schema_mismatch","reason_code":"champion_schema_mismatch",
                 "reason":"Le schéma des caractéristiques du Champion ne correspond pas au marché actuel.",
                 "selected_model":selected,"saved_schema":saved_schema,"expected_schema":expected_schema_hash}
@@ -202,6 +248,8 @@ def _champion_connection_status(artifact, model_connected, expected_schema_hash)
             "selected_model":selected,"model_id":artifact.get("model_id"),
             "model_version":artifact.get("model_version") or selected,
             "threshold":threshold,"feature_schema_hash":saved_schema,
+            "expected_feature_schema_hash":expected_schema_hash,
+            "schema_compatible":bool(schema_compatible or str(saved_schema)==str(expected_schema_hash)),
             "accepted_at":artifact.get("accepted_at") or artifact.get("trained_at")}
 
 
@@ -213,9 +261,11 @@ def _champion_identity_matches(artifact, status, expected_schema_hash):
     model_id=artifact.get("model_id")
     if not model_id or status.get("model_id")!=model_id:
         return False
-    if status.get("feature_schema_hash")!=expected_schema_hash:
+    if status.get("feature_schema_hash")!=artifact.get("feature_schema_hash"):
         return False
-    if artifact.get("feature_schema_hash")!=expected_schema_hash:
+    if status.get("expected_feature_schema_hash")!=expected_schema_hash:
+        return False
+    if artifact.get("feature_schema_hash")!=expected_schema_hash and not status.get("schema_compatible"):
         return False
     try:
         artifact_threshold=float(artifact.get("threshold"))
@@ -407,8 +457,48 @@ def run_cycle(state):
     strategy_lab_report=backtest_pattern_strategies(market,tickers,cfg.fee_rate,cfg.slippage_rate)
     registry=state.get("features") or build_registry(cfg.feature_count)
     if len(registry)<cfg.feature_count:registry=build_registry(cfg.feature_count)
+    registry=ensure_pattern_features(registry)
+    mutation_archive=state.get("mutation_archive",[])
+    mutation_ids={str(spec.get("id")) for spec in registry}
+    mutation_promotions=0
+    for item in mutation_archive:
+        if not isinstance(item,dict) or not item.get("id"): continue
+        if item.get("promotion_status")=="active":
+            if str(item["id"]) not in mutation_ids:
+                registry.append({"id":str(item["id"]),"base":item.get("base"),"other":item.get("other"),
+                    "operation":item.get("operation"),"window":item.get("window"),"transform":item.get("transform","raw"),
+                    "origin":"genetic_mutation","mutation_id":str(item["id"]),"status":"active"})
+                mutation_ids.add(str(item["id"]))
+            continue
+        w=item.get("walk_forward") or {}
+        if (mutation_promotions<1 and item.get("status")=="validated_candidate"
+                and w.get("average_return") is not None and float(w.get("average_return") or 0)>0
+                and float(w.get("profit_factor") or 0)>1.05 and float(w.get("auc") or 0)>.52
+                and int(w.get("trades") or 0)>=10 and str(item["id"]) not in mutation_ids):
+            registry.append({"id":str(item["id"]),"base":item.get("base"),"other":item.get("other"),
+                "operation":item.get("operation"),"window":item.get("window"),"transform":item.get("transform","raw"),
+                "origin":"genetic_mutation","mutation_id":str(item["id"]),"status":"active"})
+            item["promotion_status"]="active"; item["promoted_at"]=datetime.now(timezone.utc).isoformat()
+            mutation_ids.add(str(item["id"])); mutation_promotions+=1
+    pattern_archive=state.get("pattern_feature_archive",[])
+    pattern_promotions=0
+    for item in pattern_archive:
+        if not isinstance(item,dict) or not item.get("id"): continue
+        if item.get("status")=="active":
+            if str(item["id"]) not in mutation_ids: registry.append(dict(item)); mutation_ids.add(str(item["id"]))
+            continue
+        if pattern_promotions<2 and item.get("status")=="validated_candidate" and str(item["id"]) not in mutation_ids:
+            promoted=dict(item); promoted["status"]="active"
+            registry.append(promoted); item["status"]="active"
+            item["promoted_at"]=datetime.now(timezone.utc).isoformat()
+            mutation_ids.add(str(item["id"])); pattern_promotions+=1
     state["features"]=registry
-    feature_names=[spec.get("id",f"feature_{i}") for i,spec in enumerate(registry)] + [f"news_context_{i}" for i in range(len(news_features))]
+    evolved_origins={"candle_pattern","genetic_mutation","discovered_pattern"}
+    core_indices=[i for i,spec in enumerate(registry) if spec.get("origin") not in evolved_origins]
+    evolved_indices=[i for i,spec in enumerate(registry) if spec.get("origin") in evolved_origins]
+    feature_names=([registry[i].get("id",f"feature_{i}") for i in core_indices]
+        +[f"news_context_{i}" for i in range(len(news_features))]
+        +[registry[i].get("id",f"feature_{i}") for i in evolved_indices])
     feature_schema_hash=hashlib.sha256("|".join(feature_names).encode("utf-8")).hexdigest()[:20]
     # Keep one compact manifest per feature schema so older closed samples can
     # be remapped by feature ID instead of being silently discarded forever.
@@ -436,20 +526,28 @@ def run_cycle(state):
         state["model_artifact"]=current_artifact
         state.setdefault("model_champion",{}).setdefault("model_id",current_artifact["model_id"])
     artifact_schema_matches=current_artifact.get("feature_schema_hash")==feature_schema_hash
+    saved_feature_names=feature_schemas.get(str(current_artifact.get("feature_schema_hash") or ""),[])
+    artifact_schema_compatible=(not artifact_schema_matches and isinstance(saved_feature_names,list)
+        and len(saved_feature_names)<=len(feature_names)
+        and feature_names[:len(saved_feature_names)]==saved_feature_names
+        and int(current_artifact.get("input_size",-1))==len(saved_feature_names))
     checkpoint_candidates=[]
-    if artifact_schema_matches:
+    if artifact_schema_matches or artifact_schema_compatible:
         checkpoint_candidates.append(("champion_artifact_nn_state",current_artifact.get("nn_state")))
-        if state.get("model_weights_feature_schema_hash")==feature_schema_hash:
+        if artifact_schema_matches and state.get("model_weights_feature_schema_hash")==feature_schema_hash:
             checkpoint_candidates.append(("persisted_model_weights",state.get("model_weights")))
+    champion_input_size=(int(current_artifact.get("input_size")) if artifact_schema_compatible
+                         else len(feature_names))
     model,model_connected,checkpoint_source,checkpoint_error=_restore_model_checkpoint(
-        len(registry)+len(news_features),checkpoint_candidates,cfg.learning_rate
+        champion_input_size,checkpoint_candidates,cfg.learning_rate
     )
+    state["champion_schema_compatible"]=bool(artifact_schema_compatible)
     inference_error=None
     if model_connected:
         # A loaded NN checkpoint alone is insufficient for GBM/ensemble Champions.
         # Validate the complete selected inference path before marking Champion active.
         inference_ok,inference_error=_validate_champion_inference(
-            current_artifact,model,len(registry)+len(news_features)
+            current_artifact,model,model.input_size
         )
         if not inference_ok:
             model_connected=False
@@ -457,14 +555,16 @@ def run_cycle(state):
                       current_artifact.get("selected_model"),inference_error)
         else:
             # Normalize the runtime checkpoint only after full inference validation.
-            state["model_weights"]=model.state_dict()
-            state["model_weights_feature_schema_hash"]=feature_schema_hash
+            if artifact_schema_matches:
+                state["model_weights"]=model.state_dict()
+                state["model_weights_feature_schema_hash"]=feature_schema_hash
             log.info("CHAMPION_WEIGHTS_RESTORED source=%s layers=%s width=%s input=%s",
                      checkpoint_source,model.layers,model.width,model.input_size)
     else:
         log.error("CHAMPION_WEIGHTS_RESTORE_FAILED reason=%s",checkpoint_error)
     state["model_connected"]=bool(model_connected)
-    state["champion_status"]=_champion_connection_status(current_artifact,model_connected,feature_schema_hash)
+    state["champion_status"]=_champion_connection_status(current_artifact,model_connected,feature_schema_hash,
+        schema_compatible=artifact_schema_compatible)
     if inference_error:
         state["champion_status"]={**state["champion_status"],"status":"inference_artifact_missing",
             "reason_code":"champion_inference_artifact_invalid",
@@ -511,13 +611,19 @@ def run_cycle(state):
             closed_samples_seen, training_schedule["last_training_closed_count"],
             training_schedule["new_closed_since_last_training"]
         )
+        architecture_candidate=_next_genetic_architecture(state,cfg)
+        state["genetic_architecture_candidate"]=architecture_candidate
+        state["genetic_architecture_generation"]=int(architecture_candidate.get("generation",0))
         tournament = ModelTournament(
-            len(registry) + len(news_features), layers=cfg.model_layers,
-            width=cfg.model_width, learning_rate=cfg.learning_rate,
+            len(feature_names), layers=int(architecture_candidate["layers"]),
+            width=int(architecture_candidate["width"]),
+            learning_rate=float(architecture_candidate["learning_rate"]),
             feature_names=feature_names
         )
         try:
-            previous_artifact=(current_artifact if artifact_schema_matches else {})
+            # Append-only feature schemas keep every old Champion input at the same prefix,
+            # allowing a fair same-window comparison before any replacement.
+            previous_artifact=(current_artifact if current_artifact else {})
             report, artifact = tournament.run(
                 state["closed_samples"], previous=previous_artifact,
                 feature_schemas=feature_schemas
@@ -531,8 +637,15 @@ def run_cycle(state):
                 "samples": 0, "data_quality": {}
             }, {}
         training_stamp = datetime.now(timezone.utc).isoformat()
+        architecture_candidate.update({"status":"accepted" if report.get("accepted") else "rejected",
+            "tested_at":training_stamp,"selected_model":report.get("selected_model"),
+            "test_metrics":report.get("test",{}),"reason":report.get("reason")})
+        state["genetic_architecture_candidate"]=architecture_candidate
+        state.setdefault("genetic_architecture_archive",[]).append(dict(architecture_candidate))
+        state["genetic_architecture_archive"]=state["genetic_architecture_archive"][-100:]
         state["model_training"] = {
             **report, "trained_at": training_stamp,
+            "genetic_architecture":dict(architecture_candidate),
             "feature_count": len(registry) + len(news_features),
             "feature_schema_hash": feature_schema_hash,
             "closed_samples_seen": closed_samples_seen,
@@ -565,6 +678,7 @@ def run_cycle(state):
                 state["model_artifact"] = artifact
                 state["model_weights"] = model.state_dict()
                 state["model_weights_feature_schema_hash"] = feature_schema_hash
+                state["champion_schema_compatible"] = False
                 state["model_connected"] = True
                 state["model_champion"] = {
                     "selected_model": report["selected_model"],"model_version":report["selected_model"],
@@ -613,8 +727,10 @@ def run_cycle(state):
                 key=f"{symbol}:{tf}:{pat['name']}"
                 if key not in state["patterns"]:state["patterns"].append(key)
             base_vector=vectorize(candles,registry)
-            # News/macro context is appended to the feature vector and stored with each signal.
-            vector=np.concatenate((np.asarray(base_vector,dtype=np.float32),np.asarray(news_features,dtype=np.float32)))
+            # Preserve the historical core+news prefix; all evolved features are appended after it.
+            ordered_vector=np.concatenate((base_vector[core_indices],np.asarray(news_features,dtype=np.float32),
+                                           base_vector[evolved_indices]))
+            vector=np.asarray(ordered_vector,dtype=np.float32)
             decision_diagnostics=predict_decision_heads(vector,state.get("decision_policy",{}))
             artifact=state.get("model_artifact", {})
             champion_status=state.get("champion_status",{})
@@ -825,8 +941,8 @@ def run_cycle(state):
     prior_patterns=state.get("pattern_discovery") or {}
     if closed or not prior_patterns or prior_patterns.get("feature_schema_hash") != feature_schema_hash:
         # Interaction discovery requires identical feature semantics, not merely equal vector width.
-        pattern_samples=[row for row in state.get("closed_samples",[])
-                         if isinstance(row,dict) and row.get("feature_schema_hash")==feature_schema_hash]
+        pattern_samples,_pattern_incompatible=_migrate_samples_to_schema(
+            state.get("closed_samples",[]),feature_schemas,feature_names,feature_schema_hash)
         state["pattern_discovery"]=discover_feature_interactions(
             pattern_samples, feature_names,
             max_features=18, min_total_samples=120,
@@ -834,6 +950,25 @@ def run_cycle(state):
         )
         state["pattern_discovery"]["feature_schema_hash"]=feature_schema_hash
         state["pattern_discovery"]["updated_at"]=datetime.now(timezone.utc).isoformat()
+        pattern_archive={item.get("id"):item for item in state.get("pattern_feature_archive",[]) if item.get("id")}
+        for pattern in (state["pattern_discovery"].get("validated_patterns") or []):
+            conditions=pattern.get("condition") or []; thresholds=pattern.get("feature_thresholds") or {}
+            if len(conditions)!=2 or not thresholds.get("left") or not thresholds.get("right"): continue
+            if int(pattern.get("samples") or 0)<30 or float(pattern.get("test_effect_vs_baseline") or 0)<=0: continue
+            if pattern.get("type")=="winning" and (float(pattern.get("average_return") or 0)<=0
+                    or float(pattern.get("profit_factor") or 0)<=1.05): continue
+            if pattern.get("type")=="loss_risk" and float(pattern.get("average_return") or 0)>=0: continue
+            seed=(str(conditions)+str(thresholds)+str(pattern.get("type")))
+            pattern_id="discovered_pattern_"+hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12]
+            pattern_archive[pattern_id]={"id":pattern_id,"kind":"pattern_gate",
+                "left_feature":conditions[0].get("feature"),"left_bin":["low","medium","high"].index(conditions[0].get("bin")),
+                "right_feature":conditions[1].get("feature"),"right_bin":["low","medium","high"].index(conditions[1].get("bin")),
+                "left_thresholds":thresholds["left"],"right_thresholds":thresholds["right"],
+                "pattern_type":pattern.get("type"),"origin":"discovered_pattern",
+                "samples":pattern.get("samples"),"average_return":pattern.get("average_return"),
+                "profit_factor":pattern.get("profit_factor"),"test_effect_vs_baseline":pattern.get("test_effect_vs_baseline"),
+                "status":"validated_candidate"}
+        state["pattern_feature_archive"]=list(pattern_archive.values())[-200:]
 
     training_record=state.get("model_training",{})
     trained_at=training_record.get("trained_at")
@@ -866,12 +1001,10 @@ def run_cycle(state):
     # Genetic candidates must be tested only against the exact feature schema
     # that produced the current registry. Historical incompatible rows remain stored.
     all_mutation_samples=[row for row in state.get("closed_samples",[]) if isinstance(row,dict)]
-    compatible_mutation_samples=[
-        row for row in all_mutation_samples
-        if row.get("feature_schema_hash")==feature_schema_hash
-    ]
+    compatible_mutation_samples,schema_migration_failures=_migrate_samples_to_schema(
+        all_mutation_samples,feature_schemas,feature_names,feature_schema_hash)
     state["mutation_candidates"]=validate_mutations(
-        registry,raw_candidates,all_mutation_samples,min_samples=150,
+        registry,raw_candidates,compatible_mutation_samples,min_samples=150,
         expected_schema_hash=feature_schema_hash
     )
     mutation_validation=(state["mutation_candidates"][0].get("walk_forward",{}).get("validation",{})
@@ -880,7 +1013,8 @@ def run_cycle(state):
         **mutation_validation,
         "input_samples":len(all_mutation_samples),
         "schema_compatible_samples":len(compatible_mutation_samples),
-        "schema_incompatible_samples":len(all_mutation_samples)-len(compatible_mutation_samples),
+        "schema_incompatible_samples":schema_migration_failures,
+        "schema_migrated_samples":len(compatible_mutation_samples)-len([r for r in all_mutation_samples if r.get("feature_schema_hash")==feature_schema_hash]),
         "required_samples":150
     }
     # Keep an auditable archive of candidates that passed every walk-forward fold.
@@ -911,7 +1045,12 @@ def run_cycle(state):
             "high_diversity" if stagnation>=20 else "expanded_recombination" if stagnation>=10 else
             "adaptive_exploration" if stagnation>=5 else "balanced_search"),
         "search_strategy":"elite_recombination_plus_seeded_diverse_exploration",
-        "promotion_rule":"three_purged_walk_forward_folds; no automatic feature promotion"
+        "promotion_rule":"three_purged_walk_forward_folds_then_append_only_feature_promotion",
+        "promoted_mutation_features":sum(1 for item in state.get("mutation_archive",[]) if item.get("promotion_status")=="active"),
+        "promoted_pattern_features":sum(1 for item in state.get("pattern_feature_archive",[]) if item.get("status")=="active"),
+        "candle_pattern_features":sum(1 for item in registry if item.get("origin")=="candle_pattern"),
+        "architecture_candidate":state.get("genetic_architecture_candidate",{}),
+        "architecture_trials":len(state.get("genetic_architecture_archive",[]))
     }
     state["ai_intelligence"]=build_ai_intelligence(
         state.get("closed_samples",[]),registry,state.get("model_training",{}),
@@ -920,6 +1059,10 @@ def run_cycle(state):
     state["ai_intelligence"]["pre_champion_signal_selection"]=state.get("pre_champion_signal_selection",{})
     state["ai_intelligence"]["champion_status"]=state.get("champion_status",{})
     state["ai_intelligence"]["genetic_evolution"]["evolution_status"]=state.get("genetic_evolution_status",{})
+    state["ai_intelligence"]["genetic_evolution"]["architecture"]=state.get("genetic_architecture_candidate",{})
+    state["ai_intelligence"]["genetic_evolution"]["architecture_archive"]=state.get("genetic_architecture_archive",[])[-20:]
+    state["ai_intelligence"]["genetic_evolution"]["promoted_mutation_features"]=[x for x in state.get("mutation_archive",[]) if x.get("promotion_status")=="active"][-20:]
+    state["ai_intelligence"]["genetic_evolution"]["pattern_feature_archive"]=state.get("pattern_feature_archive",[])[-30:]
     state["ai_intelligence"]["market_correlations"]=market_correlations(market)
     state["ai_intelligence"]["portfolio_risk"]=portfolio_risk_monitor(state.get("signals",[]),state["ai_intelligence"]["market_correlations"])
     state["ai_intelligence"]["market_regime"]=current_regime
@@ -976,7 +1119,8 @@ def run_cycle(state):
         state["champion_status"]=previous_champion_status
     else:
         state["champion_status"]=_champion_connection_status(
-            final_artifact,bool(state.get("model_connected",False)),feature_schema_hash)
+            final_artifact,bool(state.get("model_connected",False)),feature_schema_hash,
+            schema_compatible=bool(state.get("champion_schema_compatible",False)))
     state["model_connected"]=bool(state["champion_status"].get("active"))
     state["ai_intelligence"]["champion_status"]=state["champion_status"]
     log.info("CHAMPION_STATUS active=%s status=%s reason=%s model=%s",
