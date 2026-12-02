@@ -132,22 +132,37 @@ jobs:
           # checkout to the latest main commit. Otherwise reset --hard would
           # silently discard the SQLite/JSON changes made by this scan.
           cp -a state "$SNAPSHOT/state"
-          git fetch --depth=1 origin main
-          git reset --hard origin/main
-          rm -rf state
-          mkdir -p docs
-          cp -a "$SNAPSHOT/data.json" docs/data.json
-          cp -a "$SNAPSHOT/state" state
-          # main is the user's requested durable source of truth: publish every
-          # cycle's complete state, including all SQLite shards and runtime parts.
-          git add -f state/
-          git add .gitignore docs/data.json
-          if git diff --cached --quiet; then
-            echo "No state or dashboard changes to publish."
-            exit 0
+          # Retry if another workflow or dashboard commit advances main while this
+          # scan is publishing. Rebase the same complete snapshot on the newest
+          # main; never force-push or discard the scan's freshly produced state.
+          PUSHED=0
+          for ATTEMPT in 1 2 3 4 5; do
+            echo "Publishing scan snapshot (attempt $ATTEMPT/5)."
+            git fetch --depth=1 origin main
+            git reset --hard origin/main
+            rm -rf state
+            mkdir -p docs
+            cp -a "$SNAPSHOT/data.json" docs/data.json
+            cp -a "$SNAPSHOT/state" state
+            git add -f state/
+            git add .gitignore docs/data.json
+            if git diff --cached --quiet; then
+              echo "No state or dashboard changes to publish."
+              PUSHED=1
+              break
+            fi
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "chore: persist complete runtime state and dashboard"
+            if git push origin HEAD:main; then
+              PUSHED=1
+              break
+            fi
+            echo "main advanced during push; retrying against its latest commit."
+            sleep $((ATTEMPT * 3))
+          done
+          if [ "$PUSHED" -ne 1 ]; then
+            echo "Could not publish scan state after 5 attempts." >&2
+            exit 1
           fi
-          git commit -m "chore: persist complete runtime state and dashboard"
-          git push origin HEAD:main
       - name: Dispatch next bounded cycle
         if: github.event_name == 'workflow_dispatch' && inputs.chain && fromJSON(inputs.remaining_cycles) > 1
         env:
