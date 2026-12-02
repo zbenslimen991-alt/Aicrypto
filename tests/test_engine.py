@@ -1,10 +1,40 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint
+from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches
 from aicrypto.paper import create_signal, update_signal, _net_return_at_price
 from aicrypto.model import DeepSignalModel
 
+
+
+
+class ChampionIdentityTests(unittest.TestCase):
+    def test_active_status_exposes_the_exact_approved_artifact_identity(self):
+        artifact={"selected_model":"ens","model_id":"new-id","model_version":"ens",
+                  "threshold":0.108,"feature_schema_hash":"schema","accepted_at":"2026-12-02T18:05:26Z"}
+        status=_champion_connection_status(artifact,True,"schema")
+        self.assertTrue(status["active"])
+        self.assertEqual(status["model_id"],"new-id")
+        self.assertEqual(status["threshold"],0.108)
+        self.assertTrue(_champion_identity_matches(artifact,status,"schema"))
+
+    def test_old_model_id_or_threshold_cannot_authorize_live_signals(self):
+        artifact={"selected_model":"ens","model_id":"new-id","threshold":0.108,
+                  "feature_schema_hash":"schema"}
+        status={"active":True,"model_id":"old-id","threshold":0.123,
+                "feature_schema_hash":"schema"}
+        self.assertFalse(_champion_identity_matches(artifact,status,"schema"))
+        status["model_id"]="new-id"
+        self.assertFalse(_champion_identity_matches(artifact,status,"schema"))
+        status["threshold"]=0.108
+        self.assertTrue(_champion_identity_matches(artifact,status,"schema"))
+
+    def test_schema_mismatch_fails_closed(self):
+        artifact={"selected_model":"ens","model_id":"same-id","threshold":0.5,
+                  "feature_schema_hash":"old-schema"}
+        status={"active":True,"model_id":"same-id","threshold":0.5,
+                "feature_schema_hash":"old-schema"}
+        self.assertFalse(_champion_identity_matches(artifact,status,"new-schema"))
 
 
 class ChampionCheckpointArchitectureTests(unittest.TestCase):
