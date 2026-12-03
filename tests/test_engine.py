@@ -145,6 +145,33 @@ class TrainingScheduleTests(unittest.TestCase):
         self.assertEqual(result["status"], "waiting_for_first_closed_signal")
 
 
+class TopTenSignalSelectionTests(unittest.TestCase):
+    def test_only_top_ten_are_considered_and_rank_11_is_never_backfilled(self):
+        candidates=[{"symbol":f"COIN{i}-USDT","score":1.0-i/100,"timeframe":"5m"} for i in range(12)]
+        selected,budget=_select_pre_champion_candidates(candidates,set(),limit=10)
+        self.assertEqual(len(selected),10)
+        self.assertEqual(selected[0]["symbol"],"COIN0-USDT")
+        self.assertEqual(selected[-1]["symbol"],"COIN9-USDT")
+        self.assertEqual(budget["limit_per_cycle"],10)
+        self.assertEqual(budget["ranked_top_n"],10)
+        self.assertFalse(budget["backfill_enabled"])
+
+    def test_open_assets_inside_top_ten_are_skipped_without_backfill(self):
+        candidates=[{"symbol":f"COIN{i}-USDT","score":1.0-i/100} for i in range(12)]
+        selected,budget=_select_pre_champion_candidates(candidates,{"COIN0-USDT","COIN1-USDT"},limit=10)
+        self.assertEqual(len(selected),8)
+        self.assertNotIn("COIN10-USDT",{x["symbol"] for x in selected})
+        self.assertEqual(budget["skipped_open_assets"],2)
+
+    def test_duplicate_timeframes_for_same_asset_only_select_one(self):
+        candidates=[{"symbol":"BTC-USDT","score":0.99,"timeframe":"5m"},
+                    {"symbol":"BTC-USDT","score":0.98,"timeframe":"1H"}]
+        selected,budget=_select_pre_champion_candidates(candidates,set(),limit=10)
+        self.assertEqual(len(selected),1)
+        self.assertEqual(selected[0]["timeframe"],"5m")
+        self.assertEqual(budget["skipped_duplicate_timeframes"],1)
+
+
 class OpenSignalUniquenessTests(unittest.TestCase):
     def test_open_asset_blocks_every_other_timeframe(self):
         signals = [
