@@ -107,7 +107,7 @@ def _open_signal_symbols(signals):
     """Return assets that already have an OPEN signal, ignoring timeframe."""
     return {s.get("symbol") for s in signals if s.get("status") == "OPEN" and s.get("symbol")}
 
-def _select_pre_champion_candidates(candidates, open_symbols, limit=50):
+def _select_pre_champion_candidates(candidates, open_symbols, limit=10):
     """Rank all candidates, freeze top-N, then skip open/duplicate assets without backfilling."""
     open_symbols=set(open_symbols or ())
     ranked=sorted(candidates,key=lambda row:float(row.get("score",0.0)),reverse=True)
@@ -848,7 +848,7 @@ def run_cycle(state):
     # never backfill from rank 51+, whether or not a Champion is active.
     champion_active=bool(state.get("champion_status",{}).get("active"))
     selected_candidates,selection_budget=_select_pre_champion_candidates(
-        pending_signal_candidates,open_symbols,limit=50
+        pending_signal_candidates,open_symbols,limit=10
     )
     for candidate in selected_candidates:
         symbol=candidate["symbol"]
@@ -912,19 +912,19 @@ def run_cycle(state):
             "news_items_24h":len(state.get("news",[])),
             "economic_events_24h":len(state.get("economic_events",[]))
         }
-        signal["top_50_selection"]=True
+        signal["top_10_selection"]=True
         signal["selection_rank"]=candidate.get("_selection_rank")
         state["signals"].append(signal)
         open_symbols.add(symbol)
     state["pre_champion_signal_selection"]={
         "enabled":True,"champion_required":True,
         "champion_active":champion_active,"no_champion_action":"no_new_signals",
-        "limit_per_cycle":50,
+        "limit_per_cycle":10,
         "candidates_this_cycle":len(pending_signal_candidates),
         "selected_this_cycle":len(selected_candidates),
         "selection_details":selection_budget,
         "open_asset_rule":"one_open_signal_per_asset_across_all_timeframes",
-        "ranking":"quality_adjusted_score_desc_top_50_no_backfill"
+        "ranking":"quality_adjusted_score_desc_top_10_no_backfill"
     }
     # Existing signals were advanced before Champion selection and market scoring.
     # Keep the complete closed-signal history; SQLite is the durable canonical store.
