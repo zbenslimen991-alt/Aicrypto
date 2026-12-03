@@ -65,6 +65,25 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(data["open_signals"][0]["trailing_locked_net_pct"],0.01)
 
 
+    def test_exit_method_statistics_cover_complete_closed_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);db=root/"signals.sqlite";out=root/"docs"/"data.json"
+            initialize(db)
+            base={"symbol":"BTC-USDT","timeframe":"5m","created_ts":100,"last_processed_ts":200,
+                  "entry":100.0,"tp":104.0,"sl":98.0,"initial_sl":98.0,"score":0.8,"features":[0.1]}
+            reasons=("TAKE_PROFIT","STOP_LOSS","TRAILING_STOP","TIME_EXIT","UNKNOWN")
+            rows=[{**base,"id":f"closed-{i}","status":"CLOSED","closed_ts":200+i,
+                   "exit_reason":reason,"net_return":0.01,"label":1} for i,reason in enumerate(reasons)]
+            persist_signals(db,rows)
+            data=export_dashboard(db,out,{"stats":{"cycles":1},"features":[],"patterns":[]})
+            stats=data["overview"]["exit_statistics"]
+            self.assertEqual(stats["total"],5)
+            self.assertEqual(stats["tp"],{"count":1,"percentage":0.2})
+            self.assertEqual(stats["sl"],{"count":1,"percentage":0.2})
+            self.assertEqual(stats["trailing"],{"count":1,"percentage":0.2})
+            self.assertEqual(stats["time_exit"],{"count":1,"percentage":0.2})
+            self.assertEqual(stats["unclassified"],1)
+
     def test_closed_performance_points_are_exported_oldest_to_newest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); db=root/"signals.sqlite"; out=root/"docs"/"data.json"
