@@ -172,6 +172,20 @@ def export_dashboard(db_path, output_path, state):
                        sorted(news_sources.items(),key=lambda pair:(-pair[1],pair[0]))[:5]],
         "directional_articles":news_directional
     }
+    # Exit-method statistics use the complete closed SQLite history, not the 100-row UI table.
+    exit_reason_groups={
+        "tp":{"TAKE_PROFIT","TP_HIT","TAKE_PROFIT_HIT"},
+        "sl":{"STOP_LOSS","SL_HIT","STOP_LOSS_HIT"},
+        "trailing":{"TRAILING_STOP","TRAILING_SL","SL_TRAILING","TRAILING_STOP_HIT"},
+        "time_exit":{"TIME_EXIT","TIME_EXIT_HIT","MAX_HOLD_TIME","TIME_LIMIT"},
+    }
+    normalized_reasons=[str(row.get("exit_reason") or "").strip().upper() for row in closed]
+    exit_statistics={"total":len(closed)}
+    for group,aliases in exit_reason_groups.items():
+        count=sum(1 for reason in normalized_reasons if reason in aliases)
+        exit_statistics[group]={"count":count,"percentage":count/len(closed) if closed else 0.0}
+    exit_statistics["unclassified"]=max(0,len(closed)-sum(exit_statistics[k]["count"] for k in exit_reason_groups))
+
     payload={
       "schema_version":1,
       "generated_at":datetime.now(timezone.utc).isoformat(),
@@ -181,6 +195,7 @@ def export_dashboard(db_path, output_path, state):
         "cycles":stats.get("cycles",0),"symbols_seen":stats.get("symbols_seen",0),
         "streams_seen":stats.get("streams_seen",0),"signals_total":snapshot["total"],
         "signals_open":counts.get("OPEN",0),"signals_closed":closed_count,
+        "exit_statistics":exit_statistics,
         "winning_signals":int(snapshot.get("wins",0)),
         "losing_signals":max(0,closed_count-int(snapshot.get("wins",0))),
         "win_rate":(snapshot["wins"]/closed_count if closed_count else None),
