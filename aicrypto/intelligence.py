@@ -87,12 +87,20 @@ def risk_monitor(samples):
     }
 
 
-def model_drift(samples, registry=None, recent_window=50, baseline_window=200):
-    """Detect feature-distribution drift between recent and preceding closed samples."""
-    rows = [row for row in (samples or []) if isinstance(row, dict)
-            and isinstance(row.get("x"), (list, tuple))]
+def model_drift(samples, registry=None, recent_window=50, baseline_window=200,
+                expected_schema_hash=None):
+    """Detect feature drift only across comparable closed-sample schemas."""
+    source_rows = [row for row in (samples or []) if isinstance(row, dict)
+                   and isinstance(row.get("x"), (list, tuple))]
+    schema_excluded = 0
+    if expected_schema_hash is not None:
+        schema_excluded = sum(1 for row in source_rows
+                              if row.get("feature_schema_hash") != expected_schema_hash)
+        source_rows = [row for row in source_rows
+                       if row.get("feature_schema_hash") == expected_schema_hash]
+    rows = source_rows
     if len(rows) < recent_window + 30:
-        return {"status": "insufficient_data", "samples": len(rows),
+        return {"status": "insufficient_data", "samples": len(rows), "schema_excluded_samples": schema_excluded,
                 "required": recent_window + 30, "drifted_features": []}
     has_entry_timestamps = bool(rows) and all(row.get("entry_ts") and row.get("closed_ts") for row in rows)
     if has_entry_timestamps:
@@ -114,7 +122,8 @@ def model_drift(samples, registry=None, recent_window=50, baseline_window=200):
     order = np.argsort(standardized)[::-1]
     names = {}
     for index, spec in enumerate(registry or []):
-        names[index] = spec.get("id", f"feature_{index}")
+        names[index] = (spec.get("id", f"feature_{index}") if isinstance(spec, dict)
+                       else str(spec))
     top = [{"index": int(i), "feature": names.get(int(i), f"feature_{int(i)}"),
             "standardized_shift": float(standardized[i])}
            for i in order[:10] if standardized[i] >= 0.5]
@@ -140,7 +149,7 @@ def model_drift(samples, registry=None, recent_window=50, baseline_window=200):
         "status": "drift_detected" if drifted else "stable",
         "outcome_drift": outcome_drift,
         "baseline_samples": int(len(baseline)),
-        "recent_samples": int(len(recent)),
+        "recent_samples": int(len(recent)), "schema_excluded_samples": schema_excluded,
         "features_checked": int(width),
         "drifted_feature_count": drifted,
         "mean_standardized_shift": float(standardized.mean()),
@@ -914,7 +923,8 @@ def portfolio_risk_monitor(open_signals, correlations=None):
 
 
 def outcome_learning_insights(samples, feature_names=None, min_class_samples=12,
-                              discovery_fraction=0.70, max_features=20):
+                              discovery_fraction=0.70, max_features=20,
+                              expected_schema_hash=None):
     """Explain winner/loser feature associations with a chronological holdout.
 
     Descriptive only: it never changes Champion scores, thresholds or entries.
@@ -923,6 +933,12 @@ def outcome_learning_insights(samples, feature_names=None, min_class_samples=12,
     """
     valid, seen = [], set()
     input_rows = [row for row in (samples or []) if isinstance(row, dict)]
+    schema_excluded = 0
+    if expected_schema_hash is not None:
+        schema_excluded = sum(1 for row in input_rows
+                              if row.get("feature_schema_hash") != expected_schema_hash)
+        input_rows = [row for row in input_rows
+                      if row.get("feature_schema_hash") == expected_schema_hash]
     for row in input_rows:
         sid = row.get("signal_id")
         if sid is not None and sid in seen:
@@ -941,7 +957,8 @@ def outcome_learning_insights(samples, feature_names=None, min_class_samples=12,
     valid.sort(key=lambda item: (item[0], item[1]))
     result = {
         "status": "insufficient_history", "method": "chronological_winner_loser_effect_replication",
-        "input_samples": len(input_rows), "valid_unique_samples": len(valid),
+        "input_samples": sum(1 for row in (samples or []) if isinstance(row, dict)),
+        "schema_excluded_samples": schema_excluded, "valid_unique_samples": len(valid),
         "duplicate_samples": max(0, sum(1 for row in input_rows if row.get("signal_id") is not None) - len(seen)),
         "discovery_samples": 0, "holdout_samples": 0, "features_checked": 0,
         "validated_associations": [], "limitations": [
