@@ -205,7 +205,7 @@ def export_dashboard(db_path, output_path, state):
       },
       "open_signals":[_signal_summary(x) for x in opened],
       "pending_entry_signals":[{k:x.get(k) for k in ("id","symbol","timeframe","created_ts","expires_at","entry_zone_low","entry_zone_high","entry_preferred","initial_market_price","score","model_probability","model_id","selection_rank","status")} for x in state.get("pending_entries",[]) if isinstance(x,dict)],
-      "pending_entry_history":state.get("pending_entry_history",[])[-30:],
+      "pending_entry_history":[{k:x.get(k) for k in ("id","symbol","timeframe","created_ts","expired_ts","status","cancel_reason","entry_zone_low","entry_zone_high","model_probability")} for x in state.get("pending_entry_history",[])[-30:] if isinstance(x,dict)],
       "closed_signals":[_signal_summary(x,closed=True) for x in closed[:100]],
       # Keep the chart history complete while the detailed table stays compact.
       "closed_performance":[[_safe_float(x.get("net_return")),(int(x.get("closed_ts")) if isinstance(x.get("closed_ts"),(int,float)) else _timestamp_ms(x.get("closed_ts"))) ] for x in reversed(closed) if x.get("net_return") is not None],
