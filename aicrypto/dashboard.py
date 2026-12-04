@@ -48,7 +48,7 @@ def _compact_public(value, array_limit=30, string_limit=500, depth=0, max_depth=
         return result
     if isinstance(value,(list,tuple)):
         rows=list(value)
-        limit=None if key_hint in ("open_signals","closed_signals","closed_performance","symbols","strategies","timeframes","regimes") else 20 if key_hint=="news" else array_limit
+        limit=None if key_hint in ("open_signals","pending_entry_signals","closed_signals","closed_performance","symbols","strategies","timeframes","regimes") else 20 if key_hint=="news" else array_limit
         if limit is not None and len(rows)>limit:
             rows=rows[-limit:] if key_hint in ("history","mutation_history","patterns","mutation_archive") else rows[:limit]
         return [_compact_public(x,array_limit,string_limit,depth+1,max_depth) for x in rows]
@@ -194,7 +194,7 @@ def export_dashboard(db_path, output_path, state):
         "market":"OKX Spot USDT","timeframes":["5m","15m","1H","4H","1D"],
         "cycles":stats.get("cycles",0),"symbols_seen":stats.get("symbols_seen",0),
         "streams_seen":stats.get("streams_seen",0),"signals_total":snapshot["total"],
-        "signals_open":counts.get("OPEN",0),"signals_closed":closed_count,
+        "signals_open":counts.get("OPEN",0),"signals_pending_entry":len(state.get("pending_entries",[])),"signals_closed":closed_count,
         "exit_statistics":exit_statistics,
         "winning_signals":int(snapshot.get("wins",0)),
         "losing_signals":max(0,closed_count-int(snapshot.get("wins",0))),
@@ -204,6 +204,8 @@ def export_dashboard(db_path, output_path, state):
         "last_cycle_utc":stats.get("last_cycle_utc"),"api_errors":stats.get("errors",0)
       },
       "open_signals":[_signal_summary(x) for x in opened],
+      "pending_entry_signals":[{k:x.get(k) for k in ("id","symbol","timeframe","created_ts","expires_at","entry_zone_low","entry_zone_high","entry_preferred","initial_market_price","score","model_probability","model_id","selection_rank","status")} for x in state.get("pending_entries",[]) if isinstance(x,dict)],
+      "pending_entry_history":state.get("pending_entry_history",[])[-30:],
       "closed_signals":[_signal_summary(x,closed=True) for x in closed[:100]],
       # Keep the chart history complete while the detailed table stays compact.
       "closed_performance":[[_safe_float(x.get("net_return")),(int(x.get("closed_ts")) if isinstance(x.get("closed_ts"),(int,float)) else _timestamp_ms(x.get("closed_ts"))) ] for x in reversed(closed) if x.get("net_return") is not None],
