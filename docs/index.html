@@ -119,7 +119,6 @@ main{min-width:0}.section{display:none;min-width:0;visibility:visible;animation:
  </div></div>
  <div class="crypto-ticker-meta" id="cryptoTickerStatus">Connexion…</div>
 </div>
-
 <div class="grid kpis" id="exitMethodKpis" style="margin-top:13px">
 <div class="card"><div class="kpi-label">Sorties · TP</div><div class="kpi-value good" id="exitTpCount">—</div><div class="kpi-foot" id="exitTpPct">—</div></div>
 <div class="card"><div class="kpi-label">Sorties · SL</div><div class="kpi-value bad" id="exitSlCount">—</div><div class="kpi-foot" id="exitSlPct">—</div></div>
@@ -461,95 +460,7 @@ function cryptoTickerItem(asset,row){
  const change=Number.isFinite(last)&&Number.isFinite(open)&&open>0?(last-open)/open*100:null;
  const cls=change===null?'':change>=0?'up':'down';
  const sign=change!==null&&change>0?'+':'';
- return '<div class="crypto-ticker-item"><span class="crypto-ticker-symbol">'+asset.symbol+'</span><span class="crypto-ticker-price">
- let payload=null;
- try{
-  // Read only the live repository file. Never fall back to a potentially stale
-  // GitHub Pages copy: if this request fails, show an explicit source error.
-  const candidates=[
-   'https://raw.githubusercontent.com/zbenslimen991-alt/Aicrypto/main/docs/data.json'
-  ];
-  let lastFetchError=null;
-  for(const base of candidates){
-   try{
-    const url=base+(base.includes('?')?'&':'?')+'v='+Date.now();
-    const response=await fetch(url,{cache:'no-store'});
-    if(!response.ok)throw new Error('HTTP '+response.status+' — '+base);
-    payload=await response.json();
-    if(!payload||typeof payload!=='object'||!payload.overview)throw new Error('JSON invalide — '+base);
-    break;
-   }catch(error){lastFetchError=error;}
-  }
-  if(!payload)throw new Error('FETCH: '+String(lastFetchError?.message||lastFetchError||'échec inconnu'));
- }catch(error){
-  $('connection').textContent='Source directe docs/data.json indisponible : '+String(error.message||error).slice(0,120);
-  if(!DATA){
-   $('openTable').innerHTML='<div class="empty">Échec du chargement des données : '+safe(error.message||error)+'</div>';
-   $('geneticMutationTable').innerHTML='<div class="empty">Échec du chargement des mutations : '+safe(error.message||error)+'</div>';
-  }
-  return;
- }
- try{
-  render(payload);
-  updateDataFreshness();
-  $('connection').textContent='JSON synchronisé';
-  if(document.querySelector('.nav.active'))showTab(document.querySelector('.nav.active').dataset.tab);
- }catch(error){
-  console.error('AICRYPTO_RENDER_ERROR',error);
-  $('connection').textContent='JSON reçu — erreur affichage : '+String(error.message||error).slice(0,140);
-  const detail=safe(error.stack||error.message||error);
-  $('openTable').innerHTML='<div class="empty">Les données JSON sont chargées, mais le rendu du tableau a échoué.<pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+detail+'</pre></div>';
-  $('geneticMutationTable').innerHTML='<div class="empty">Erreur JavaScript pendant le rendu. Consultez le détail affiché dans le tableau principal.</div>';
- }
-}
-function showTab(tab,addHistory=true){
- const target=document.getElementById(tab);
- if(!target||!target.classList.contains('section'))return false;
- document.querySelectorAll('main .section').forEach(section=>{
-  const active=section===target;
-  section.classList.toggle('active',active);
-  section.style.display=active?'block':'none';
-  section.setAttribute('aria-hidden',active?'false':'true');
- });
- document.querySelectorAll('.nav[data-tab]').forEach(button=>{
-  const active=button.dataset.tab===tab;
-  button.classList.toggle('active',active);
-  button.setAttribute('aria-selected',active?'true':'false');
-  button.setAttribute('aria-current',active?'page':'false');
- });
- if(location.hash!=='#'+tab){
-  const nextUrl=new URL(location.href);nextUrl.hash=tab;
-  if(addHistory)history.pushState({tab},'',nextUrl);
-  else history.replaceState({tab},'',nextUrl);
- }
- return true;
-}
-const menuToggle=$('menuToggle'),menuOverlay=$('menuOverlay');
-function closeMenu(){document.body.classList.remove('menu-open');if(menuToggle)menuToggle.setAttribute('aria-expanded','false');}
-if(menuToggle)menuToggle.addEventListener('click',()=>{const open=!document.body.classList.contains('menu-open');document.body.classList.toggle('menu-open',open);menuToggle.setAttribute('aria-expanded',open?'true':'false');});
-if(menuOverlay)menuOverlay.addEventListener('click',closeMenu);
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu();});
-const sideNavigation=document.querySelector('.side');
-if(sideNavigation){
- sideNavigation.addEventListener('click',function(event){
-  const button=event.target.closest('.nav[data-tab]');
-  if(!button||!sideNavigation.contains(button))return;
-  event.preventDefault();
-  event.stopPropagation();
-  showTab(button.dataset.tab);closeMenu();
- });
-}
-window.addEventListener('popstate',()=>{
- if(document.body.classList.contains('menu-open'))closeMenu();
- showTab(location.hash.slice(1)||'overview',false);
-});
-window.addEventListener('hashchange',()=>showTab(location.hash.slice(1),false));
-showTab(location.hash.slice(1)||document.querySelector('.nav.active')?.dataset.tab||'overview',false);
-$('refresh').addEventListener('click',load);$('performanceRange').addEventListener('change',()=>{if(DATA)renderCharts(DATA.closed_performance||DATA.closed_signals||[])});$('closedSearch').addEventListener('input',e=>{if(!DATA)return;const q=e.target.value.toLowerCase();$('closedTable').innerHTML=table(visibleClosedSignals().filter(x=>(x.symbol||'').toLowerCase().includes(q)),true)});
-refreshCryptoTicker();setInterval(refreshCryptoTicker,10000);
-load();setInterval(load,600000);setInterval(updateDataFreshness,30000);setInterval(renderEconomicCountdown,1000);
-</script></body></html>
-+cryptoTickerPrice(row.last)+'</span><span class="crypto-ticker-change '+cls+'">'+(change===null?'—':sign+change.toFixed(2)+'%')+'</span></div>';
+ return '<div class="crypto-ticker-item"><span class="crypto-ticker-symbol">'+asset.symbol+'</span><span class="crypto-ticker-price">'+cryptoTickerPrice(row.last)+'</span><span class="crypto-ticker-change '+cls+'">'+(change===null?'—':sign+change.toFixed(2)+'%')+'</span></div>';
 }
 async function refreshCryptoTicker(){
  const status=document.getElementById('cryptoTickerStatus');
@@ -564,13 +475,11 @@ async function refreshCryptoTicker(){
   const byId=new Map(payload.data.map(row=>[row.instId,row]));
   const items=CRYPTO_TICKER_ASSETS.filter(asset=>byId.has(asset.instId)).map(asset=>cryptoTickerItem(asset,byId.get(asset.instId)));
   if(!items.length)throw new Error('Paires USDT indisponibles');
-  primary.innerHTML=items.join('');
-  clone.innerHTML=items.join('');
+  primary.innerHTML=items.join('');clone.innerHTML=items.join('');
   status.textContent='OKX · '+new Date().toLocaleTimeString('fr-FR',{timeZone:'Africa/Tunis',hour:'2-digit',minute:'2-digit',second:'2-digit'});
   status.classList.remove('error');
  }catch(error){
-  status.textContent='Flux indisponible';
-  status.classList.add('error');
+  status.textContent='Flux indisponible';status.classList.add('error');
   console.warn('AICRYPTO_TICKER_ERROR',error);
  }
 }
@@ -660,5 +569,6 @@ window.addEventListener('popstate',()=>{
 window.addEventListener('hashchange',()=>showTab(location.hash.slice(1),false));
 showTab(location.hash.slice(1)||document.querySelector('.nav.active')?.dataset.tab||'overview',false);
 $('refresh').addEventListener('click',load);$('performanceRange').addEventListener('change',()=>{if(DATA)renderCharts(DATA.closed_performance||DATA.closed_signals||[])});$('closedSearch').addEventListener('input',e=>{if(!DATA)return;const q=e.target.value.toLowerCase();$('closedTable').innerHTML=table(visibleClosedSignals().filter(x=>(x.symbol||'').toLowerCase().includes(q)),true)});
+refreshCryptoTicker();setInterval(refreshCryptoTicker,10000);
 load();setInterval(load,600000);setInterval(updateDataFreshness,30000);setInterval(renderEconomicCountdown,1000);
 </script></body></html>
