@@ -932,6 +932,7 @@ def outcome_learning_insights(samples, feature_names=None, min_class_samples=12,
     is reproduced on a later untouched holdout.
     """
     valid, seen = [], set()
+    duplicate_samples = 0
     input_rows = [row for row in (samples or []) if isinstance(row, dict)]
     schema_excluded = 0
     if expected_schema_hash is not None:
@@ -942,6 +943,7 @@ def outcome_learning_insights(samples, feature_names=None, min_class_samples=12,
     for row in input_rows:
         sid = row.get("signal_id")
         if sid is not None and sid in seen:
+            duplicate_samples += 1
             continue
         try:
             x = np.asarray(row.get("x"), dtype=np.float64).reshape(-1)
@@ -959,7 +961,7 @@ def outcome_learning_insights(samples, feature_names=None, min_class_samples=12,
         "status": "insufficient_history", "method": "chronological_winner_loser_effect_replication",
         "input_samples": sum(1 for row in (samples or []) if isinstance(row, dict)),
         "schema_excluded_samples": schema_excluded, "valid_unique_samples": len(valid),
-        "duplicate_samples": max(0, sum(1 for row in input_rows if row.get("signal_id") is not None) - len(seen)),
+        "duplicate_samples": duplicate_samples,
         "discovery_samples": 0, "holdout_samples": 0, "features_checked": 0,
         "validated_associations": [], "limitations": [
             "Associations describe historical correlations, not causal effects.",
