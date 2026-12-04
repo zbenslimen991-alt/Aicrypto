@@ -103,9 +103,151 @@ def _next_genetic_architecture(state,cfg):
             "origin":"genetic_architecture_mutation","status":"pending"}
 
 
-def _open_signal_symbols(signals):
-    """Return assets that already have an OPEN signal, ignoring timeframe."""
-    return {s.get("symbol") for s in signals if s.get("status") == "OPEN" and s.get("symbol")}
+def _open_signal_symbols(signals, pending_entries=None):
+    """Return assets with an OPEN or PENDING_ENTRY signal, ignoring timeframe."""
+    opened={s.get("symbol") for s in signals if s.get("status") == "OPEN" and s.get("symbol")}
+    pending={s.get("symbol") for s in (pending_entries or [])
+             if s.get("status","PENDING_ENTRY")=="PENDING_ENTRY" and s.get("symbol")}
+    return opened | pending
+
+
+def _attach_signal_metadata(signal, candidate):
+    """Copy Champion decision and entry-plan diagnostics onto a materialized signal."""
+    plan=candidate["trade_plan"]; quality=candidate["quality"]
+    signal["monitor_timeframe"]="5m"
+    signal["entry_zone_low"]=plan["entry_zone_low"]
+    signal["entry_zone_high"]=plan["entry_zone_high"]
+    signal["entry_preferred"]=plan["entry_preferred"]
+    signal["atr_at_entry"]=plan["atr"]
+    signal["risk_reward"]=plan["risk_reward"]
+    signal["risk_pct"]=plan["risk_pct"]
+    signal["plan_source"]=plan.get("plan_source","atr_fallback")
+    signal["predicted_favorable_pct"]=plan.get("predicted_favorable_pct")
+    signal["predicted_adverse_pct"]=plan.get("predicted_adverse_pct")
+    signal["predicted_pullback_pct"]=plan.get("predicted_pullback_pct")
+    signal["strategy_selected"]=plan["strategy"]
+    signal["strategy_selection_source"]=plan["strategy_source"]
+    signal["strategy_selection_stats"]=plan["strategy_stats"]
+    signal["entry_tier"]=candidate["entry_tier"]
+    signal["decision_source"]=candidate["decision_source"]
+    signal["decision_probability"]=candidate["decision_probability"]
+    signal["decision_explanation"]=candidate["decision_explanation"]
+    signal["multi_head_diagnostics"]=candidate["multi_head_diagnostics"]
+    signal["validated_head_ranking"]=candidate["validated_head_ranking"]
+    signal["model_probability"]=candidate["model_probability"]
+    signal["model_id"]=candidate.get("model_id")
+    signal["model_version"]=candidate.get("model_version")
+    signal["champion_accepted_at"]=candidate.get("champion_accepted_at")
+    signal["baseline_technical_score"]=candidate["baseline_technical_score"]
+    signal["model_threshold"]=candidate["model_threshold"]
+    signal["technical_score_diagnostic"]=candidate["baseline_technical_score"]
+    signal["quality_decision"]=quality.get("decision","reject")
+    signal["quality_warnings"]=list(quality.get("quality_flags") or [])
+    signal["strategy_tags"]=[plan["strategy"]]
+    signal["market_regime"]=candidate["market_regime"]
+    signal["feature_schema_hash"]=candidate["feature_schema_hash"]
+    signal["signal_quality"]=quality
+    signal["raw_score"]=candidate["raw_score"]
+    signal["quality_adjusted_score"]=candidate["score"]
+    signal["top_10_selection"]=True
+    signal["selection_rank"]=candidate.get("_selection_rank")
+    signal["entry_mode"]="wait_for_smart_zone"
+    return signal
+
+
+def _make_pending_entry(candidate, now_ms):
+    """Persist a Champion-approved opportunity without opening a paper signal."""
+    plan=candidate["trade_plan"]
+    return {
+        "id":hashlib.sha256((candidate["symbol"]+"|"+candidate["timeframe"]+"|"+
+            str(now_ms)+"|"+str(candidate.get("model_id"))).encode("utf-8")).hexdigest()[:24],
+        "symbol":candidate["symbol"],"timeframe":candidate["timeframe"],
+        "status":"PENDING_ENTRY","created_ts":int(now_ms),
+        "expires_at":int(now_ms)+48*60*60*1000,
+        "last_checked_ts":int(now_ms),
+        "entry_zone_low":float(plan["entry_zone_low"]),
+        "entry_zone_high":float(plan["entry_zone_high"]),
+        "entry_preferred":float(plan["entry_preferred"]),
+        "initial_market_price":float(candidate["entry_price"]),
+        "score":float(candidate["score"]),
+        "model_id":candidate.get("model_id"),
+        "model_probability":candidate.get("model_probability"),
+        "selection_rank":candidate.get("_selection_rank"),
+        "candidate":{**candidate,"vector":np.asarray(candidate["vector"],dtype=np.float32).tolist()}
+    }
+
+
+def _activate_pending_entry(pending, execution_price, execution_ts, cfg):
+    """Create the actual OPEN signal only after the smart entry zone is touched."""
+    candidate=dict(pending["candidate"])
+    quality=candidate["quality"]
+    plan=candidate["trade_plan"]
+    signal=create_signal(
+        pending["symbol"],pending["timeframe"],
+        {"ts":int(execution_ts),"close":float(execution_price)},
+        candidate["score"],candidate["vector"],
+        tp_pct=(plan["take_profit"]/plan["entry"])-1.0,
+        sl_pct=1.0-(plan["stop_loss"]/plan["entry"]),
+        spread_pct=quality.get("top_of_book_spread_pct") or 0.0,
+        fee=cfg.fee_rate,slippage=cfg.slippage_rate,
+        min_net_tp_pct=cfg.min_net_tp_pct
+    )
+    signal["expires_at"]=int(execution_ts)+48*60*60*1000
+    signal=_attach_signal_metadata(signal,candidate)
+    signal["entry_trigger"]="smart_entry_zone_touch"
+    signal["entry_trigger_price"]=float(execution_price)
+    signal["pending_entry_id"]=pending["id"]
+    signal["market_memory"]=candidate.get("market_memory")
+    signal["news_context"]=candidate.get("news_context")
+    return signal
+
+
+def _advance_pending_entries(pending_entries, market, tickers, now_ms, cfg):
+    """Activate zone touches, retain untouched opportunities, and expire stale intents."""
+    remaining=[]; activated=[]; expired=[]
+    for pending in pending_entries or []:
+        if pending.get("status","PENDING_ENTRY")!="PENDING_ENTRY":
+            continue
+        if int(now_ms)>=int(pending.get("expires_at",int(pending.get("created_ts",0))+48*60*60*1000)):
+            expired.append({**pending,"status":"EXPIRED","expired_ts":int(now_ms),
+                            "cancel_reason":"entry_zone_not_reached_within_48h"})
+            continue
+        symbol=pending.get("symbol")
+        low=float(pending.get("entry_zone_low",0.0))
+        high=float(pending.get("entry_zone_high",0.0))
+        if low<=0 or high<low:
+            expired.append({**pending,"status":"CANCELLED","expired_ts":int(now_ms),
+                            "cancel_reason":"invalid_entry_zone"})
+            continue
+        ticker=tickers.get(symbol) or {}
+        try:
+            live=float(ticker.get("last") or 0.0)
+            if not math.isfinite(live) or live<=0:
+                bid=float(ticker.get("bid") or 0.0); ask=float(ticker.get("ask") or 0.0)
+                live=(bid+ask)/2.0 if bid>0 and ask>0 else 0.0
+        except (TypeError,ValueError,OverflowError):
+            live=0.0
+        trigger_price=None; trigger_ts=int(now_ms)
+        if low<=live<=high:
+            trigger_price=live
+        else:
+            bars=(market.get(symbol) or {}).get("5m") or []
+            for bar in bars:
+                bar_ts=int(bar.get("ts",0))
+                if bar_ts<=int(pending.get("last_checked_ts",pending.get("created_ts",0))):
+                    continue
+                pending["last_checked_ts"]=max(int(pending.get("last_checked_ts",0)),bar_ts)
+                bar_low=float(bar.get("low",0.0)); bar_high=float(bar.get("high",0.0))
+                if bar_low<=high and bar_high>=low:
+                    preferred=float(pending.get("entry_preferred",low))
+                    trigger_price=min(high,max(low,preferred))
+                    trigger_ts=bar_ts+5*60*1000
+                    break
+        if trigger_price is not None:
+            activated.append(_activate_pending_entry(pending,trigger_price,trigger_ts,cfg))
+        else:
+            remaining.append(pending)
+    return remaining,activated,expired
 
 def _select_pre_champion_candidates(candidates, open_symbols, limit=10):
     """Rank all candidates, freeze top-N, then skip open/duplicate assets without backfilling."""
@@ -579,6 +721,23 @@ def run_cycle(state):
     closed=_advance_signals_on_5m(state["signals"],market,cfg)
     state.setdefault("closed_samples",[]).extend(closed)
 
+    # Pending entries survive Action restarts in runtime.json. Their 48h timer is
+    # separate from the 48h holding period, which starts only after actual entry.
+    state.setdefault("pending_entries",[])
+    state.setdefault("pending_entry_history",[])
+    pending_now=int(datetime.now(timezone.utc).timestamp()*1000)
+    pending_left,pending_activated,pending_expired=_advance_pending_entries(
+        state["pending_entries"],market,tickers,pending_now,cfg
+    )
+    state["pending_entries"]=pending_left
+    state["pending_entry_history"]=(state["pending_entry_history"]+pending_expired)[-200:]
+    if pending_activated:
+        state["signals"].extend(pending_activated)
+        log.info("SMART_ENTRY_ACTIVATED count=%s symbols=%s",
+                 len(pending_activated),",".join(x["symbol"] for x in pending_activated))
+    if pending_expired:
+        log.info("SMART_ENTRY_EXPIRED count=%s",len(pending_expired))
+
     # Run a chronological model tournament after new closed signals arrive.
     # The newest 20% remains untouched until the final test report is produced.
     prior_training=state.get("model_training") or {}
@@ -724,7 +883,7 @@ def run_cycle(state):
 
     closed=[];quality_watchlist=[];pending_signal_candidates=[]
     # Enforce one active signal per asset, regardless of timeframe.
-    open_symbols=_open_signal_symbols(state["signals"])
+    open_symbols=_open_signal_symbols(state["signals"],state.get("pending_entries",[]))
     for symbol,frames in market.items():
         for tf,candles in frames.items():
             if len(candles)<30:continue
@@ -859,65 +1018,40 @@ def run_cycle(state):
             continue
         plan=candidate["trade_plan"]
         quality=candidate["quality"]
-        signal=create_signal(
-            symbol,candidate["timeframe"],
-            {"ts":candidate["entry_ts"],"close":candidate["entry_price"]},
-            candidate["score"],candidate["vector"],
-            tp_pct=(plan["take_profit"]/plan["entry"])-1.0,
-            sl_pct=1.0-(plan["stop_loss"]/plan["entry"]),
-            spread_pct=quality.get("top_of_book_spread_pct") or 0.0,
-            fee=cfg.fee_rate,slippage=cfg.slippage_rate,
-            min_net_tp_pct=cfg.min_net_tp_pct
-        )
-        signal["monitor_timeframe"]="5m"
-        signal["entry_zone_low"]=plan["entry_zone_low"]
-        signal["entry_zone_high"]=plan["entry_zone_high"]
-        signal["entry_preferred"]=plan["entry_preferred"]
-        signal["atr_at_entry"]=plan["atr"]
-        signal["risk_reward"]=plan["risk_reward"]
-        signal["risk_pct"]=plan["risk_pct"]
-        signal["plan_source"]=plan.get("plan_source","atr_fallback")
-        signal["predicted_favorable_pct"]=plan.get("predicted_favorable_pct")
-        signal["predicted_adverse_pct"]=plan.get("predicted_adverse_pct")
-        signal["predicted_pullback_pct"]=plan.get("predicted_pullback_pct")
-        signal["strategy_selected"]=plan["strategy"]
-        signal["strategy_selection_source"]=plan["strategy_source"]
-        signal["strategy_selection_stats"]=plan["strategy_stats"]
-        signal["entry_tier"]=candidate["entry_tier"]
-        signal["decision_source"]=candidate["decision_source"]
-        signal["decision_probability"]=candidate["decision_probability"]
-        signal["decision_explanation"]=candidate["decision_explanation"]
-        signal["multi_head_diagnostics"]=candidate["multi_head_diagnostics"]
-        signal["validated_head_ranking"]=candidate["validated_head_ranking"]
-        signal["model_probability"]=candidate["model_probability"]
-        signal["model_id"]=candidate.get("model_id")
-        signal["model_version"]=candidate.get("model_version")
-        signal["champion_accepted_at"]=candidate.get("champion_accepted_at")
-        signal["baseline_technical_score"]=candidate["baseline_technical_score"]
-        signal["model_threshold"]=candidate["model_threshold"]
-        signal["technical_score_diagnostic"]=candidate["baseline_technical_score"]
-        signal["quality_decision"]=quality.get("decision","reject")
-        signal["quality_warnings"]=list(quality.get("quality_flags") or [])
-        signal["strategy_tags"]=[plan["strategy"]]
-        signal["market_regime"]=candidate["market_regime"]
-        signal["feature_schema_hash"]=candidate["feature_schema_hash"]
-        signal["signal_quality"]=quality
-        signal["raw_score"]=candidate["raw_score"]
-        signal["quality_adjusted_score"]=candidate["score"]
-        signal["market_memory"]=market_memory(
-            candidate["vector"],state.get("closed_samples",[]),
-            market_regime=candidate["market_regime"],timeframe=candidate["timeframe"]
-        )
-        signal["news_context"]={
-            "adjustment":round(candidate["news_adjustment"],6),
-            "features":candidate["news_features"],
-            "model_probability":candidate["model_probability"],
-            "news_items_24h":len(state.get("news",[])),
-            "economic_events_24h":len(state.get("economic_events",[]))
-        }
-        signal["top_10_selection"]=True
-        signal["selection_rank"]=candidate.get("_selection_rank")
-        state["signals"].append(signal)
+        pending=_make_pending_entry(candidate,pending_now)
+        live=float(candidate.get("entry_price") or 0.0)
+        low=float(plan["entry_zone_low"]); high=float(plan["entry_zone_high"])
+        if low<=live<=high:
+            signal=_activate_pending_entry(pending,live,pending_now,cfg)
+            signal["market_memory"]=market_memory(
+                candidate["vector"],state.get("closed_samples",[]),
+                market_regime=candidate["market_regime"],timeframe=candidate["timeframe"]
+            )
+            signal["news_context"]={
+                "adjustment":round(candidate["news_adjustment"],6),
+                "features":candidate["news_features"],
+                "model_probability":candidate["model_probability"],
+                "news_items_24h":len(state.get("news",[])),
+                "economic_events_24h":len(state.get("economic_events",[]))
+            }
+            state["signals"].append(signal)
+            log.info("SMART_ENTRY_IMMEDIATE symbol=%s price=%s zone=[%s,%s]",
+                     symbol,live,low,high)
+        else:
+            pending["candidate"]["market_memory"]=market_memory(
+                candidate["vector"],state.get("closed_samples",[]),
+                market_regime=candidate["market_regime"],timeframe=candidate["timeframe"]
+            )
+            pending["candidate"]["news_context"]={
+                "adjustment":round(candidate["news_adjustment"],6),
+                "features":candidate["news_features"],
+                "model_probability":candidate["model_probability"],
+                "news_items_24h":len(state.get("news",[])),
+                "economic_events_24h":len(state.get("economic_events",[]))
+            }
+            state["pending_entries"].append(pending)
+            log.info("SMART_ENTRY_PENDING symbol=%s price=%s zone=[%s,%s] expires_at=%s",
+                     symbol,live,low,high,pending["expires_at"])
         open_symbols.add(symbol)
     state["pre_champion_signal_selection"]={
         "enabled":True,"champion_required":True,
@@ -926,7 +1060,9 @@ def run_cycle(state):
         "candidates_this_cycle":len(pending_signal_candidates),
         "selected_this_cycle":len(selected_candidates),
         "selection_details":selection_budget,
-        "open_asset_rule":"one_open_signal_per_asset_across_all_timeframes",
+        "open_asset_rule":"one_open_or_pending_entry_per_asset_across_all_timeframes",
+        "entry_execution":"wait_for_smart_zone_touch",
+        "pending_entries":len(state.get("pending_entries",[])),
         "ranking":"quality_adjusted_score_desc_top_10_no_backfill"
     }
     # Existing signals were advanced before Champion selection and market scoring.
