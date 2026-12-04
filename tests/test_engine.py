@@ -552,6 +552,17 @@ class SmartEntryPendingTests(unittest.TestCase):
         self.assertEqual(expired[0]["status"],"CANCELLED")
         self.assertEqual(expired[0]["cancel_reason"],"champion_unavailable_or_changed")
 
+    def test_candle_fill_never_uses_preferred_price_not_traded_by_the_bar(self):
+        now=2_000_000
+        pending=_make_pending_entry(self.candidate(),now)
+        market={"BTC-USDT":{"5m":[{"ts":now+300_000,"open":99.4,
+            "high":99.5,"low":99.2,"close":99.4}]}}
+        remaining,activated,expired=_advance_pending_entries(
+            [pending],market,{},now+600_000,self.cfg
+        )
+        self.assertEqual(len(activated),1)
+        self.assertEqual(activated[0]["entry"],99.5)
+
     def test_pending_entry_expires_after_48h_without_opening_signal(self):
         now=2_000_000
         pending=_make_pending_entry(self.candidate(),now)
