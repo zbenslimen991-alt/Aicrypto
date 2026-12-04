@@ -65,6 +65,64 @@ def _metrics(y, p, returns, threshold):
         "win_rate": float((selected > 0).mean()) if len(selected) else None,
     }
 
+
+def _forward_acceptance_decision(candidate, champion=None, has_champion=False):
+    """Require absolute forward quality and, when present, same-window Champion superiority."""
+    reasons=[]
+    if not isinstance(candidate,dict) or candidate.get("status")!="evaluated":
+        reasons.append({"code":"forward_test_unavailable",
+                        "message":"اختبار Forward Test المستقل غير متاح؛ لا يمكن اعتماد المرشح بدونه."})
+        return reasons,{"available":False,"passed":False,"comparison":"unavailable"}
+    trades=int(candidate.get("trades") or 0)
+    average=candidate.get("average_return")
+    pf=float(candidate.get("profit_factor") or 0.0)
+    auc=candidate.get("auc")
+    if trades<10:
+        reasons.append({"code":"forward_minimum_trades",
+                        "message":f"Forward Test يحتوي على {trades} صفقة مختارة فقط؛ الحد الأدنى 10."})
+    if average is None or float(average)<=0:
+        reasons.append({"code":"forward_non_positive_average_return",
+                        "message":f"متوسط العائد الصافي في Forward Test يجب أن يكون موجباً؛ الحالي: {average}."})
+    if pf<=1.05:
+        reasons.append({"code":"forward_profit_factor_below_minimum",
+                        "message":f"Profit Factor في Forward Test يجب أن يتجاوز 1.05؛ الحالي: {pf:.4f}."})
+    if auc is None or float(auc)<=0.52:
+        reasons.append({"code":"forward_auc_below_minimum",
+                        "message":f"AUC في Forward Test يجب أن يتجاوز 0.52؛ الحالي: {auc}."})
+    comparison={"available":not has_champion,"passed":not has_champion,
+                "evaluation":"same_independent_forward_window",
+                "candidate":candidate,"champion":None}
+    if has_champion:
+        if not isinstance(champion,dict):
+            reasons.append({"code":"champion_forward_comparison_unavailable",
+                            "message":"تعذر تشغيل Champion الحالي على نافذة Forward Test نفسها؛ تم منع الاستبدال."})
+            comparison.update({"available":False,"passed":False,"reason":"incumbent_forward_inference_failed"})
+        else:
+            comparison["champion"]=champion
+            required=("average_return","profit_factor","auc")
+            missing=[key for key in required if candidate.get(key) is None or champion.get(key) is None]
+            if missing:
+                reasons.append({"code":"champion_forward_metrics_incomplete",
+                                "message":"المقارنة العادلة على Forward Test غير مكتملة؛ مقاييس مفقودة: "+", ".join(missing)+"."})
+                comparison.update({"available":False,"passed":False,"missing_metrics":missing})
+            else:
+                better=(float(candidate["average_return"])>float(champion["average_return"])
+                        and float(candidate["profit_factor"])>=float(champion["profit_factor"])
+                        and float(candidate["auc"])>=float(champion["auc"]))
+                comparison.update({"available":True,"passed":bool(better),
+                    "candidate_better_net_return":float(candidate["average_return"])>float(champion["average_return"]),
+                    "candidate_not_worse_profit_factor":float(candidate["profit_factor"])>=float(champion["profit_factor"]),
+                    "candidate_not_worse_auc":float(candidate["auc"])>=float(champion["auc"])})
+                if not better:
+                    reasons.append({"code":"candidate_not_better_than_champion_forward",
+                        "message":("المرشح لم يتفوق على Champion في نافذة Forward Test نفسها. "
+                                   f"العائد: {candidate['average_return']:.6f} مقابل {champion['average_return']:.6f}؛ "
+                                   f"PF: {candidate['profit_factor']:.4f} مقابل {champion['profit_factor']:.4f}؛ "
+                                   f"AUC: {candidate['auc']:.4f} مقابل {champion['auc']:.4f}.")})
+    passed=not reasons
+    comparison["passed"]=bool(passed)
+    return reasons,comparison
+
 def _calibration_ece(labels, probabilities):
     labels=np.asarray(labels,dtype=int);probabilities=np.asarray(probabilities,dtype=float)
     if not len(labels):return None
@@ -699,24 +757,39 @@ class ModelTournament:
             rejection_reasons.append({"code":"incumbent_not_evaluable","message":"تعذر تقييم Champion الحالي على نفس نافذة Test؛ لذلك لم يُسمح باستبداله."})
         elif has_incumbent and not champion_improved:
             rejection_reasons.append({"code":"candidate_not_better_than_champion","message":"المرشح لم يتفوق على Champion الحالي. ترتيب المرشح: "+str(candidate_test_rank)+"؛ الحالي: "+str(previous_rank)})
-        forward_comparison={"available":False,"evaluation":"separate_later_holdout_not_used_for_acceptance"}
-        if len(forward_rows):
+        forward_comparison={"available":False,"evaluation":"same_independent_forward_window"}
+        if incumbent.get("selected_model") and incumbent.get("threshold") is not None and len(forward_rows):
             try:
-                if incumbent.get("selected_model") and incumbent.get("threshold") is not None:
-                    old_forward_rows=np.asarray([row[:old_input_size] for row in Xforward],dtype=np.float32)
-                    old_forward=np.asarray([ModelTournament.predict(incumbent,row,old_nn) for row in old_forward_rows],dtype=float)
-                    old_metrics=_metrics(yforward,old_forward,rforward,float(incumbent["threshold"]))
-                    forward_comparison={"available":True,"evaluation":"same_independent_forward_window",
-                        "candidate":forward_test_metrics,"champion":old_metrics,
-                        "candidate_better_net_return":(forward_test_metrics.get("average_return") is not None
-                            and old_metrics.get("average_return") is not None
-                            and forward_test_metrics["average_return"]>old_metrics["average_return"])}
-            except Exception as exc:forward_comparison={"available":False,"evaluation":"same_independent_forward_window","reason":str(exc)[:240]}
+                old_state=incumbent.get("nn_state",{})
+                old_input_size=int(incumbent.get("input_size",old_state.get("input_size",self.input_size)))
+                old_layers=int(old_state.get("layers",self.layers));old_width=int(old_state.get("width",self.width))
+                old_nn_forward=DeepSignalModel(old_input_size,old_layers,old_width,
+                    learning_rate=float(old_state.get("learning_rate",self.learning_rate)))
+                if not old_nn_forward.load_state_dict(old_state):
+                    raise ValueError("incumbent_nn_state_unavailable")
+                if old_input_size>self.input_size:
+                    raise ValueError("incumbent_feature_schema_is_not_append_only")
+                old_forward_rows=np.asarray([row[:old_input_size] for row in Xforward],dtype=np.float32)
+                old_forward=np.asarray([ModelTournament.predict(incumbent,row,old_nn_forward)
+                                         for row in old_forward_rows],dtype=float)
+                old_metrics=_metrics(yforward,old_forward,rforward,float(incumbent["threshold"]))
+                old_metrics.update({"status":"evaluated","model":incumbent.get("selected_model")})
+                forward_comparison={"available":True,"evaluation":"same_independent_forward_window",
+                    "candidate":forward_test_metrics,"champion":old_metrics}
+            except Exception as exc:
+                forward_comparison={"available":False,"evaluation":"same_independent_forward_window",
+                                    "reason":str(exc)[:240]}
+        forward_rejections,forward_decision=_forward_acceptance_decision(
+            forward_test_metrics,forward_comparison.get("champion"),
+            has_champion=bool(incumbent.get("selected_model")))
+        forward_comparison["acceptance_decision"]=forward_decision
+        rejection_reasons.extend(forward_rejections)
+        accepted=bool(passes_quality_gates and champion_improved and not forward_rejections)
         report = {
             "samples": n, "data_quality": data_quality, "train_samples": len(train), "tune_samples": len(tune),
             "test_samples": len(test), "acceptance_test_samples":len(test_gate),
             "forward_test_samples":len(forward_rows),"forward_test_split":forward_split_report,
-            "forward_test":forward_test_metrics,"forward_test_comparison":forward_comparison,
+            "forward_test":{**forward_test_metrics,"used_for_acceptance":True}, "forward_test_comparison":forward_comparison,
             "auc": aucs, "gate_auc": gate_auc,
             "selected_model": best_name, "ensemble_gbm_weight": best_ensemble_weight,
             "tune": best_tune_metrics, "test": test_metrics,
@@ -738,7 +811,7 @@ class ModelTournament:
                 "evaluation":"same_untouched_test_window","incumbent_evaluable":comparison_available,
                 "improved": champion_improved
             },
-            "decision": "accepted" if accepted else "candidate_rejected_champion_preserved",
+            "decision": "accepted" if accepted else "candidate_rejected_champion_preserved",\n            "acceptance_policy": {"forward_test_required": True, "forward_minimum_trades": 10, "forward_auc_min": 0.52, "forward_profit_factor_min_exclusive": 1.05, "forward_average_return_min_exclusive": 0.0, "champion_comparison_window": "identical_independent_forward_test"},
             "validation": model_config["validation"],
             "model_config": model_config,
             "explainability": explainability,
