@@ -83,6 +83,17 @@ def _migrate_samples_to_schema(samples, feature_schemas, feature_names, expected
     return migrated,incompatible
 
 
+def _mutation_rejection_summary(candidates):
+    counts={}
+    for candidate in candidates or []:
+        walk=candidate.get("walk_forward") or {}
+        reasons=walk.get("rejection_reasons") or ([{"code":walk.get("reason_code","unknown")}] if candidate.get("status")=="rejected" else [])
+        for reason in reasons:
+            code=str(reason.get("code") or "unknown")
+            counts[code]=counts.get(code,0)+1
+    return [{"code":key,"count":value} for key,value in sorted(counts.items(),key=lambda item:(-item[1],item[0]))]
+
+
 def _next_genetic_architecture(state,cfg):
     """Mutate the width and learning rate of the fixed 50-layer network per tournament."""
     current=state.get("genetic_architecture_candidate") or {}
@@ -679,7 +690,10 @@ def run_cycle(state):
         if (mutation_promotions<1 and item.get("status")=="validated_candidate"
                 and w.get("average_return") is not None and float(w.get("average_return") or 0)>0
                 and float(w.get("profit_factor") or 0)>1.05 and float(w.get("auc") or 0)>.52
-                and int(w.get("trades") or 0)>=10 and str(item["id"]) not in mutation_ids):
+                and int(w.get("trades") or 0)>=10
+                and w.get("beats_same_period_baseline") is True
+                and not (w.get("rejection_reasons") or [])
+                and str(item["id"]) not in mutation_ids):
             registry.append({"id":str(item["id"]),"base":item.get("base"),"other":item.get("other"),
                 "operation":item.get("operation"),"window":item.get("window"),"transform":item.get("transform","raw"),
                 "origin":"genetic_mutation","mutation_id":str(item["id"]),"status":"active"})
@@ -1263,7 +1277,8 @@ def run_cycle(state):
         "tested":len(state["mutation_candidates"]),
         "validated":sum(1 for item in state["mutation_candidates"] if item.get("status")=="validated_candidate"),
         "rejected":sum(1 for item in state["mutation_candidates"] if item.get("status")=="rejected"),
-        "pending":sum(1 for item in state["mutation_candidates"] if item.get("status")=="pending_data")
+        "pending":sum(1 for item in state["mutation_candidates"] if item.get("status")=="pending_data"),
+        "rejection_reasons":_mutation_rejection_summary(state["mutation_candidates"])
     })
     state["mutation_history"]=state["mutation_history"][-200:]
     validated_now=sum(1 for item in state["mutation_candidates"] if item.get("status")=="validated_candidate")
