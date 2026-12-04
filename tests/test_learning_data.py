@@ -26,7 +26,7 @@ class LearningDataTests(unittest.TestCase):
                         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                         (signal_id, "BTC-USDT", "5m", "CLOSED", 1, closed_ts,
                          100.0, 103.0, 98.0, 98.0, 0.8,
-                         '{"strategy_tags":["hammer_candidate"]}' if signal_id == "middle" else "{}")
+                         '{"strategy_tags":["hammer_candidate"],"symbol":"BTC-USDT","exit_reason":"STOP_LOSS","entry_region":"high","entry":100.0,"highest_price_seen":101.0,"lowest_price_seen":97.0,"entry_timing_tracking_valid":true,"entry_timing_bars":12,"entry_timing_low":98.0}' if signal_id == "middle" else "{}")
                     )
                     con.execute(
                         "INSERT INTO learning_samples(signal_id,features_json,label,net_return,closed_ts) "
@@ -42,6 +42,12 @@ class LearningDataTests(unittest.TestCase):
                              [300100, 300200, 300300])
             self.assertEqual([row["entry_ts"] for row in samples], [1, 1, 1])
             self.assertEqual(samples[1]["strategy_tags"], ["hammer_candidate"])
+            self.assertEqual(samples[1]["exit_reason"], "STOP_LOSS")
+            self.assertEqual(samples[1]["entry_region"], "high")
+            self.assertAlmostEqual(samples[1]["max_favorable_pct"], 0.01)
+            self.assertAlmostEqual(samples[1]["max_adverse_pct"], 0.03)
+            self.assertAlmostEqual(samples[1]["best_entry_pullback_pct"], 0.02)
+            self.assertEqual(samples[1]["entry_timing_label_version"], 1)
 
     def test_database_health_checks_all_shards(self):
         with tempfile.TemporaryDirectory() as tmp:
