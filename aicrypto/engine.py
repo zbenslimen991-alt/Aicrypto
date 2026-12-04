@@ -244,8 +244,12 @@ def _advance_pending_entries(pending_entries, market, tickers, now_ms, cfg, acti
                 pending["last_checked_ts"]=max(int(pending.get("last_checked_ts",0)),bar_ts)
                 bar_low=float(bar.get("low",0.0)); bar_high=float(bar.get("high",0.0))
                 if bar_low<=high and bar_high>=low:
+                    # Fill only at a price proven to have traded inside both
+                    # the candle's range and the planned smart-entry zone.
+                    touched_low=max(low,bar_low)
+                    touched_high=min(high,bar_high)
                     preferred=float(pending.get("entry_preferred",low))
-                    trigger_price=min(high,max(low,preferred))
+                    trigger_price=min(touched_high,max(touched_low,preferred))
                     trigger_ts=bar_ts+5*60*1000
                     break
         if trigger_price is not None:
