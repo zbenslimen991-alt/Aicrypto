@@ -1,7 +1,8 @@
 import unittest
 import numpy as np
 
-from aicrypto.training import (ModelTournament, _platt_calibrate, _split_calibration_selection,\n                               _split_forward_test, _threshold_diagnostics, _forward_acceptance_decision)
+from aicrypto.training import (ModelTournament, _platt_calibrate, _split_calibration_selection,
+                               _split_forward_test, _threshold_diagnostics, _forward_acceptance_decision)
 
 
 class TournamentTests(unittest.TestCase):
