@@ -285,8 +285,12 @@ const champion=h.champion||{}, championTest=champion.test||{};
     ['Brier calibration CV',num((tr.calibration||{}).raw_brier)+' → '+num((tr.calibration||{}).calibrated_brier)],
     ['ECE calibration CV',num((tr.calibration||{}).raw_ece)+' → '+num((tr.calibration||{}).calibrated_ece)],
     ['Forward · candidat vs Champion',((tr.forward_test_comparison||{}).available
-      ? pctTraining((((tr.forward_test_comparison||{}).candidate||{}).average_return))+' / '+pctTraining((((tr.forward_test_comparison||{}).champion||{}).average_return))
-      : 'Comparaison en attente')],
+      ? 'Rendement '+pctTraining((((tr.forward_test_comparison||{}).candidate||{}).average_return))+' / '+pctTraining((((tr.forward_test_comparison||{}).champion||{}).average_return))
+        +' · PF '+num((((tr.forward_test_comparison||{}).candidate||{}).profit_factor))+' / '+num((((tr.forward_test_comparison||{}).champion||{}).profit_factor))
+        +' · AUC '+num((((tr.forward_test_comparison||{}).candidate||{}).auc))+' / '+num((((tr.forward_test_comparison||{}).champion||{}).auc))
+      : 'Comparaison indisponible') ],
+    ['Décision Forward Test',((tr.forward_test_comparison||{}).acceptance_decision||{}).passed?'VALIDÉ':'REFUSÉ'],
+    ['Règle Forward Test','AUC > 0.52 · PF > 1.05 · rendement net > 0 · au moins 10 trades'],
     ['Trades Test',safe(test.trades??0)],
     ['Rendement moyen Test',pctTraining(test.average_return)],
     ['Profit Factor Test',num(test.profit_factor)],
