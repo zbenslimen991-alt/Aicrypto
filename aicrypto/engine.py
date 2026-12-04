@@ -49,7 +49,7 @@ def _restore_model_checkpoint(input_size, checkpoints, learning_rate=.0002):
 
 from .decision_policy import train_decision_policy,select_strategy,predict_levels,predict_decision_heads
 from .pattern_discovery import discover_feature_interactions
-from .adaptive_learning import build_adaptive_learning
+from .adaptive_learning import build_adaptive_learning,build_entry_learning,entry_learning_adjustment
 from .strategy_lab import backtest_pattern_strategies
 from .intelligence import (validate_mutations,build_ai_intelligence,market_correlations,market_regime,
                             market_memory,signal_quality,portfolio_risk_monitor,outcome_learning_insights,model_drift)
@@ -117,6 +117,9 @@ def _attach_signal_metadata(signal, candidate):
     signal["monitor_timeframe"]="5m"
     signal["entry_zone_low"]=plan["entry_zone_low"]
     signal["entry_zone_high"]=plan["entry_zone_high"]
+    signal["entry_region"]=plan.get("entry_region","unknown")
+    signal["entry_range_position"]=plan.get("entry_range_position")
+    signal["entry_learning_adjustment"]=candidate.get("entry_learning_adjustment",{})
     signal["entry_preferred"]=plan["entry_preferred"]
     signal["atr_at_entry"]=plan["atr"]
     signal["risk_reward"]=plan["risk_reward"]
@@ -544,8 +547,14 @@ def _build_model_trade_plan(candles, timeframe, candidate_strategies, closed_sam
                   "risk_pct": risk_distance/close, "plan_source": "atr_fallback"}
     else:
         levels = predict_levels(feature_vector, close, atr, policy or {}, regime)
+    recent=candles[-20:]
+    recent_high=max(float(x["high"]) for x in recent)
+    recent_low=min(float(x["low"]) for x in recent)
+    range_position=float(np.clip((close-recent_low)/max(recent_high-recent_low,close*1e-12),0.0,1.0))
+    entry_region="low" if range_position<=0.33 else ("middle" if range_position<=0.66 else "high")
     return {
         "strategy": selected, "strategy_source": source, "strategy_stats": strategy_stats,
+        "entry_region":entry_region,"entry_range_position":range_position,
         **levels
     }
 
@@ -933,6 +942,8 @@ def run_cycle(state):
         )
 
     closed=[];quality_watchlist=[];pending_signal_candidates=[]
+    # Learn from the complete canonical closed-signal history; no extra storage or truncation.
+    entry_learning_report=build_entry_learning(state.get("closed_samples",[]))
     # Enforce one active signal per asset, regardless of timeframe.
     open_symbols=_open_signal_symbols(state["signals"],state.get("pending_entries",[]))
     for symbol,frames in market.items():
@@ -1024,6 +1035,17 @@ def run_cycle(state):
                     policy=state.get("decision_policy",{})
                 )
                 if trade_plan:
+                    entry_adjustment=entry_learning_adjustment(
+                        entry_learning_report,symbol,tf,trade_plan.get("entry_region","unknown")
+                    )
+                    if entry_adjustment.get("applied"):
+                        plan_entry=float(trade_plan["entry"])
+                        original_pullback=max(0.0,(plan_entry-float(trade_plan["entry_zone_low"]))/plan_entry)
+                        adjusted_pullback=min(0.04,original_pullback*float(entry_adjustment["pullback_multiplier"]))
+                        trade_plan["entry_zone_low"]=max(plan_entry*(1.0-adjusted_pullback),1e-12)
+                        trade_plan["entry_preferred"]=trade_plan["entry_zone_low"]+(float(trade_plan["entry_zone_high"])-trade_plan["entry_zone_low"])*0.35
+                    candidate_score=float(score)*float(entry_adjustment.get("score_multiplier",1.0))
+                    candidate_ranking={**ranking_diagnostics,"entry_learning":entry_adjustment}
                     ticker=tickers.get(symbol) or {}
                     try:
                         live_price=float(ticker.get("last") or 0.0)
@@ -1036,7 +1058,7 @@ def run_cycle(state):
                     pending_signal_candidates.append({
                         "symbol":symbol,"timeframe":tf,"entry_price":live_price,
                         "entry_ts":int(datetime.now(timezone.utc).timestamp()*1000),
-                        "score":float(score),"raw_score":float(raw_score),
+                        "score":candidate_score,"raw_score":float(raw_score),
                         "decision_probability":float(decision_probability),
                         "model_probability":(float(model_probability) if model_probability is not None else None),
                         "model_id":artifact.get("model_id"),
@@ -1051,7 +1073,8 @@ def run_cycle(state):
                             "source":"validated_champion_model"
                         },
                         "multi_head_diagnostics":decision_diagnostics,
-                        "validated_head_ranking":ranking_diagnostics,
+                        "validated_head_ranking":candidate_ranking,
+                        "entry_learning_adjustment":entry_adjustment,
                         "trade_plan":trade_plan,"vector":vector.copy(),
                         "feature_schema_hash":feature_schema_hash,
                         "market_regime":current_regime.get("regime","unknown"),
@@ -1272,6 +1295,8 @@ def run_cycle(state):
     state["ai_intelligence"]["market_regime"]=current_regime
     state["ai_intelligence"]["strategy_lab"]=strategy_lab_report
     state["ai_intelligence"]["adaptive_learning"]=build_adaptive_learning(state.get("closed_samples",[]))
+    state["ai_intelligence"]["entry_learning"]=entry_learning_report
+    state["entry_learning"]=entry_learning_report
     state["ai_intelligence"]["outcome_learning"]=outcome_learning_insights(
         state.get("closed_samples",[]),feature_names=feature_names,
         min_class_samples=12,discovery_fraction=0.70,max_features=20,
