@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 
-from aicrypto.training import ModelTournament, _platt_calibrate, _split_calibration_selection, _split_forward_test, _threshold_diagnostics
+from aicrypto.training import (ModelTournament, _platt_calibrate, _split_calibration_selection,\n                               _split_forward_test, _threshold_diagnostics, _forward_acceptance_decision)
 
 
 class TournamentTests(unittest.TestCase):
@@ -259,6 +259,41 @@ class TournamentTests(unittest.TestCase):
         self.assertEqual(report["data_quality"]["schema_incompatible_samples"], 0)
         self.assertEqual(report["data_quality"]["valid_samples"], 300)
 
+
+
+    def test_forward_test_is_a_mandatory_quality_gate(self):
+        candidate={"status":"evaluated","trades":25,"average_return":0.002,"profit_factor":1.20,"auc":0.56}
+        reasons,decision=_forward_acceptance_decision(candidate)
+        self.assertEqual(reasons,[])
+        self.assertTrue(decision["passed"])
+        weak={"status":"evaluated","trades":25,"average_return":-0.001,"profit_factor":0.80,"auc":0.51}
+        reasons,decision=_forward_acceptance_decision(weak)
+        self.assertFalse(decision["passed"])
+        self.assertEqual({x["code"] for x in reasons},{"forward_non_positive_average_return","forward_profit_factor_below_minimum","forward_auc_below_minimum"})
+
+    def test_candidate_must_beat_champion_on_the_identical_forward_window(self):
+        candidate={"status":"evaluated","trades":25,"average_return":0.003,"profit_factor":1.30,"auc":0.58}
+        champion={"status":"evaluated","trades":22,"average_return":0.002,"profit_factor":1.25,"auc":0.57}
+        reasons,decision=_forward_acceptance_decision(candidate,champion,has_champion=True)
+        self.assertEqual(reasons,[])
+        self.assertTrue(decision["passed"])
+        weaker={"status":"evaluated","trades":25,"average_return":0.003,"profit_factor":1.10,"auc":0.58}
+        reasons,decision=_forward_acceptance_decision(weaker,champion,has_champion=True)
+        self.assertFalse(decision["passed"])
+        self.assertIn("candidate_not_better_than_champion_forward",{x["code"] for x in reasons})
+
+    def test_existing_champion_cannot_be_replaced_without_same_window_comparison(self):
+        candidate={"status":"evaluated","trades":25,"average_return":0.003,"profit_factor":1.30,"auc":0.58}
+        reasons,decision=_forward_acceptance_decision(candidate,None,has_champion=True)
+        self.assertFalse(decision["passed"])
+        self.assertIn("champion_forward_comparison_unavailable",{x["code"] for x in reasons})
+
+    def test_forward_test_missing_or_too_few_trades_blocks_promotion(self):
+        reasons,_=_forward_acceptance_decision({"status":"unavailable","trades":0})
+        self.assertIn("forward_test_unavailable",{x["code"] for x in reasons})
+        candidate={"status":"evaluated","trades":9,"average_return":0.01,"profit_factor":1.4,"auc":0.60}
+        reasons,_=_forward_acceptance_decision(candidate)
+        self.assertIn("forward_minimum_trades",{x["code"] for x in reasons})
 
 if __name__ == "__main__":
     unittest.main()
