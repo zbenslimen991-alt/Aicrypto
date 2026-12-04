@@ -128,6 +128,8 @@ def _attach_signal_metadata(signal, candidate):
     signal["predicted_favorable_pct"]=plan.get("predicted_favorable_pct")
     signal["predicted_adverse_pct"]=plan.get("predicted_adverse_pct")
     signal["predicted_pullback_pct"]=plan.get("predicted_pullback_pct")
+    signal["entry_timing_validated"]=bool(plan.get("entry_timing_validated",False))
+    signal["entry_timing_source"]=plan.get("entry_timing_source","atr_fallback")
     signal["strategy_selected"]=plan["strategy"]
     signal["strategy_selection_source"]=plan["strategy_source"]
     signal["strategy_selection_stats"]=plan["strategy_stats"]
@@ -1331,6 +1333,7 @@ def run_cycle(state):
         "expected_return_head_samples":((state.get("decision_policy") or {}).get("heads",{}).get("expected_return") or {}).get("samples",0),
         "downside_risk_head_samples":((state.get("decision_policy") or {}).get("heads",{}).get("downside_risk") or {}).get("samples",0),
         "entry_timing_head_samples":((state.get("decision_policy") or {}).get("entry_timing") or {}).get("samples",0),
+        "entry_timing_validation":(((state.get("decision_policy") or {}).get("walk_forward_validation") or {}).get("heads") or {}).get("entry_timing",{}),
         "entry_timing_horizon_minutes":((state.get("decision_policy") or {}).get("entry_timing") or {}).get("horizon_minutes",60),
         "live_entry_gate":"validated_champion_probability_threshold",
         "multi_head_role":"validated_heads_adjust_ranking_only",
