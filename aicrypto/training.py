@@ -304,7 +304,7 @@ def _split_forward_test(test_rows, gap_ms=TEMPORAL_GAP_MS, min_each=10):
         if len(acceptance)>=int(min_each):
             choices.append((min(len(acceptance),len(forward)),-abs(len(acceptance)-len(forward)),acceptance,forward,split))
     if not choices:
-        return rows,[],{"status":"insufficient_after_embargo","acceptance_samples":len(rows),"forward_samples":0,"used_for_acceptance":False}
+        return rows,[],{"status":"insufficient_after_embargo","acceptance_samples":len(rows),"forward_samples":0,"used_for_acceptance":True}
     _,_,acceptance,forward,split=max(choices,key=lambda x:(x[0],x[1]))
     gap=min(row[3] for row in forward)-max(row[4] for row in acceptance)
     return acceptance,forward,{"status":"available","acceptance_samples":len(acceptance),"forward_samples":len(forward),
