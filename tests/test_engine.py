@@ -401,14 +401,25 @@ class FiveMinuteMonitoringTests(unittest.TestCase):
         self.assertAlmostEqual(closed[0]["net_return"], signal["net_return"])
         self.assertEqual(closed[0]["label"], int(signal["net_return"] > 0))
 
-    def test_signal_does_not_expire_without_a_confirmed_bar_after_48h(self):
-        signal = create_signal("BTC-USDT", "1H", {"ts": 0, "close": 100}, 0.8, [0.1])
-        market = {"BTC-USDT": {"5m": [
-            {"ts": 48 * 60 * 60 * 1000 - 600000, "open": 100,
-             "high": 101, "low": 99, "close": 100}
-        ]}}
-        _advance_signals_on_5m([signal], market, self.cfg)
-        self.assertEqual(signal["status"], "OPEN")
+    def test_wall_clock_expiry_closes_signal_when_5m_stream_is_missing(self):
+        signal = create_signal("USDG-USDT", "15m", {"ts": 0, "close": 1.0}, 0.8, [0.1])
+        now = 48 * 60 * 60 * 1000 + 60_000
+        closed = _advance_signals_on_5m(
+            [signal], {}, self.cfg, tickers={"USDG-USDT": {"last": 1.002}}, now_ms=now
+        )
+        self.assertEqual(signal["status"], "CLOSED")
+        self.assertEqual(signal["exit_reason"], "EXPIRED_48H")
+        self.assertEqual(signal["expiry_price_source"], "live_ticker")
+        self.assertEqual(signal["closed_ts"], now)
+        self.assertEqual(len(closed), 1)
+
+    def test_wall_clock_expiry_uses_entry_if_ticker_and_candles_are_missing(self):
+        signal = create_signal("USDG-USDT", "15m", {"ts": 0, "close": 1.0}, 0.8, [0.1])
+        now = 48 * 60 * 60 * 1000 + 60_000
+        closed = _advance_signals_on_5m([signal], {}, self.cfg, now_ms=now)
+        self.assertEqual(signal["status"], "CLOSED")
+        self.assertEqual(signal["expiry_price_source"], "last_known_or_entry_fallback")
+        self.assertEqual(len(closed), 1)
 
     def test_take_profit_or_stop_loss_keeps_priority_on_expiry_bar(self):
         signal = create_signal("BTC-USDT", "1H", {"ts": 0, "close": 100}, 0.8, [0.1],
