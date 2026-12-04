@@ -380,14 +380,20 @@ def predict_levels(features, close, atr, policy, regime):
     # Bound predictions to avoid unstable extrapolation beyond observed price scales.
     favorable=float(np.clip(favorable,0.002,0.12))
     adverse=float(np.clip(adverse,0.001,0.08))
-    pullback=float(np.clip(pullback,0.0,0.04))
+    # A zero/near-zero learned pullback must not collapse the execution zone
+    # into a single price. Keep a small ATR-scaled tolerance while respecting
+    # the model's larger predicted retracement when one is supported by history.
+    min_zone_pullback=min(0.04,max(0.0,(atr/close)*0.10))
+    pullback=float(np.clip(max(pullback,min_zone_pullback),0.0,0.04))
     risk_pct=max(adverse,atr/close*0.5,0.001)
     reward_pct=max(favorable*0.75,risk_pct*1.3)
     if regime in ("high_volatility","volatile","uncertain"):
         reward_pct=max(reward_pct,risk_pct*1.5)
-    preferred=close
     zone_low=close*(1.0-pullback)
     zone_high=close+atr*0.05
+    # For a candle-crossing trigger, prefer the lower third of the zone rather
+    # than buying at the original signal close.
+    preferred=zone_low+(zone_high-zone_low)*0.35
     return {"entry":close,"entry_zone_low":zone_low,"entry_zone_high":zone_high,
             "entry_preferred":preferred,"atr":atr,"stop_loss":close*(1-risk_pct),
             "take_profit":close*(1+reward_pct),"risk_reward":reward_pct/risk_pct,
