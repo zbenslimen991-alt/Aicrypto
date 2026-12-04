@@ -386,9 +386,10 @@ class FiveMinuteMonitoringTests(unittest.TestCase):
 
     def test_signal_remains_open_until_first_confirmed_bar_at_or_after_48h(self):
         signal = create_signal("BTC-USDT", "1H", {"ts": 0, "close": 100}, 0.8, [0.1])
-        before_expiry = {"ts": 48 * 60 * 60 * 1000 - 300000,
+        before_expiry = {"ts": 48 * 60 * 60 * 1000 - 600000,
                          "open": 100, "high": 101, "low": 99, "close": 100.5}
-        expiry_bar = {"ts": 48 * 60 * 60 * 1000,
+        # This candle opens five minutes before expiry and closes exactly at 48h.
+        expiry_bar = {"ts": 48 * 60 * 60 * 1000 - 300000,
                       "open": 100.5, "high": 101, "low": 99, "close": 100.25}
         market = {"BTC-USDT": {"5m": [before_expiry, expiry_bar]}}
         closed = _advance_signals_on_5m([signal], market, self.cfg)
@@ -403,7 +404,7 @@ class FiveMinuteMonitoringTests(unittest.TestCase):
     def test_signal_does_not_expire_without_a_confirmed_bar_after_48h(self):
         signal = create_signal("BTC-USDT", "1H", {"ts": 0, "close": 100}, 0.8, [0.1])
         market = {"BTC-USDT": {"5m": [
-            {"ts": 48 * 60 * 60 * 1000 - 300000, "open": 100,
+            {"ts": 48 * 60 * 60 * 1000 - 600000, "open": 100,
              "high": 101, "low": 99, "close": 100}
         ]}}
         _advance_signals_on_5m([signal], market, self.cfg)
@@ -414,7 +415,7 @@ class FiveMinuteMonitoringTests(unittest.TestCase):
                                tp_pct=0.02, min_net_tp_pct=0.0)
         # Keep this test's configured TP unchanged by the legacy-level refresh.
         self.cfg.min_net_tp_pct = 0.0
-        expiry_bar = {"ts": 48 * 60 * 60 * 1000, "open": 100,
+        expiry_bar = {"ts": 48 * 60 * 60 * 1000 - 300000, "open": 100,
                       "high": signal["tp"] + 1, "low": 99, "close": signal["tp"]}
         closed = _advance_signals_on_5m([signal], {"BTC-USDT": {"5m": [expiry_bar]}}, self.cfg)
         self.assertEqual(signal["exit_reason"], "TAKE_PROFIT")
