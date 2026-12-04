@@ -84,3 +84,97 @@ def build_adaptive_learning(samples, min_recent=20, min_baseline=30,
             "policy": "advisory_only_no_signal_or_champion_gating",
             "windows": {"recent": recent_window, "baseline": baseline_window,
                         "minimum_recent": min_recent, "minimum_baseline": min_baseline}}
+
+
+
+def build_entry_learning(samples, min_cohort=8):
+    """Learn stop-loss concentration by asset, timeframe and normalized entry region."""
+    groups = defaultdict(list)
+    input_count = 0
+    valid_count = 0
+    seen = set()
+    stop_reasons = {"STOP_LOSS", "SL_HIT", "STOP_LOSS_HIT", "TRAILING_STOP"}
+    for row in samples or []:
+        if not isinstance(row, dict):
+            continue
+        input_count += 1
+        sid = row.get("signal_id")
+        if sid and sid in seen:
+            continue
+        try:
+            ret = float(row["net_return"])
+            symbol = str(row.get("symbol") or "").strip()
+            timeframe = str(row.get("timeframe") or "unknown")
+            if not math.isfinite(ret) or not symbol:
+                continue
+            if sid:
+                seen.add(sid)
+            valid_count += 1
+            reason = str(row.get("exit_reason") or "").upper()
+            stop_hit = reason in stop_reasons
+            region = str(row.get("entry_region") or "unknown")
+            base = (symbol, timeframe, "all")
+            groups[base].append((ret, stop_hit, reason))
+            if region != "unknown":
+                groups[(symbol, timeframe, region)].append((ret, stop_hit, reason))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+
+    cohorts = []
+    for (symbol, timeframe, region), rows in groups.items():
+        returns = [x[0] for x in rows]
+        stop_count = sum(1 for x in rows if x[1])
+        stop_rate = stop_count / len(rows)
+        avg_return = float(np.mean(returns))
+        gains = sum(x for x in returns if x > 0)
+        losses = -sum(x for x in returns if x < 0)
+        pf = float(gains / losses) if losses > 0 else (999.0 if gains > 0 else 0.0)
+        enough = len(rows) >= max(1, int(min_cohort))
+        degraded = bool(enough and stop_rate >= 0.60 and avg_return < 0.0)
+        severity = max(0.0, min(1.0, (stop_rate - 0.50) / 0.40)) if degraded else 0.0
+        # Ranking penalty is deliberately bounded; it is not a hard blacklist.
+        score_multiplier = float(max(0.78, 1.0 - 0.22 * severity))
+        pullback_multiplier = float(min(1.50, 1.0 + 2.0 * (1.0 - score_multiplier)))
+        cohorts.append({
+            "symbol": symbol, "timeframe": timeframe, "entry_region": region,
+            "samples": len(rows), "stop_loss_hits": stop_count,
+            "stop_loss_rate": stop_rate, "average_net_return": avg_return,
+            "profit_factor": pf, "status": "repeated_stop_loss_area" if degraded
+                else ("collecting_history" if not enough else "stable_or_profitable"),
+            "score_multiplier": score_multiplier if degraded else 1.0,
+            "pullback_multiplier": pullback_multiplier if degraded else 1.0
+        })
+    cohorts.sort(key=lambda x: (x["status"] != "repeated_stop_loss_area",
+                               -x["samples"], x["stop_loss_rate"]))
+    return {
+        "version": 1, "status": "observed" if cohorts else "insufficient_history",
+        "input_samples": input_count, "valid_samples": valid_count,
+        "minimum_samples_per_cohort": max(1, int(min_cohort)),
+        "stop_loss_definition": sorted(stop_reasons),
+        "repeated_stop_loss_areas": sum(x["status"] == "repeated_stop_loss_area" for x in cohorts),
+        "cohorts": cohorts,
+        "policy": "bounded_ranking_penalty_and_deeper_smart_entry_zone_no_hard_blacklist"
+    }
+
+
+def entry_learning_adjustment(report, symbol, timeframe, entry_region="unknown"):
+    """Return conservative adjustments using matching historical loss cohorts."""
+    matches = []
+    for row in (report or {}).get("cohorts", []):
+        if row.get("symbol") != symbol or row.get("timeframe") != timeframe:
+            continue
+        if row.get("entry_region") == "all" or (
+                entry_region != "unknown" and row.get("entry_region") == entry_region):
+            matches.append(row)
+    degraded = [x for x in matches if x.get("status") == "repeated_stop_loss_area"]
+    if not degraded:
+        return {"applied": False, "score_multiplier": 1.0,
+                "pullback_multiplier": 1.0, "matched_cohorts": matches}
+    worst = min(degraded, key=lambda x: float(x.get("score_multiplier", 1.0)))
+    return {
+        "applied": True,
+        "score_multiplier": min(float(x.get("score_multiplier", 1.0)) for x in degraded),
+        "pullback_multiplier": max(float(x.get("pullback_multiplier", 1.0)) for x in degraded),
+        "matched_cohorts": degraded,
+        "reason": "Repeated stop-losses and negative net return in this asset/timeframe/entry region"
+    }
