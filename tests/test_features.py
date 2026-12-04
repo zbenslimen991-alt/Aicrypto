@@ -1,5 +1,5 @@
 import unittest
-from aicrypto.features import build_registry, vectorize, mutate_candidates
+from aicrypto.features import build_registry, vectorize, mutate_candidates, ensure_pattern_features
 
 class FeatureTests(unittest.TestCase):
     def test_registry_starts_with_3000_specs(self):
@@ -23,6 +23,14 @@ class FeatureTests(unittest.TestCase):
         self.assertTrue(all(x["parent_id"] is None or x["parent_id"]=="parent-1" for x in candidates))
         self.assertTrue(all(x["origin"] in {"elite_recombination","genetic_exploration"} for x in candidates))
         self.assertTrue(all(x["generation"]==7 for x in candidates))
+
+    def test_expanded_candle_patterns_are_registered_without_duplicates(self):
+        registry=ensure_pattern_features(build_registry(3000))
+        names={x.get("pattern") for x in registry if x.get("kind")=="candle_pattern"}
+        self.assertGreaterEqual(len(names),13)
+        self.assertIn("morning_star",names)
+        self.assertIn("three_black_crows",names)
+        self.assertEqual(len(registry),len({x["id"] for x in registry}))
 
     def test_vector_has_expected_length_and_finite_values(self):
         candles=[]
