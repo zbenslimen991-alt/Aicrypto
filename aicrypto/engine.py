@@ -1017,12 +1017,15 @@ def run_cycle(state):
                         "market_regime":current_regime.get("regime","unknown"),
                         "news_adjustment":news_adjustment,"news_features":list(news_features),
                     })
-    # Freeze the top 50 ranked candidates first. Skip open/duplicate assets afterward;
+    # Freeze the top 10 ranked candidates first. Skip open/duplicate assets afterward;
     # never backfill from rank 51+, whether or not a Champion is active.
     champion_active=bool(state.get("champion_status",{}).get("active"))
     selected_candidates,selection_budget=_select_pre_champion_candidates(
         pending_signal_candidates,open_symbols,limit=10
     )
+    # Use a fresh timestamp after model inference/training, close to the actual
+    # decision and ticker snapshot used to create each pending entry.
+    pending_now=int(datetime.now(timezone.utc).timestamp()*1000)
     for candidate in selected_candidates:
         symbol=candidate["symbol"]
         if symbol in open_symbols:
