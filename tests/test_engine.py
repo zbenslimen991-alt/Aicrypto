@@ -540,6 +540,18 @@ class SmartEntryPendingTests(unittest.TestCase):
         self.assertEqual(activated[0]["entry"],100.0)
         self.assertEqual(activated[0]["created_ts"],now+600_000)
 
+    def test_pending_entry_is_cancelled_when_champion_is_unavailable_or_replaced(self):
+        now=2_000_000
+        pending=_make_pending_entry(self.candidate(),now)
+        remaining,activated,expired=_advance_pending_entries(
+            [pending],{},{"BTC-USDT":{"last":"100"}},now+60_000,self.cfg,
+            active_model_id="different-champion",champion_active=True
+        )
+        self.assertEqual(remaining,[])
+        self.assertEqual(activated,[])
+        self.assertEqual(expired[0]["status"],"CANCELLED")
+        self.assertEqual(expired[0]["cancel_reason"],"champion_unavailable_or_changed")
+
     def test_pending_entry_expires_after_48h_without_opening_signal(self):
         now=2_000_000
         pending=_make_pending_entry(self.candidate(),now)
