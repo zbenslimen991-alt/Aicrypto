@@ -331,16 +331,46 @@ def get_learning_samples(path, limit=None):
                     if not payload.get("closed_ts_is_close_time"):
                         monitor_tf=payload.get("monitor_timeframe","5m")
                         closed_ts += {"1m":60000,"3m":180000,"5m":300000,"15m":900000,"30m":1800000,"1H":3600000,"2H":7200000,"4H":14400000,"6H":21600000,"12H":43200000,"1D":86400000,"1W":604800000}.get(monitor_tf,300000)
-                    rows.append({"signal_id": row["signal_id"], "x": features,
-                                 "label": label, "net_return": net_return,
-                                 "closed_ts": closed_ts,
-                                 "entry_ts": int(row["created_ts"] or 0),
-                                 "symbol": payload.get("symbol"),
-                                 "strategy_selected": payload.get("strategy_selected"),
-                                 "strategy_tags": payload.get("strategy_tags", []),
-                                 "market_regime": payload.get("market_regime"),
-                                 "timeframe": row["timeframe"],
-                                 "feature_schema_hash": payload.get("feature_schema_hash"),"exit_reason":payload.get("exit_reason"),"entry_price":payload.get("entry"),"entry_region":payload.get("entry_region"),"entry_range_position":payload.get("entry_range_position"),"entry_zone_low":payload.get("entry_zone_low"),"entry_zone_high":payload.get("entry_zone_high"),"entry_preferred":payload.get("entry_preferred"),"atr_at_entry":payload.get("atr_at_entry"),"predicted_pullback_pct":payload.get("predicted_pullback_pct"),"max_favorable_pct":payload.get("highest_price_seen",payload.get("entry",0))/max(float(payload.get("entry",1)),1e-12)-1.0,"max_adverse_pct":1.0-payload.get("lowest_price_seen",payload.get("entry",1))/max(float(payload.get("entry",1)),1e-12),"best_entry_pullback_pct":(max(0.0,1.0-float(payload.get("entry_timing_low",payload.get("entry",1)))/max(float(payload.get("entry",1)),1e-12)) if payload.get("entry_timing_tracking_valid") and int(payload.get("entry_timing_bars",0))>=12 else None),"entry_timing_label_version":1 if payload.get("entry_timing_tracking_valid") and int(payload.get("entry_timing_bars",0))>=12 else 0,"entry_timing_observed_bars":int(payload.get("entry_timing_bars",0))})
+                    # Optional entry labels must never cause a valid closed signal to be dropped.
+                    entry_value = float(payload.get("entry") or 1.0)
+                    if not math.isfinite(entry_value) or entry_value <= 0:
+                        entry_value = 1.0
+                    high_value = float(payload.get("highest_price_seen") or entry_value)
+                    low_value = float(payload.get("lowest_price_seen") or entry_value)
+                    if not math.isfinite(high_value):
+                        high_value = entry_value
+                    if not math.isfinite(low_value):
+                        low_value = entry_value
+                    timing_bars = int(payload.get("entry_timing_bars") or 0)
+                    timing_valid = bool(payload.get("entry_timing_tracking_valid")) and timing_bars >= 12
+                    timing_low = float(payload.get("entry_timing_low") or entry_value)
+                    best_pullback = (max(0.0, 1.0 - timing_low / entry_value)
+                                     if timing_valid and math.isfinite(timing_low) else None)
+                    rows.append({
+                        "signal_id": row["signal_id"], "x": features, "label": label,
+                        "net_return": net_return, "closed_ts": closed_ts,
+                        "entry_ts": int(row["created_ts"] or 0),
+                        "symbol": payload.get("symbol"),
+                        "strategy_selected": payload.get("strategy_selected"),
+                        "strategy_tags": payload.get("strategy_tags", []),
+                        "market_regime": payload.get("market_regime"),
+                        "timeframe": row["timeframe"],
+                        "feature_schema_hash": payload.get("feature_schema_hash"),
+                        "exit_reason": payload.get("exit_reason"),
+                        "entry_price": payload.get("entry"),
+                        "entry_region": payload.get("entry_region"),
+                        "entry_range_position": payload.get("entry_range_position"),
+                        "entry_zone_low": payload.get("entry_zone_low"),
+                        "entry_zone_high": payload.get("entry_zone_high"),
+                        "entry_preferred": payload.get("entry_preferred"),
+                        "atr_at_entry": payload.get("atr_at_entry"),
+                        "predicted_pullback_pct": payload.get("predicted_pullback_pct"),
+                        "max_favorable_pct": max(0.0, high_value / entry_value - 1.0),
+                        "max_adverse_pct": max(0.0, 1.0 - low_value / entry_value),
+                        "best_entry_pullback_pct": best_pullback,
+                        "entry_timing_label_version": 1 if timing_valid else 0,
+                        "entry_timing_observed_bars": timing_bars
+                    })
                 except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
                     continue
         finally:
