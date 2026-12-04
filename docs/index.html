@@ -206,7 +206,7 @@ function pendingEntryTable(rows){
  const body=rows.map(x=>{
   const low=Number(x.entry_zone_low),high=Number(x.entry_zone_high);
   const expiry=x.expires_at?new Date(Number(x.expires_at)).toLocaleString('fr-FR',{timeZone:'Africa/Tunis',hourCycle:'h23'}):'—';
-  return '<tr><td><strong>'+safe(x.symbol)+'</strong></td><td>'+safe(x.timeframe)+'</td><td>'+fmtPrice(low)+' – '+fmtPrice(high)+'</td><td>'+fmtPrice(Number(x.entry_preferred))+'</td><td>'+safe(x.model_probability==null?'—':(Number(x.model_probability)*100).toFixed(1)+'%')+'</td><td>'+expiry+'</td></tr>';
+  return '<tr><td><strong>'+safe(x.symbol)+'</strong></td><td>'+safe(x.timeframe)+'</td><td>'+fmt(low,6)+' – '+fmt(high,6)+'</td><td>'+fmt(x.entry_preferred,6)+'</td><td>'+safe(x.model_probability==null?'—':(Number(x.model_probability)*100).toFixed(1)+'%')+'</td><td>'+expiry+'</td></tr>';
  }).join('');
  return '<table><thead><tr><th>Actif</th><th>TF</th><th>Zone d’entrée</th><th>Prix préféré</th><th>Probabilité Champion</th><th>Expiration (Tunisie)</th></tr></thead><tbody>'+body+'</tbody></table>';
 }
