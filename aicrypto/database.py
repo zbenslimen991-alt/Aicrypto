@@ -311,7 +311,7 @@ def get_learning_samples(path, limit=None):
         con = _connect(shard)
         try:
             found = con.execute(
-                "SELECT ls.signal_id,ls.features_json,ls.label,ls.net_return,ls.closed_ts,s.payload_json,s.timeframe,s.created_ts "
+                "SELECT ls.signal_id,ls.features_json,ls.label,ls.net_return,ls.closed_ts,s.payload_json,s.timeframe,s.created_ts,s.symbol,s.exit_reason,s.entry "
                 "FROM learning_samples ls JOIN signals s ON s.signal_id=ls.signal_id "
                 "ORDER BY ls.closed_ts DESC,ls.signal_id DESC" + (" LIMIT ?" if limit is not None else ""),
                 ((max(1, int(limit)),) if limit is not None else ())
@@ -333,7 +333,7 @@ def get_learning_samples(path, limit=None):
                         closed_ts += {"1m":60000,"3m":180000,"5m":300000,"15m":900000,"30m":1800000,"1H":3600000,"2H":7200000,"4H":14400000,"6H":21600000,"12H":43200000,"1D":86400000,"1W":604800000}.get(monitor_tf,300000)
                     # Optional entry labels must never cause a valid closed signal to be dropped.
                     try:
-                        entry_value = float(payload.get("entry") or 1.0)
+                        entry_value = float(payload.get("entry") or row["entry"] or 1.0)
                     except (TypeError, ValueError, OverflowError):
                         entry_value = 1.0
                     if not math.isfinite(entry_value) or entry_value <= 0:
@@ -365,14 +365,14 @@ def get_learning_samples(path, limit=None):
                         "signal_id": row["signal_id"], "x": features, "label": label,
                         "net_return": net_return, "closed_ts": closed_ts,
                         "entry_ts": int(row["created_ts"] or 0),
-                        "symbol": payload.get("symbol"),
+                        "symbol": payload.get("symbol") or row["symbol"],
                         "strategy_selected": payload.get("strategy_selected"),
                         "strategy_tags": payload.get("strategy_tags", []),
                         "market_regime": payload.get("market_regime"),
                         "timeframe": row["timeframe"],
                         "feature_schema_hash": payload.get("feature_schema_hash"),
-                        "exit_reason": payload.get("exit_reason"),
-                        "entry_price": payload.get("entry"),
+                        "exit_reason": payload.get("exit_reason") or row["exit_reason"],
+                        "entry_price": payload.get("entry") or row["entry"],
                         "entry_region": payload.get("entry_region"),
                         "entry_range_position": payload.get("entry_range_position"),
                         "entry_zone_low": payload.get("entry_zone_low"),
