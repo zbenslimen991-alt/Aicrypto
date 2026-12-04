@@ -546,6 +546,7 @@ window.addEventListener('popstate',()=>{
 window.addEventListener('hashchange',()=>showTab(location.hash.slice(1),false));
 showTab(location.hash.slice(1)||document.querySelector('.nav.active')?.dataset.tab||'overview',false);
 $('refresh').addEventListener('click',load);$('performanceRange').addEventListener('change',()=>{if(DATA)renderCharts(DATA.closed_performance||DATA.closed_signals||[])});$('closedSearch').addEventListener('input',e=>{if(!DATA)return;const q=e.target.value.toLowerCase();$('closedTable').innerHTML=table(visibleClosedSignals().filter(x=>(x.symbol||'').toLowerCase().includes(q)),true)});
+refreshCryptoTicker();setInterval(refreshCryptoTicker,10000);
 load();setInterval(load,600000);setInterval(updateDataFreshness,30000);setInterval(renderEconomicCountdown,1000);
 </script></body></html>
 +cryptoTickerPrice(row.last)+'</span><span class="crypto-ticker-change '+cls+'">'+(change===null?'—':sign+change.toFixed(2)+'%')+'</span></div>';
