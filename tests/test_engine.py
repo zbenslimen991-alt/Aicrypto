@@ -574,16 +574,30 @@ class SmartEntryPendingTests(unittest.TestCase):
         self.assertEqual(len(activated),1)
         self.assertEqual(activated[0]["entry"],99.5)
 
-    def test_pending_entry_expires_after_48h_without_opening_signal(self):
+    def test_pending_entry_is_cancelled_after_12h_without_opening_signal(self):
         now=2_000_000
         pending=_make_pending_entry(self.candidate(),now)
+        self.assertEqual(pending["expires_at"],now+12*60*60*1000)
         remaining,activated,expired=_advance_pending_entries(
-            [pending],{},{"BTC-USDT":{"last":"110"}},now+48*60*60*1000,self.cfg
+            [pending],{},{"BTC-USDT":{"last":"110"}},now+12*60*60*1000,self.cfg
         )
         self.assertEqual(remaining,[])
         self.assertEqual(activated,[])
-        self.assertEqual(expired[0]["status"],"EXPIRED")
-        self.assertEqual(expired[0]["cancel_reason"],"entry_zone_not_reached_within_48h")
+        self.assertEqual(expired[0]["status"],"CANCELLED")
+        self.assertEqual(expired[0]["cancel_reason"],"entry_zone_not_reached_within_12h")
+
+    def test_legacy_48h_pending_entry_is_migrated_to_12h_deadline(self):
+        now=2_000_000
+        pending=_make_pending_entry(self.candidate(),now)
+        pending["expires_at"]=now+48*60*60*1000
+        remaining,activated,expired=_advance_pending_entries(
+            [pending],{},{"BTC-USDT":{"last":"110"}},now+12*60*60*1000,self.cfg
+        )
+        self.assertEqual(remaining,[])
+        self.assertEqual(activated,[])
+        self.assertEqual(expired[0]["status"],"CANCELLED")
+        self.assertEqual(expired[0]["expires_at"],now+12*60*60*1000)
+        self.assertEqual(expired[0]["cancel_reason"],"entry_zone_not_reached_within_12h")
 
 
 if __name__ == "__main__":
