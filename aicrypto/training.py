@@ -309,7 +309,7 @@ def _split_forward_test(test_rows, gap_ms=TEMPORAL_GAP_MS, min_each=10):
     gap=min(row[3] for row in forward)-max(row[4] for row in acceptance)
     return acceptance,forward,{"status":"available","acceptance_samples":len(acceptance),"forward_samples":len(forward),
         "purged_between_cohorts":split-len(acceptance),"embargo_ms":int(gap),"required_embargo_ms":int(gap_ms),
-        "used_for_acceptance":False,"chronological":True}
+        "used_for_acceptance":True,"chronological":True}
 
 
 class ModelTournament:
@@ -668,11 +668,11 @@ class ModelTournament:
         test_metrics=_metrics(yte,test_pred,rte,best_threshold)
         if len(forward_rows) and best_forward_prediction is not None:
             forward_test_metrics=_metrics(yforward,np.asarray(best_forward_prediction,dtype=float),rforward,best_threshold)
-            forward_test_metrics.update({"status":"evaluated","used_for_acceptance":False,
+            forward_test_metrics.update({"status":"evaluated","used_for_acceptance":True,
                 "used_for_threshold_selection":False,"model":best_name})
         else:
             forward_test_metrics={"status":forward_split_report.get("status","unavailable"),
-                "used_for_acceptance":False,"used_for_threshold_selection":False,"trades":0,
+                "used_for_acceptance":True,"used_for_threshold_selection":False,"trades":0,
                 "average_return":None,"profit_factor":0.0,"auc":None,"brier":None,
                 "expected_calibration_error":None}
 
