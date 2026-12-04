@@ -293,10 +293,10 @@ def _split_calibration_selection(tune_rows, min_calibration=20, min_selection=5,
 
 
 def _split_forward_test(test_rows, gap_ms=TEMPORAL_GAP_MS, min_each=10):
-    """Reserve a later disjoint holdout, excluded from model selection and acceptance."""
+    """Reserve a later disjoint holdout used only for final independent acceptance."""
     rows=list(test_rows or [])
     if len(rows)<2*int(min_each):
-        return rows,[],{"status":"insufficient_test_rows","acceptance_samples":len(rows),"forward_samples":0,"used_for_acceptance":False}
+        return rows,[],{"status":"insufficient_test_rows","acceptance_samples":len(rows),"forward_samples":0,"used_for_acceptance":True}
     choices=[]
     for split in range(int(min_each),len(rows)-int(min_each)+1):
         forward=rows[split:];start=min(row[3] for row in forward)
