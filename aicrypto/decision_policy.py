@@ -370,13 +370,17 @@ def predict_levels(features, close, atr, policy, regime):
         source="supervised_excursion_model"
     # The pullback target is trained only from the first 12 confirmed 5m bars.
     timing_head=(policy or {}).get("entry_timing")
-    if timing_head:
+    timing_validation=(((policy or {}).get("walk_forward_validation") or {}).get("heads") or {}).get("entry_timing") or {}
+    timing_validated=bool(timing_validation.get("validated"))
+    # A fitted timing head is not trusted for live entry placement until it beats
+    # the chronological holdout baseline; otherwise retain the ATR fallback.
+    if timing_head and timing_validated:
         try:
             value=float(_load(timing_head["model"]).predict(x)[0])
             if np.isfinite(value):
                 pullback=float(np.clip(value,0.0,0.04))
         except Exception:
-            pass
+            timing_validated=False
     # Bound predictions to avoid unstable extrapolation beyond observed price scales.
     favorable=float(np.clip(favorable,0.002,0.12))
     adverse=float(np.clip(adverse,0.001,0.08))
@@ -399,4 +403,6 @@ def predict_levels(features, close, atr, policy, regime):
             "take_profit":close*(1+reward_pct),"risk_reward":reward_pct/risk_pct,
             "risk_pct":risk_pct,"predicted_favorable_pct":favorable,
             "predicted_adverse_pct":adverse,"predicted_pullback_pct":pullback,
+            "entry_timing_validated":timing_validated,
+            "entry_timing_source":"validated_closed_signal_model" if timing_validated else "atr_fallback",
             "plan_source":source}
