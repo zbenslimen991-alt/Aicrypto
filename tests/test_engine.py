@@ -1,11 +1,25 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches, _make_pending_entry, _advance_pending_entries
+from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches, _make_pending_entry, _advance_pending_entries, _mutation_rejection_summary
 from aicrypto.paper import create_signal, update_signal, _net_return_at_price
 from aicrypto.model import DeepSignalModel
 
 
+
+
+class MutationRejectionSummaryTests(unittest.TestCase):
+    def test_rejection_summary_counts_every_failed_gate_across_candidates(self):
+        rows=[
+            {"status":"rejected","walk_forward":{"rejection_reasons":[
+                {"code":"auc_below_threshold"},{"code":"not_better_than_same_period_baseline"}]}},
+            {"status":"rejected","walk_forward":{"rejection_reasons":[
+                {"code":"auc_below_threshold"}]}},
+            {"status":"validated_candidate","walk_forward":{"rejection_reasons":[]}}
+        ]
+        summary={x["code"]:x["count"] for x in _mutation_rejection_summary(rows)}
+        self.assertEqual(summary["auc_below_threshold"],2)
+        self.assertEqual(summary["not_better_than_same_period_baseline"],1)
 
 
 class ChampionIdentityTests(unittest.TestCase):
