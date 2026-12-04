@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches
+from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches, _make_pending_entry, _advance_pending_entries
 from aicrypto.paper import create_signal, update_signal, _net_return_at_price
 from aicrypto.model import DeepSignalModel
 
@@ -486,6 +486,70 @@ class PreChampionSelectionTests(unittest.TestCase):
         self.assertEqual([(row["symbol"], row["timeframe"]) for row in selected],
                          [("BTC-USDT", "1H"), ("ETH-USDT", "4H")])
         self.assertEqual(details["skipped_duplicate_timeframes"], 1)
+
+
+
+class SmartEntryPendingTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg=SimpleNamespace(fee_rate=0.001,slippage_rate=0.0005,min_net_tp_pct=0.04)
+
+    def candidate(self):
+        return {
+            "symbol":"BTC-USDT","timeframe":"5m","entry_price":110.0,
+            "score":0.91,"raw_score":0.9,"decision_probability":0.9,
+            "model_probability":0.9,"model_id":"champion-1","model_version":"gbm",
+            "champion_accepted_at":"2026-12-01T00:00:00Z",
+            "baseline_technical_score":0.7,"model_threshold":0.65,
+            "entry_tier":"STANDARD","decision_source":"validated_champion_model",
+            "quality":{"top_of_book_spread_pct":0.001,"decision":"pass"},
+            "decision_explanation":{"accepted":True},
+            "multi_head_diagnostics":{},"validated_head_ranking":{},
+            "trade_plan":{"entry":100.0,"entry_zone_low":98.0,"entry_zone_high":102.0,
+                "entry_preferred":100.0,"atr":1.0,"take_profit":106.0,"stop_loss":97.0,
+                "risk_reward":2.0,"risk_pct":0.03,"plan_source":"supervised_excursion_model",
+                "strategy":"PULLBACK","strategy_source":"test","strategy_stats":{}},
+            "vector":[0.1,0.2],"feature_schema_hash":"schema-1",
+            "market_regime":"bullish_trend","news_adjustment":0.0,"news_features":[]
+        }
+
+    def test_zone_touch_opens_signal_and_starts_48h_from_actual_fill(self):
+        now=2_000_000
+        pending=_make_pending_entry(self.candidate(),now)
+        remaining,activated,expired=_advance_pending_entries(
+            [pending],{},{"BTC-USDT":{"last":"100.5"}},now+60_000,self.cfg
+        )
+        self.assertEqual(remaining,[])
+        self.assertEqual(expired,[])
+        self.assertEqual(len(activated),1)
+        signal=activated[0]
+        self.assertEqual(signal["status"],"OPEN")
+        self.assertEqual(signal["entry"],100.5)
+        self.assertEqual(signal["created_ts"],now+60_000)
+        self.assertEqual(signal["expires_at"],now+60_000+48*60*60*1000)
+        self.assertEqual(signal["entry_trigger"],"smart_entry_zone_touch")
+
+    def test_pending_entry_activates_when_confirmed_5m_bar_crosses_zone(self):
+        now=2_000_000
+        pending=_make_pending_entry(self.candidate(),now)
+        market={"BTC-USDT":{"5m":[{"ts":now+300_000,"open":103.0,
+            "high":104.0,"low":99.0,"close":100.0}]}}
+        remaining,activated,expired=_advance_pending_entries(
+            [pending],market,{},now+600_000,self.cfg
+        )
+        self.assertEqual(len(activated),1)
+        self.assertEqual(activated[0]["entry"],100.0)
+        self.assertEqual(activated[0]["created_ts"],now+600_000)
+
+    def test_pending_entry_expires_after_48h_without_opening_signal(self):
+        now=2_000_000
+        pending=_make_pending_entry(self.candidate(),now)
+        remaining,activated,expired=_advance_pending_entries(
+            [pending],{},{"BTC-USDT":{"last":"110"}},now+48*60*60*1000,self.cfg
+        )
+        self.assertEqual(remaining,[])
+        self.assertEqual(activated,[])
+        self.assertEqual(expired[0]["status"],"EXPIRED")
+        self.assertEqual(expired[0]["cancel_reason"],"entry_zone_not_reached_within_48h")
 
 
 if __name__ == "__main__":
