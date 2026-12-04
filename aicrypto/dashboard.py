@@ -265,7 +265,7 @@ def export_dashboard(db_path, output_path, state):
         {"title":"Validation Walk-Forward des mutations génétiques","status":"Intégrée — candidates non promues automatiquement"},
         {"title":"100 sources d’actualités + 10 sources macro et analyse du sentiment","status":"Intégré"},
         {"title":"Évaluation statistique des nouveaux motifs","status":"En attente de labels de stratégie fiables"},
-        {"title":"Historique de performance par stratégie et timeframe","status":"Attribution de stratégie à intégrer avant classement"}
+        {"title":"Historique de performance par stratégie, régime et timeframe","status":"Attribution historique intégrée — diagnostic descriptif"}
       ]),
       "database":{"engine":"SQLite","shards":snapshot["shards"],
                   "max_shard_bytes":MAX_DB_SIZE_BYTES,"max_shard_mb":round(MAX_DB_SIZE_BYTES/(1024*1024),2),
