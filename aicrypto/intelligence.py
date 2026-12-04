@@ -911,3 +911,92 @@ def portfolio_risk_monitor(open_signals, correlations=None):
         "limitations": ["No position quantity/notional is stored; this is not monetary portfolio risk",
                        "Correlation is based on recent candle returns"]
     }
+
+
+def outcome_learning_insights(samples, feature_names=None, min_class_samples=12,
+                              discovery_fraction=0.70, max_features=20):
+    """Explain winner/loser feature associations with a chronological holdout.
+
+    Descriptive only: it never changes Champion scores, thresholds or entries.
+    Associations are ranked on older data and retained only when their direction
+    is reproduced on a later untouched holdout.
+    """
+    valid, seen = [], set()
+    input_rows = [row for row in (samples or []) if isinstance(row, dict)]
+    for row in input_rows:
+        sid = row.get("signal_id")
+        if sid is not None and sid in seen:
+            continue
+        try:
+            x = np.asarray(row.get("x"), dtype=np.float64).reshape(-1)
+            ret = float(row.get("net_return"))
+            stamp = int(row.get("entry_ts") or row.get("closed_ts") or 0)
+            if not len(x) or not np.isfinite(x).all() or not math.isfinite(ret) or stamp <= 0:
+                continue
+            if sid is not None:
+                seen.add(sid)
+            valid.append((stamp, str(sid or ""), x, ret))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    valid.sort(key=lambda item: (item[0], item[1]))
+    result = {
+        "status": "insufficient_history", "method": "chronological_winner_loser_effect_replication",
+        "input_samples": len(input_rows), "valid_unique_samples": len(valid),
+        "duplicate_samples": max(0, sum(1 for row in input_rows if row.get("signal_id") is not None) - len(seen)),
+        "discovery_samples": 0, "holdout_samples": 0, "features_checked": 0,
+        "validated_associations": [], "limitations": [
+            "Associations describe historical correlations, not causal effects.",
+            "Only features whose direction repeats on a later chronological holdout are shown.",
+            "This report is advisory and does not modify Champion decisions."
+        ]
+    }
+    minimum = int(min_class_samples)
+    if len(valid) < 2 * minimum + 10:
+        return result
+    widths = {}
+    for _, _, x, _ in valid:
+        widths[len(x)] = widths.get(len(x), 0) + 1
+    width = max(widths, key=widths.get)
+    valid = [row for row in valid if len(row[2]) == width]
+    result["valid_unique_samples"] = len(valid)
+    if len(valid) < 2 * minimum + 10:
+        return result
+    split = max(2 * minimum, min(len(valid) - 2 * minimum, int(len(valid) * float(discovery_fraction))))
+    discovery, holdout = valid[:split], valid[split:]
+    def class_arrays(rows):
+        matrix = np.stack([row[2] for row in rows])
+        labels = np.asarray([row[3] > 0 for row in rows], dtype=bool)
+        return matrix[labels], matrix[~labels]
+    win_a, loss_a = class_arrays(discovery)
+    win_b, loss_b = class_arrays(holdout)
+    result.update({"discovery_samples": len(discovery), "holdout_samples": len(holdout),
+                   "features_checked": width, "discovery_winners": len(win_a),
+                   "discovery_losers": len(loss_a), "holdout_winners": len(win_b),
+                   "holdout_losers": len(loss_b)})
+    if min(len(win_a), len(loss_a), len(win_b), len(loss_b)) < minimum:
+        result["status"] = "holdout_needs_both_outcome_classes"
+        return result
+    mean_a = win_a.mean(axis=0) - loss_a.mean(axis=0)
+    scale_a = np.sqrt((win_a.var(axis=0, ddof=1) + loss_a.var(axis=0, ddof=1)) / 2.0)
+    mean_b = win_b.mean(axis=0) - loss_b.mean(axis=0)
+    scale_b = np.sqrt((win_b.var(axis=0, ddof=1) + loss_b.var(axis=0, ddof=1)) / 2.0)
+    effect_a = mean_a / np.maximum(scale_a, 1e-8)
+    effect_b = mean_b / np.maximum(scale_b, 1e-8)
+    names = list(feature_names or [])
+    associations = []
+    for index in np.argsort(np.abs(effect_a))[::-1]:
+        a, b = float(effect_a[index]), float(effect_b[index])
+        if not math.isfinite(a) or not math.isfinite(b) or abs(a) < 0.15 or a * b <= 0 or abs(b) < 0.10:
+            continue
+        associations.append({"index": int(index),
+            "feature": str(names[index]) if index < len(names) else f"feature_{index}",
+            "direction": "higher_in_winners" if b > 0 else "higher_in_losers",
+            "discovery_effect": a, "holdout_effect": b,
+            "winner_mean": float(win_b[:, index].mean()),
+            "loser_mean": float(loss_b[:, index].mean()), "replicated": True})
+        if len(associations) >= max(1, int(max_features)):
+            break
+    result["validated_associations"] = associations
+    result["status"] = "validated_associations_available" if associations else "no_stable_associations"
+    result["updated_at"] = datetime.now(timezone.utc).isoformat()
+    return result
