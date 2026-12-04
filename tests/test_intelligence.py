@@ -5,7 +5,7 @@ from aicrypto.features import mutate_candidates
 from aicrypto.intelligence import (
     build_ai_intelligence, market_correlations, market_memory, market_regime, model_drift,
     performance_by_regime, performance_by_timeframe, performance_attribution, portfolio_risk_monitor, risk_monitor,
-    signal_quality, strategy_arena, validate_mutations,
+    signal_quality, strategy_arena, validate_mutations, outcome_learning_insights,
 )
 
 
@@ -297,6 +297,40 @@ class IntelligenceTests(unittest.TestCase):
         self.assertIn("timeframe_performance", report)
         self.assertIn("portfolio_risk", report)
 
+
+    def test_outcome_learning_requires_direction_to_repeat_on_later_holdout(self):
+        rows=[]
+        rng=np.random.default_rng(901)
+        for i in range(240):
+            winner=(i % 2)==0
+            alpha=(2.0 if winner else -2.0)+float(rng.normal(0,.2))
+            noise=float(rng.normal(0,1))
+            ret=.02 if winner else -.015
+            rows.append({"signal_id":str(i),"entry_ts":1700000000000+i*3600000,
+                         "closed_ts":1700000000000+(i+1)*3600000,
+                         "x":[alpha,noise],"net_return":ret})
+        report=outcome_learning_insights(rows,["alpha","noise"],min_class_samples=12)
+        self.assertEqual(report["status"],"validated_associations_available")
+        self.assertEqual(report["validated_associations"][0]["feature"],"alpha")
+        self.assertTrue(report["validated_associations"][0]["replicated"])
+        self.assertGreater(report["validated_associations"][0]["holdout_effect"],0)
+
+    def test_outcome_learning_deduplicates_and_rejects_incomplete_rows(self):
+        rows=[]
+        for i in range(80):
+            win=i%2==0
+            rows.append({"signal_id":str(i),"entry_ts":1000+i,"x":[2.0 if win else -2.0],
+                         "net_return":.01 if win else -.01})
+        rows.append(dict(rows[0]))
+        rows.append({"signal_id":"bad","entry_ts":9000,"x":[float("nan")],"net_return":.01})
+        report=outcome_learning_insights(rows,["alpha"],min_class_samples=10)
+        self.assertEqual(report["duplicate_samples"],1)
+        self.assertEqual(report["valid_unique_samples"],80)
+
+    def test_outcome_learning_is_advisory_not_causal(self):
+        report=outcome_learning_insights([],[])
+        self.assertIn("not causal",report["limitations"][0])
+        self.assertIn("does not modify Champion",report["limitations"][2])
 
 if __name__ == "__main__":
     unittest.main()
