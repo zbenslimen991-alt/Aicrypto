@@ -332,5 +332,35 @@ class IntelligenceTests(unittest.TestCase):
         self.assertIn("not causal",report["limitations"][0])
         self.assertIn("does not modify Champion",report["limitations"][2])
 
+    def test_outcome_learning_excludes_incompatible_feature_schemas(self):
+        rows=[]
+        for i in range(120):
+            winner=i%2==0
+            rows.append({"signal_id":f"current-{i}","entry_ts":1000+i,
+                         "feature_schema_hash":"current",
+                         "x":[2.0 if winner else -2.0],
+                         "net_return":.01 if winner else -.01})
+        for i in range(40):
+            rows.append({"signal_id":f"old-{i}","entry_ts":2000+i,
+                         "feature_schema_hash":"old", "x":[999.0],
+                         "net_return":.01 if i%2==0 else -.01})
+        report=outcome_learning_insights(rows,["alpha"],min_class_samples=10,
+                                         expected_schema_hash="current")
+        self.assertEqual(report["schema_excluded_samples"],40)
+        self.assertEqual(report["valid_unique_samples"],120)
+        self.assertEqual(report["status"],"validated_associations_available")
+
+    def test_model_drift_can_filter_and_name_exact_current_schema(self):
+        rows=[]
+        for i in range(300):
+            rows.append({"closed_ts":i+1,"feature_schema_hash":"current",
+                         "x":[0.0 if i<250 else 4.0,1.0]})
+        rows.extend({"closed_ts":1000+i,"feature_schema_hash":"old",
+                     "x":[999.0,999.0]} for i in range(25))
+        report=model_drift(rows,["alpha","beta"],expected_schema_hash="current")
+        self.assertEqual(report["status"],"drift_detected")
+        self.assertEqual(report["schema_excluded_samples"],25)
+        self.assertEqual(report["drifted_features"][0]["feature"],"alpha")
+
 if __name__ == "__main__":
     unittest.main()
