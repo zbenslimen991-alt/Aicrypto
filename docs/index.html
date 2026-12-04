@@ -131,6 +131,8 @@ main{min-width:0}.section{display:none;min-width:0;visibility:visible;animation:
  </div></div>
  <div class="crypto-ticker-meta" id="cryptoTickerStatus">Connexion…</div>
 </div>
+<!-- Backward-compatible signal counters used by the dashboard renderer. -->
+<div hidden aria-hidden="true"><span id="openCount"></span><span id="closedCount"></span><div id="openBar"></div><div id="closedBar"></div></div>
 <div class="grid kpis" id="exitMethodKpis" style="margin-top:13px">
 <div class="card"><div class="kpi-label">Sorties · TP</div><div class="kpi-value good" id="exitTpCount">—</div><div class="kpi-foot" id="exitTpPct">—</div></div>
 <div class="card"><div class="kpi-label">Sorties · SL</div><div class="kpi-value bad" id="exitSlCount">—</div><div class="kpi-foot" id="exitSlPct">—</div></div>
