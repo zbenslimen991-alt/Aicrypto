@@ -420,8 +420,11 @@ def _advance_signals_on_5m(signals, market, cfg):
             # Expire on the first confirmed 5m candle at or after 48 hours.
             # TP/SL checks retain priority inside update_signal; otherwise it exits
             # at that candle's close and records the normal net-of-costs sample.
-            expires_at = int(sig.get("created_ts", 0)) + 48 * 60 * 60 * 1000
-            expiry_reason = "EXPIRED_48H" if bar_ts >= expires_at else None
+            expires_at = int(sig.get("expires_at") or (
+                int(sig.get("created_ts", 0)) + 48 * 60 * 60 * 1000
+            ))
+            bar_close_ts = bar_ts + 5 * 60 * 1000
+            expiry_reason = "EXPIRED_48H" if bar_close_ts >= expires_at else None
             sample = update_signal(
                 sig, bar, cfg.fee_rate, cfg.slippage_rate,
                 cfg.trailing_start_progress, cfg.trailing_initial_lock,
@@ -1016,7 +1019,7 @@ def run_cycle(state):
         all_mutation_samples,feature_schemas,feature_names,feature_schema_hash)
     state["mutation_candidates"]=validate_mutations(
         registry,raw_candidates,compatible_mutation_samples,min_samples=150,
-        expected_schema_hash=feature_schema_hash
+        expected_schema_hash=feature_schema_hash,feature_names=feature_names
     )
     mutation_validation=(state["mutation_candidates"][0].get("walk_forward",{}).get("validation",{})
                          if state["mutation_candidates"] else {})
