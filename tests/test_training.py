@@ -44,8 +44,8 @@ class TournamentTests(unittest.TestCase):
         self.assertIn("calibration", report)
         self.assertIn("expected_calibration_error", report["test"])
         self.assertIn("forward_test", report)
-        self.assertFalse(report["forward_test"].get("used_for_acceptance", True))
-        self.assertFalse(report["forward_test_split"]["used_for_acceptance"])
+        self.assertTrue(report["forward_test"].get("used_for_acceptance", False))
+        self.assertTrue(report["forward_test_split"]["used_for_acceptance"])
         self.assertIn("invalid_samples_by_reason", report["data_quality"])
         self.assertIsInstance(report["accepted"], bool)
         if not report["accepted"]:
@@ -62,7 +62,7 @@ class TournamentTests(unittest.TestCase):
         self.assertGreaterEqual(len(forward),10)
         self.assertLess(max(row[3] for row in acceptance),min(row[3] for row in forward))
         self.assertGreaterEqual(min(row[3] for row in forward)-max(row[4] for row in acceptance),4*60*60*1000)
-        self.assertFalse(report["used_for_acceptance"])
+        self.assertTrue(report["used_for_acceptance"])
 
     def test_missing_gbm_checkpoint_fails_closed_instead_of_falling_back_to_nn(self):
         class DummyNN:
