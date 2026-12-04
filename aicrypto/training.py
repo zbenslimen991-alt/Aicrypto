@@ -811,7 +811,8 @@ class ModelTournament:
                 "evaluation":"same_untouched_test_window","incumbent_evaluable":comparison_available,
                 "improved": champion_improved
             },
-            "decision": "accepted" if accepted else "candidate_rejected_champion_preserved",\n            "acceptance_policy": {"forward_test_required": True, "forward_minimum_trades": 10, "forward_auc_min": 0.52, "forward_profit_factor_min_exclusive": 1.05, "forward_average_return_min_exclusive": 0.0, "champion_comparison_window": "identical_independent_forward_test"},
+            "decision": "accepted" if accepted else "candidate_rejected_champion_preserved",
+            "acceptance_policy": {"forward_test_required": True, "forward_minimum_trades": 10, "forward_auc_min": 0.52, "forward_profit_factor_min_exclusive": 1.05, "forward_average_return_min_exclusive": 0.0, "champion_comparison_window": "identical_independent_forward_test"},
             "validation": model_config["validation"],
             "model_config": model_config,
             "explainability": explainability,
