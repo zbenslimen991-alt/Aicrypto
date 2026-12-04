@@ -4,7 +4,12 @@ import numpy as np
 from .patterns import detect_entry_patterns
 
 
-PATTERN_RULES = ("hammer_candidate", "bullish_engulfing")
+PATTERN_RULES = (
+    "hammer_candidate", "shooting_star_candidate",
+    "bullish_engulfing", "bearish_engulfing",
+    "inside_bar", "outside_bar", "piercing_line", "dark_cloud_cover",
+    "morning_star", "evening_star", "three_white_soldiers", "three_black_crows"
+)
 
 
 def _profit_factor(values):
