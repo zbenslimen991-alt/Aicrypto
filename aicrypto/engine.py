@@ -547,7 +547,8 @@ def _advance_signals_on_5m(signals, market, cfg, tickers=None, now_ms=None):
     """Advance 5m exits and enforce the 48h wall-clock limit even without candles."""
     closed = []
     tickers = tickers if isinstance(tickers, dict) else {}
-    now_ms = int(now_ms if now_ms is not None else datetime.now(timezone.utc).timestamp() * 1000)
+    enforce_wall_clock_expiry = now_ms is not None
+    now_ms = int(now_ms) if enforce_wall_clock_expiry else 0
     for sig in signals:
         if sig.get("status") != "OPEN":
             continue
@@ -584,7 +585,7 @@ def _advance_signals_on_5m(signals, market, cfg, tickers=None, now_ms=None):
 
         # Candle-driven exits remain preferred. This fallback prevents an asset
         # with a missing/empty 5m stream from staying OPEN indefinitely.
-        if sig.get("status") == "OPEN":
+        if sig.get("status") == "OPEN" and enforce_wall_clock_expiry:
             expires_at = int(sig.get("expires_at") or (
                 int(sig.get("created_ts", 0)) + 48 * 60 * 60 * 1000
             ))
