@@ -1,5 +1,5 @@
 import unittest
-from aicrypto.adaptive_learning import build_adaptive_learning
+from aicrypto.adaptive_learning import build_adaptive_learning, build_entry_learning, entry_learning_adjustment
 
 
 class AdaptiveLearningTests(unittest.TestCase):
@@ -36,6 +36,43 @@ class AdaptiveLearningTests(unittest.TestCase):
         report = build_adaptive_learning([])
         self.assertEqual(report["status"], "insufficient_history")
         self.assertEqual(report["cohort_results"], [])
+
+
+    def test_learns_repeated_stop_loss_by_symbol_timeframe_and_entry_region(self):
+        rows=[]
+        for i in range(10):
+            rows.append({"signal_id":f"btc-{i}","symbol":"BTC-USDT","timeframe":"1H",
+                         "entry_region":"high","exit_reason":"STOP_LOSS" if i<8 else "TAKE_PROFIT",
+                         "net_return":-0.02 if i<8 else 0.05})
+        report=build_entry_learning(rows,min_cohort=8)
+        region=next(x for x in report["cohorts"] if x["entry_region"]=="high")
+        self.assertEqual(region["status"],"repeated_stop_loss_area")
+        self.assertEqual(region["samples"],10)
+        self.assertEqual(region["stop_loss_hits"],8)
+        adjustment=entry_learning_adjustment(report,"BTC-USDT","1H","high")
+        self.assertTrue(adjustment["applied"])
+        self.assertLess(adjustment["score_multiplier"],1.0)
+        self.assertGreater(adjustment["pullback_multiplier"],1.0)
+
+    def test_does_not_penalize_small_or_non_degraded_cohorts(self):
+        rows=[]
+        for i in range(7):
+            rows.append({"signal_id":str(i),"symbol":"ETH-USDT","timeframe":"5m",
+                         "entry_region":"middle","exit_reason":"STOP_LOSS","net_return":-0.01})
+        report=build_entry_learning(rows,min_cohort=8)
+        adjustment=entry_learning_adjustment(report,"ETH-USDT","5m","middle")
+        self.assertFalse(adjustment["applied"])
+        self.assertEqual(adjustment["score_multiplier"],1.0)
+
+    def test_loss_cohort_adjustments_are_bounded(self):
+        rows=[]
+        for i in range(40):
+            rows.append({"signal_id":str(i),"symbol":"XRP-USDT","timeframe":"15m",
+                         "entry_region":"high","exit_reason":"STOP_LOSS","net_return":-0.03})
+        report=build_entry_learning(rows,min_cohort=8)
+        adjustment=entry_learning_adjustment(report,"XRP-USDT","15m","high")
+        self.assertGreaterEqual(adjustment["score_multiplier"],0.78)
+        self.assertLessEqual(adjustment["pullback_multiplier"],1.50)
 
 
 if __name__ == "__main__":
