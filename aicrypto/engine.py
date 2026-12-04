@@ -52,7 +52,7 @@ from .pattern_discovery import discover_feature_interactions
 from .adaptive_learning import build_adaptive_learning
 from .strategy_lab import backtest_pattern_strategies
 from .intelligence import (validate_mutations,build_ai_intelligence,market_correlations,market_regime,
-                            market_memory,signal_quality,portfolio_risk_monitor)
+                            market_memory,signal_quality,portfolio_risk_monitor,outcome_learning_insights)
 
 log=logging.getLogger(__name__)
 
@@ -1265,6 +1265,10 @@ def run_cycle(state):
     state["ai_intelligence"]["market_regime"]=current_regime
     state["ai_intelligence"]["strategy_lab"]=strategy_lab_report
     state["ai_intelligence"]["adaptive_learning"]=build_adaptive_learning(state.get("closed_samples",[]))
+    state["ai_intelligence"]["outcome_learning"]=outcome_learning_insights(
+        state.get("closed_samples",[]),feature_names=feature_names,
+        min_class_samples=12,discovery_fraction=0.70,max_features=20
+    )
     state["adaptive_learning"]=state["ai_intelligence"]["adaptive_learning"]
     state["ai_intelligence"]["pattern_discovery"]={
         "status":(state.get("pattern_discovery") or {}).get("status","insufficient_history"),
