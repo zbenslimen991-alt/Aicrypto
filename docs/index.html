@@ -308,6 +308,7 @@ const champion=h.champion||{}, championTest=champion.test||{};
     ['سجلات مكررة تم تجاوزها',safe(decisionPolicy.duplicate_samples??0)],
     ['سجلات بإصدار خصائص قديم',safe(decisionPolicy.schema_incompatible_samples??0)],
     ['عينات تعلم مستويات الدخول وSL/TP',safe(decisionPolicy.level_model_samples??0)],
+    ['تحقق نموذج توقيت الدخول خارج العينة',decisionPolicy.entry_timing_validation?.validated?'Validated · '+safe(decisionPolicy.entry_timing_validation.samples??0)+' عينات':'غير معتمد بعد · '+safe(decisionPolicy.entry_timing_validation?.status||'بيانات غير كافية')],
     ['حالة التعلم',decisionPolicy.status==='supervised'?'تعلم إشرافي متاح':'يجمع بيانات الإشارات المغلقة'],
     ['آخر تدريب',decisionPolicy.trained_at?date(decisionPolicy.trained_at):'لم يبدأ بعد']
   ];
