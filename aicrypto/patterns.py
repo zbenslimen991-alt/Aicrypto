@@ -1,7 +1,7 @@
 """Candlestick patterns and candidate shape mining over the latest 20 closed bars."""
 def detect_patterns(candles,window=20):
     rows=candles[-window:]; found=[]
-    if len(rows)<5:return found
+    if len(rows)<2:return found
     counts={}
     for i,r in enumerate(rows):
         o,h,l,c=r["open"],r["high"],r["low"],r["close"]; span=max(h-l,1e-12)
