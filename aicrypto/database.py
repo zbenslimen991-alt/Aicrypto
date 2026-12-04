@@ -340,7 +340,7 @@ def get_learning_samples(path, limit=None):
                                  "strategy_tags": payload.get("strategy_tags", []),
                                  "market_regime": payload.get("market_regime"),
                                  "timeframe": row["timeframe"],
-                                 "feature_schema_hash": payload.get("feature_schema_hash")})
+                                 "feature_schema_hash": payload.get("feature_schema_hash"),"exit_reason":payload.get("exit_reason"),"entry_price":payload.get("entry"),"entry_region":payload.get("entry_region"),"entry_range_position":payload.get("entry_range_position"),"entry_zone_low":payload.get("entry_zone_low"),"entry_zone_high":payload.get("entry_zone_high"),"entry_preferred":payload.get("entry_preferred"),"atr_at_entry":payload.get("atr_at_entry"),"predicted_pullback_pct":payload.get("predicted_pullback_pct"),"max_favorable_pct":payload.get("highest_price_seen",payload.get("entry",0))/max(float(payload.get("entry",1)),1e-12)-1.0,"max_adverse_pct":1.0-payload.get("lowest_price_seen",payload.get("entry",1))/max(float(payload.get("entry",1)),1e-12),"best_entry_pullback_pct":(max(0.0,1.0-float(payload.get("entry_timing_low",payload.get("entry",1)))/max(float(payload.get("entry",1)),1e-12)) if payload.get("entry_timing_tracking_valid") and int(payload.get("entry_timing_bars",0))>=12 else None),"entry_timing_label_version":1 if payload.get("entry_timing_tracking_valid") and int(payload.get("entry_timing_bars",0))>=12 else 0,"entry_timing_observed_bars":int(payload.get("entry_timing_bars",0))})
                 except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
                     continue
         finally:
