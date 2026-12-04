@@ -202,11 +202,16 @@ def _activate_pending_entry(pending, execution_price, execution_ts, cfg):
     return signal
 
 
-def _advance_pending_entries(pending_entries, market, tickers, now_ms, cfg):
+def _advance_pending_entries(pending_entries, market, tickers, now_ms, cfg, active_model_id=None, champion_active=True):
     """Activate zone touches, retain untouched opportunities, and expire stale intents."""
     remaining=[]; activated=[]; expired=[]
     for pending in pending_entries or []:
         if pending.get("status","PENDING_ENTRY")!="PENDING_ENTRY":
+            continue
+        pending_model_id=(pending.get("model_id") or (pending.get("candidate") or {}).get("model_id"))
+        if not champion_active or (active_model_id is not None and pending_model_id!=active_model_id):
+            expired.append({**pending,"status":"CANCELLED","expired_ts":int(now_ms),
+                            "cancel_reason":"champion_unavailable_or_changed"})
             continue
         if int(now_ms)>=int(pending.get("expires_at",int(pending.get("created_ts",0))+48*60*60*1000)):
             expired.append({**pending,"status":"EXPIRED","expired_ts":int(now_ms),
@@ -727,7 +732,9 @@ def run_cycle(state):
     state.setdefault("pending_entry_history",[])
     pending_now=int(datetime.now(timezone.utc).timestamp()*1000)
     pending_left,pending_activated,pending_expired=_advance_pending_entries(
-        state["pending_entries"],market,tickers,pending_now,cfg
+        state["pending_entries"],market,tickers,pending_now,cfg,
+        active_model_id=(state.get("model_artifact") or {}).get("model_id"),
+        champion_active=bool((state.get("champion_status") or {}).get("active"))
     )
     state["pending_entries"]=pending_left
     state["pending_entry_history"]=(state["pending_entry_history"]+pending_expired)[-200:]
