@@ -1250,6 +1250,12 @@ def run_cycle(state):
         registry,raw_candidates,compatible_mutation_samples,min_samples=150,
         expected_schema_hash=feature_schema_hash,feature_names=feature_names
     )
+    # Keep per-candidate rejection evidence for later dashboard audits.
+    state.setdefault("mutation_rejection_archive",[]).extend([
+        {**candidate,"rejected_at":datetime.now(timezone.utc).isoformat()}
+        for candidate in state["mutation_candidates"] if candidate.get("status")=="rejected"
+    ])
+    state["mutation_rejection_archive"]=state["mutation_rejection_archive"][-500:]
     mutation_validation=(state["mutation_candidates"][0].get("walk_forward",{}).get("validation",{})
                          if state["mutation_candidates"] else {})
     state["mutation_validation"]={
@@ -1284,7 +1290,7 @@ def run_cycle(state):
     validated_now=sum(1 for item in state["mutation_candidates"] if item.get("status")=="validated_candidate")
     state["genetic_evolution_status"]={
         "generation":state["stats"].get("cycles",0)+1,
-        "consecutive_generations_without_promotion":0 if validated_now else stagnation+1,
+        "consecutive_generations_without_promotion":0 if mutation_promotions>0 else stagnation+1,
         "stagnation_phase":("breakthrough_exploration" if stagnation>=30 else
             "high_diversity" if stagnation>=20 else "expanded_recombination" if stagnation>=10 else
             "adaptive_exploration" if stagnation>=5 else "balanced_search"),
