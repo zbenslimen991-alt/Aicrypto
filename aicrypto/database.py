@@ -332,18 +332,33 @@ def get_learning_samples(path, limit=None):
                         monitor_tf=payload.get("monitor_timeframe","5m")
                         closed_ts += {"1m":60000,"3m":180000,"5m":300000,"15m":900000,"30m":1800000,"1H":3600000,"2H":7200000,"4H":14400000,"6H":21600000,"12H":43200000,"1D":86400000,"1W":604800000}.get(monitor_tf,300000)
                     # Optional entry labels must never cause a valid closed signal to be dropped.
-                    entry_value = float(payload.get("entry") or 1.0)
+                    try:
+                        entry_value = float(payload.get("entry") or 1.0)
+                    except (TypeError, ValueError, OverflowError):
+                        entry_value = 1.0
                     if not math.isfinite(entry_value) or entry_value <= 0:
                         entry_value = 1.0
-                    high_value = float(payload.get("highest_price_seen") or entry_value)
-                    low_value = float(payload.get("lowest_price_seen") or entry_value)
+                    try:
+                        high_value = float(payload.get("highest_price_seen") or entry_value)
+                    except (TypeError, ValueError, OverflowError):
+                        high_value = entry_value
+                    try:
+                        low_value = float(payload.get("lowest_price_seen") or entry_value)
+                    except (TypeError, ValueError, OverflowError):
+                        low_value = entry_value
                     if not math.isfinite(high_value):
                         high_value = entry_value
                     if not math.isfinite(low_value):
                         low_value = entry_value
-                    timing_bars = int(payload.get("entry_timing_bars") or 0)
+                    try:
+                        timing_bars = int(payload.get("entry_timing_bars") or 0)
+                    except (TypeError, ValueError, OverflowError):
+                        timing_bars = 0
                     timing_valid = bool(payload.get("entry_timing_tracking_valid")) and timing_bars >= 12
-                    timing_low = float(payload.get("entry_timing_low") or entry_value)
+                    try:
+                        timing_low = float(payload.get("entry_timing_low") or entry_value)
+                    except (TypeError, ValueError, OverflowError):
+                        timing_low = float("nan")
                     best_pullback = (max(0.0, 1.0 - timing_low / entry_value)
                                      if timing_valid and math.isfinite(timing_low) else None)
                     rows.append({
