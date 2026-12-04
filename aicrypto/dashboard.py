@@ -177,7 +177,7 @@ def export_dashboard(db_path, output_path, state):
         "tp":{"TAKE_PROFIT","TP_HIT","TAKE_PROFIT_HIT"},
         "sl":{"STOP_LOSS","SL_HIT","STOP_LOSS_HIT"},
         "trailing":{"TRAILING_STOP","TRAILING_SL","SL_TRAILING","TRAILING_STOP_HIT"},
-        "time_exit":{"TIME_EXIT","TIME_EXIT_HIT","MAX_HOLD_TIME","TIME_LIMIT"},
+        "time_exit":{"TIME_EXIT","TIME_EXIT_HIT","MAX_HOLD_TIME","TIME_LIMIT","EXPIRED_48H"},
     }
     normalized_reasons=[str(row.get("exit_reason") or "").strip().upper() for row in closed]
     exit_statistics={"total":len(closed)}
