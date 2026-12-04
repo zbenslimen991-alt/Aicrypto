@@ -69,7 +69,9 @@ def ensure_pattern_features(registry):
     rows=list(registry or [])
     known={str(item.get("id")) for item in rows if isinstance(item,dict)}
     for name in ("doji_like","hammer_candidate","shooting_star_candidate",
-                 "bullish_engulfing","bearish_engulfing"):
+                 "bullish_engulfing","bearish_engulfing","inside_bar","outside_bar",
+                 "piercing_line","dark_cloud_cover","morning_star","evening_star",
+                 "three_white_soldiers","three_black_crows"):
         feature_id="candle_pattern_"+name
         if feature_id not in known:
             rows.append({"id":feature_id,"kind":"candle_pattern","pattern":name,
