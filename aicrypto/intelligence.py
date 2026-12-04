@@ -158,13 +158,22 @@ def _transform(value, transform):
     return value
 
 
-def _mutation_values(candidate, registry, samples):
+def _mutation_values(candidate, registry, samples, feature_names=None):
+    # Samples are stored in the model's canonical feature order (core + news +
+    # evolved). Registry indices alone are unsafe because news features are
+    # inserted between core and evolved features. Resolve stable feature IDs
+    # against the exact schema manifest whenever it is available.
     indexes = {}
-    for index, spec in enumerate(registry or []):
-        if not spec.get("other"):
-            indexes[(spec.get("base"), int(spec.get("window", 0)), spec.get("transform"))] = index
-    left = indexes.get((candidate.get("base"), int(candidate.get("window", 0)), "raw"))
-    right = indexes.get((candidate.get("other"), int(candidate.get("window", 0)), "raw"))
+    if isinstance(feature_names, (list, tuple)) and feature_names:
+        indexes = {str(name): index for index, name in enumerate(feature_names)}
+        left = indexes.get(f"{candidate.get('base')}_{int(candidate.get('window', 0))}_raw")
+        right = indexes.get(f"{candidate.get('other')}_{int(candidate.get('window', 0))}_raw")
+    else:
+        for index, spec in enumerate(registry or []):
+            if not spec.get("other"):
+                indexes[(spec.get("base"), int(spec.get("window", 0)), spec.get("transform"))] = index
+        left = indexes.get((candidate.get("base"), int(candidate.get("window", 0)), "raw"))
+        right = indexes.get((candidate.get("other"), int(candidate.get("window", 0)), "raw"))
     if left is None or right is None:
         return None
     values = []
@@ -193,7 +202,8 @@ def _mutation_values(candidate, registry, samples):
     return np.asarray(values, dtype=float)
 
 
-def validate_mutations(registry, candidates, samples, min_samples=150, expected_schema_hash=None):
+def validate_mutations(registry, candidates, samples, min_samples=150, expected_schema_hash=None,
+                       feature_names=None):
     """Validate unique, finite, schema-compatible outcomes using three purged chronological folds."""
     input_rows=[row for row in (samples or []) if isinstance(row,dict)]
     schema_rows=[]
@@ -265,13 +275,22 @@ def validate_mutations(registry, candidates, samples, min_samples=150, expected_
         base_meta={"validation":validation}
         if len(rows)<min_samples:
             output.append({**candidate,"status":"pending_data",
-                "walk_forward":{"status":"insufficient_data","samples":len(rows),
-                                "required":min_samples,**base_meta}})
+                "walk_forward":{"status":"insufficient_data","reason_code":"insufficient_samples",
+                                "reason":f"Need {min_samples} valid unique samples; found {len(rows)}.",
+                                "samples":len(rows),"required":min_samples,**base_meta}})
             continue
-        values=_mutation_values(candidate,registry,rows)
+        values=_mutation_values(candidate,registry,rows,feature_names=feature_names)
         if values is None or not np.isfinite(values).all():
+            window=int(candidate.get("window",0) or 0)
+            required=[f"{candidate.get('base')}_{window}_raw",
+                      f"{candidate.get('other')}_{window}_raw"]
+            available=set(str(name) for name in (feature_names or []))
+            missing=[name for name in required if name not in available] if feature_names else required
             output.append({**candidate,"status":"rejected",
-                "walk_forward":{"status":"missing_source_features",**base_meta}})
+                "walk_forward":{"status":"missing_source_features",
+                                "reason_code":"missing_source_features",
+                                "reason":"Mutation source features are absent from the current feature schema.",
+                                "missing_source_features":missing,**base_meta}})
             continue
         fold_returns=[]
         fold_auc=[]
@@ -331,12 +350,37 @@ def validate_mutations(registry, candidates, samples, min_samples=150, expected_
         accepted=(len(fold_details)==3 and len(fold_auc)==3 and stable_sign
                   and len(fold_returns)>=10 and avg is not None and avg>0
                   and pf>1.05 and auc is not None and auc>.52)
+        if accepted:
+            reason_code="passed"
+            reason="All three chronological folds passed the promotion criteria."
+        elif len(fold_details)!=3 or len(fold_auc)!=3:
+            reason_code="insufficient_walk_forward_folds"
+            reason="Not all three folds produced valid train/test and AUC results."
+        elif not stable_sign:
+            reason_code="unstable_out_of_sample_direction"
+            reason="The mutation did not preserve its predictive direction across folds."
+        elif len(fold_returns)<10:
+            reason_code="too_few_selected_trades"
+            reason="Fewer than 10 out-of-sample trades passed the mutation threshold."
+        elif avg is None or avg<=0:
+            reason_code="non_positive_average_return"
+            reason="Selected out-of-sample trades did not have positive average net return."
+        elif pf<=1.05:
+            reason_code="profit_factor_below_threshold"
+            reason="Out-of-sample profit factor did not exceed 1.05."
+        elif auc is None or auc<=.52:
+            reason_code="auc_below_threshold"
+            reason="Mean out-of-sample AUC did not exceed 0.52."
+        else:
+            reason_code="validation_failed"
+            reason="The mutation did not satisfy every promotion condition."
         output.append({**candidate,"status":"validated_candidate" if accepted else "rejected",
             "walk_forward":{"status":"passed" if accepted else "failed",
+                "reason_code":reason_code,"reason":reason,
                 "folds":fold_details,"trades":len(fold_returns),
                 "average_return":avg,"profit_factor":pf,"auc":auc,
                 "validation":validation,
-                "promotion":"manual_champion_comparison_required"}})
+                "promotion":"append_only_feature_promotion_after_validation"}})
     return output
 
 
