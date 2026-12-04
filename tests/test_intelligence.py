@@ -80,6 +80,36 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(len(result[0]["walk_forward"]["folds"]), 3)
 
 
+    def test_mutation_must_outperform_same_period_baseline(self):
+        rows=[]
+        for i in range(300):
+            label=i%2
+            rows.append({"signal_id":f"flat-{i}","closed_ts":i+1,
+                         "x":[1.0 if label else -1.0,0.0],
+                         "label":label,"net_return":0.01})
+        candidate={"id":"flat-edge","base":"alpha","other":"beta","window":5,
+                   "operation":"difference","transform":"raw"}
+        result=validate_mutations(self.registry,[candidate],rows)
+        walk=result[0]["walk_forward"]
+        self.assertEqual(result[0]["status"],"rejected")
+        self.assertFalse(walk["beats_same_period_baseline"])
+        codes={item["code"] for item in walk["rejection_reasons"]}
+        self.assertIn("not_better_than_same_period_baseline",codes)
+
+    def test_mutation_rejection_reports_all_failed_gates(self):
+        rows=[]
+        for i in range(300):
+            label=i%2
+            rows.append({"signal_id":f"weak-{i}","closed_ts":i+1,
+                         "x":[float(i%7),float(i%5)],"label":label,
+                         "net_return":-0.01})
+        candidate={"id":"weak-edge","base":"alpha","other":"beta","window":5,
+                   "operation":"difference","transform":"raw"}
+        walk=validate_mutations(self.registry,[candidate],rows)[0]["walk_forward"]
+        self.assertTrue(walk["rejection_reasons"])
+        self.assertEqual(walk["reason_code"],walk["rejection_reasons"][0]["code"])
+        self.assertIn("beats_same_period_baseline",walk)
+
     def test_mutations_resolve_features_by_stable_schema_id_with_news_block(self):
         rows=[]
         for row in self.samples:
