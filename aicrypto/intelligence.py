@@ -302,6 +302,7 @@ def validate_mutations(registry, candidates, samples, min_samples=150, expected_
                                 "missing_source_features":missing,**base_meta}})
             continue
         fold_returns=[]
+        baseline_returns=[]
         fold_auc=[]
         stable_sign=True
         fold_details=[]
@@ -333,6 +334,7 @@ def validate_mutations(registry, candidates, samples, min_samples=150, expected_
             test_x=direction*values[test_indices]
             test_y=labels[test_indices]
             test_r=returns[test_indices]
+            baseline_returns.extend(test_r.tolist())
             test_corr=float(np.corrcoef(test_x,test_y)[0,1]) if np.std(test_x)>1e-12 else 0.0
             if not math.isfinite(test_corr) or test_corr<=0:
                 stable_sign=False
@@ -351,45 +353,58 @@ def validate_mutations(registry, candidates, samples, min_samples=150, expected_
                 "selected":int(selected.sum()),
                 "train_correlation":corr,
                 "test_correlation":test_corr,
-                "auc":fold_auc_value
+                "auc":fold_auc_value,
+                "baseline_average_return":float(np.mean(returns[test_indices])) if len(test_indices) else None,
+                "baseline_profit_factor":_profit_factor(returns[test_indices]) if len(test_indices) else 0.0,
+                "selected_average_return":float(np.mean(test_r[selected])) if int(selected.sum()) else None,
+                "selected_profit_factor":_profit_factor(test_r[selected]) if int(selected.sum()) else 0.0
             })
         pf=_profit_factor(fold_returns) if fold_returns else 0.0
         avg=float(np.mean(fold_returns)) if fold_returns else None
         auc=float(np.mean(fold_auc)) if len(fold_auc)==3 else None
-        accepted=(len(fold_details)==3 and len(fold_auc)==3 and stable_sign
-                  and len(fold_returns)>=10 and avg is not None and avg>0
-                  and pf>1.05 and auc is not None and auc>.52)
-        if accepted:
-            reason_code="passed"
-            reason="All three chronological folds passed the promotion criteria."
-        elif len(fold_details)!=3 or len(fold_auc)!=3:
-            reason_code="insufficient_walk_forward_folds"
-            reason="Not all three folds produced valid train/test and AUC results."
-        elif not stable_sign:
-            reason_code="unstable_out_of_sample_direction"
-            reason="The mutation did not preserve its predictive direction across folds."
-        elif len(fold_returns)<10:
-            reason_code="too_few_selected_trades"
-            reason="Fewer than 10 out-of-sample trades passed the mutation threshold."
-        elif avg is None or avg<=0:
-            reason_code="non_positive_average_return"
-            reason="Selected out-of-sample trades did not have positive average net return."
-        elif pf<=1.05:
-            reason_code="profit_factor_below_threshold"
-            reason="Out-of-sample profit factor did not exceed 1.05."
-        elif auc is None or auc<=.52:
-            reason_code="auc_below_threshold"
-            reason="Mean out-of-sample AUC did not exceed 0.52."
-        else:
-            reason_code="validation_failed"
-            reason="The mutation did not satisfy every promotion condition."
+        baseline_pf=_profit_factor(baseline_returns) if baseline_returns else 0.0
+        baseline_avg=float(np.mean(baseline_returns)) if baseline_returns else None
+        beats_baseline=bool(avg is not None and baseline_avg is not None
+                            and avg>baseline_avg and pf>baseline_pf)
+        rejection_reasons=[]
+        if len(fold_details)!=3 or len(fold_auc)!=3:
+            rejection_reasons.append({"code":"insufficient_walk_forward_folds",
+                "message":"Not all three chronological folds produced valid train/test and AUC results."})
+        if not stable_sign:
+            rejection_reasons.append({"code":"unstable_out_of_sample_direction",
+                "message":"Predictive direction changed or became insignificant in at least one fold."})
+        if len(fold_returns)<10:
+            rejection_reasons.append({"code":"too_few_selected_trades",
+                "message":f"Only {len(fold_returns)} selected out-of-sample trades; at least 10 are required."})
+        if avg is None or avg<=0:
+            rejection_reasons.append({"code":"non_positive_average_return",
+                "message":"Selected out-of-sample trades did not have positive net average return."})
+        if pf<=1.05:
+            rejection_reasons.append({"code":"profit_factor_below_threshold",
+                "message":f"Profit Factor {pf:.4f} did not exceed 1.05."})
+        if auc is None or auc<=.52:
+            rejection_reasons.append({"code":"auc_below_threshold",
+                "message":f"Mean out-of-sample AUC {auc if auc is not None else 'unavailable'} did not exceed 0.52."})
+        if not beats_baseline:
+            rejection_reasons.append({"code":"not_better_than_same_period_baseline",
+                "message":f"Candidate must beat the same-period baseline on both average return and Profit Factor (candidate avg={avg}, baseline avg={baseline_avg}, candidate PF={pf:.4f}, baseline PF={baseline_pf:.4f})."})
+        accepted=not rejection_reasons
+        reason_code="passed" if accepted else rejection_reasons[0]["code"]
+        reason=("All three purged chronological folds passed and candidate beat the same-period baseline."
+                if accepted else " | ".join(item["message"] for item in rejection_reasons))
         output.append({**candidate,"status":"validated_candidate" if accepted else "rejected",
             "walk_forward":{"status":"passed" if accepted else "failed",
                 "reason_code":reason_code,"reason":reason,
+                "rejection_reasons":rejection_reasons,
+                "beats_same_period_baseline":beats_baseline,
+                "baseline_average_return":baseline_avg,
+                "baseline_profit_factor":baseline_pf,
+                "average_return_lift":(avg-baseline_avg) if avg is not None and baseline_avg is not None else None,
+                "profit_factor_lift":pf-baseline_pf,
                 "folds":fold_details,"trades":len(fold_returns),
                 "average_return":avg,"profit_factor":pf,"auc":auc,
                 "validation":validation,
-                "promotion":"append_only_feature_promotion_after_validation"}})
+                "promotion":"append_only_feature_promotion_after_independent_same_period_comparison"}})
     return output
 
 
