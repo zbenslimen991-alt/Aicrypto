@@ -80,6 +80,26 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(len(result[0]["walk_forward"]["folds"]), 3)
 
 
+    def test_mutations_resolve_features_by_stable_schema_id_with_news_block(self):
+        rows=[]
+        for row in self.samples:
+            x=row["x"]
+            rows.append({**row,"x":[x[0],0.75,x[1]]})
+        candidate={"id":"schema-order-test","base":"alpha","other":"beta","window":5,
+                   "operation":"difference","transform":"raw"}
+        names=["alpha_5_raw","news_context_0","beta_5_raw"]
+        result=validate_mutations(self.registry,[candidate],rows,feature_names=names)
+        self.assertEqual(result[0]["status"],"validated_candidate")
+        self.assertEqual(result[0]["walk_forward"]["status"],"passed")
+
+    def test_missing_mutation_source_has_explicit_rejection_reason(self):
+        candidate={"id":"missing-source-test","base":"unknown","other":"beta","window":5,
+                   "operation":"difference","transform":"raw"}
+        result=validate_mutations(self.registry,[candidate],self.samples,
+                                  feature_names=["alpha_5_raw","beta_5_raw"])
+        self.assertEqual(result[0]["walk_forward"]["reason_code"],"missing_source_features")
+        self.assertIn("unknown_5_raw",result[0]["walk_forward"]["missing_source_features"])
+
     def test_mutation_walk_forward_purges_overlapping_outcomes(self):
         rows = []
         for i, row in enumerate(self.samples):
