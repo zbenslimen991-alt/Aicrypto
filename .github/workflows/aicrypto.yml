@@ -1,5 +1,5 @@
 name: Aicrypto Paper Scanner
-# Runtime JSON chunks and SQLite shards are bounded below the 80 MB repository file ceiling.
+# main/state is the single persistent source of truth; no Actions state artifacts are used.
 
 on:
   push:
@@ -49,42 +49,12 @@ jobs:
             state
             tests
           sparse-checkout-cone-mode: true
-      - name: Restore latest successful state artifact
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Use the canonical state already committed in main
         run: |
           set -euo pipefail
-          mkdir -p recovery
-          RESTORED=0
-          RUN_IDS="$(gh run list --workflow aicrypto.yml --branch main --limit 100 --json databaseId,conclusion --jq '[.[] | select(.conclusion != null) | .databaseId] | .[]')"
-          for PREVIOUS_RUN_ID in $RUN_IDS; do
-            rm -rf recovery/*
-            if gh run download "$PREVIOUS_RUN_ID" --name "aicrypto-data-$PREVIOUS_RUN_ID" --dir recovery; then
-              RESTORED=1
-              echo "Restored state artifact from run $PREVIOUS_RUN_ID."
-              break
-            fi
-          done
-          if [ "$RESTORED" -ne 1 ]; then
-            echo "Trying the preserved recovery artifact from run 46299491905."
-            rm -rf recovery/*
-            if gh run download 46299491905 --name aicrypto-data-46299491905 --dir recovery; then
-              RESTORED=1
-            fi
-          fi
-          if [ "$RESTORED" -ne 1 ]; then
-            echo "No state artifact is available; refusing to start with an empty database." >&2
-            exit 1
-          fi
-          mkdir -p state docs
-          if [ -f recovery/state/runtime.json ]; then
-            cp -a recovery/state/. state/
-          fi
-          if [ -d recovery/docs ]; then
-            cp -a recovery/docs/data.json docs/data.json 2>/dev/null || true
-          fi
           test -f state/runtime.json
+          compgen -G 'state/aicrypto*.sqlite' >/dev/null
+          echo "Using SQLite shards and runtime state from main/state; no external state restore."
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -109,17 +79,6 @@ jobs:
           node --check /tmp/aicrypto-dashboard.js
       - name: Run one bounded paper cycle
         run: python -m aicrypto
-      - name: Upload SQL database shards and state snapshot
-        uses: actions/upload-artifact@v4
-        with:
-          name: aicrypto-data-${{ github.run_id }}
-          path: |
-            state/runtime.json
-            state/runtime.json.*.part*
-            state/aicrypto*.sqlite
-            state/aicrypto*.sqlite-*
-            docs/data.json
-          retention-days: 90
       - name: Publish dashboard JSON and remove bulky runtime blobs from Git
         if: github.ref == 'refs/heads/main'
         run: |
