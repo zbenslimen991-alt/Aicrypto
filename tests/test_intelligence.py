@@ -80,6 +80,16 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(len(result[0]["walk_forward"]["folds"]), 3)
 
 
+    def test_all_fifty_candidates_receive_individual_rejection_reasons(self):
+        candidates=mutate_candidates(self.registry,50,generation=91)
+        results=validate_mutations(self.registry,candidates,self.samples,
+                                   feature_names=["alpha_5_raw","beta_5_raw"])
+        self.assertEqual(len(results),50)
+        self.assertEqual(len({x["id"] for x in results}),50)
+        self.assertTrue(all(x["status"]=="rejected" for x in results))
+        self.assertTrue(all(x["walk_forward"].get("reason_code") and
+                            x["walk_forward"].get("reason") for x in results))
+
     def test_mutation_must_outperform_same_period_baseline(self):
         rows=[]
         for i in range(300):
