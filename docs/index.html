@@ -350,6 +350,8 @@ $('modelHistory').innerHTML=modelHistory.map(x=>'<div class="item"><strong>'+saf
 const geneticHistory=(e.mutation_history||[]).slice(-12).reverse();
 $('geneticHistory').innerHTML=geneticHistory.map(x=>'<div class="item"><strong>Génération '+safe(x.generation)+'</strong><small>'+safe(x.tested)+' testées · '+safe(x.validated)+' validées · '+safe(x.rejected)+' rejetées · '+safe(x.pending)+' en attente</small></div>').join('')||'<div class="empty">L’historique des générations apparaîtra après les prochains cycles.</div>';
 
+const rejectedArchive=(e.mutation_rejections||[]).slice(-30).reverse();
+$('geneticHistory').innerHTML+=(rejectedArchive.length?'<div class="item" style="margin-top:12px"><strong>Dernières mutations rejetées · raisons détaillées</strong>'+rejectedArchive.map(m=>'<div class="metric-row"><span>'+safe(m.id||'Mutation')+' · '+safe((m.walk_forward||{}).reason_code||'rejected')+'</span><strong>'+safe((m.walk_forward||{}).reason||'Motif non renseigné')+'</strong></div>').join('')+'</div>':'');
 const mutations=Array.isArray(e.mutation_candidates)?e.mutation_candidates.filter(m=>m&&typeof m==='object'):[];
 $('mutationBadge').textContent=mutations.length+' candidates';
 $('mutationTotal').textContent=mutations.length;
