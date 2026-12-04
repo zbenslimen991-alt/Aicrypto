@@ -163,7 +163,7 @@ def _make_pending_entry(candidate, now_ms):
             str(now_ms)+"|"+str(candidate.get("model_id"))).encode("utf-8")).hexdigest()[:24],
         "symbol":candidate["symbol"],"timeframe":candidate["timeframe"],
         "status":"PENDING_ENTRY","created_ts":int(now_ms),
-        "expires_at":int(now_ms)+48*60*60*1000,
+        "expires_at":int(now_ms)+12*60*60*1000,
         "last_checked_ts":int(now_ms),
         "entry_zone_low":float(plan["entry_zone_low"]),
         "entry_zone_high":float(plan["entry_zone_high"]),
@@ -213,9 +213,16 @@ def _advance_pending_entries(pending_entries, market, tickers, now_ms, cfg, acti
             expired.append({**pending,"status":"CANCELLED","expired_ts":int(now_ms),
                             "cancel_reason":"champion_unavailable_or_changed"})
             continue
-        if int(now_ms)>=int(pending.get("expires_at",int(pending.get("created_ts",0))+48*60*60*1000)):
-            expired.append({**pending,"status":"EXPIRED","expired_ts":int(now_ms),
-                            "cancel_reason":"entry_zone_not_reached_within_48h"})
+        # Enforce the 12h pending lifetime even for entries persisted by an
+        # older run with a 48h expires_at. The actual OPEN signal still keeps
+        # its separate 48h holding-time limit from the real fill timestamp.
+        created_ts=int(pending.get("created_ts",0))
+        expires_at=min(int(pending.get("expires_at",created_ts+12*60*60*1000)),
+                       created_ts+12*60*60*1000)
+        pending["expires_at"]=expires_at
+        if int(now_ms)>=expires_at:
+            expired.append({**pending,"status":"CANCELLED","expired_ts":int(now_ms),
+                            "cancel_reason":"entry_zone_not_reached_within_12h"})
             continue
         symbol=pending.get("symbol")
         low=float(pending.get("entry_zone_low",0.0))
