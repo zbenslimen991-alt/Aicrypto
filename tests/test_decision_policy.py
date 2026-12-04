@@ -96,6 +96,9 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
         self.assertIsNone(policy["levels"])
         plan=predict_levels([0.1,0.2,0.3],100.0,1.0,policy,"bullish_trend")
         self.assertEqual(plan["plan_source"],"atr_fallback")
+        self.assertGreater(plan["entry_zone_high"],plan["entry_zone_low"])
+        self.assertGreater(plan["entry_preferred"],plan["entry_zone_low"])
+        self.assertLess(plan["entry_preferred"],plan["entry"])
 
 
 class SignalExcursionLabelTests(unittest.TestCase):
