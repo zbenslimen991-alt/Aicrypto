@@ -249,7 +249,8 @@ def export_dashboard(db_path, output_path, state):
         "market_regime":state.get("ai_intelligence",{}).get("market_regime",{}),
         "genetic_evolution":state.get("ai_intelligence",{}).get("genetic_evolution",{}),
         "champion_status":state.get("champion_status",{}),
-        "mutation_validation":state.get("mutation_validation",{})
+        "mutation_validation":state.get("mutation_validation",{}),
+        "mutation_rejection_summary":((state.get("mutation_history") or [{}])[-1].get("rejection_reasons") or [])
       },
       "ai_intelligence":state.get("ai_intelligence",{}),
       "ai_evolution":{
