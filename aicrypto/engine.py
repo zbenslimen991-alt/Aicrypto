@@ -543,14 +543,14 @@ def _build_model_trade_plan(candles, timeframe, candidate_strategies, closed_sam
     }
 
 
-def _advance_signals_on_5m(signals, market, cfg):
-    """Advance every open signal with each confirmed 5m candle after its entry."""
+def _advance_signals_on_5m(signals, market, cfg, tickers=None, now_ms=None):
+    """Advance 5m exits and enforce the 48h wall-clock limit even without candles."""
     closed = []
+    tickers = tickers if isinstance(tickers, dict) else {}
+    now_ms = int(now_ms if now_ms is not None else datetime.now(timezone.utc).timestamp() * 1000)
     for sig in signals:
         if sig.get("status") != "OPEN":
             continue
-        # Existing signals were created under older TP/trailing rules. Refresh
-        # their target and trailing stop before processing the next 5m candle.
         refresh_open_signal_levels(
             sig, cfg.fee_rate, cfg.slippage_rate,
             getattr(cfg, "min_net_tp_pct", 0.04),
@@ -568,9 +568,6 @@ def _advance_signals_on_5m(signals, market, cfg):
                 continue
             if bar_ts <= int(sig.get("created_ts", 0)):
                 continue
-            # Expire on the first confirmed 5m candle at or after 48 hours.
-            # TP/SL checks retain priority inside update_signal; otherwise it exits
-            # at that candle's close and records the normal net-of-costs sample.
             expires_at = int(sig.get("expires_at") or (
                 int(sig.get("created_ts", 0)) + 48 * 60 * 60 * 1000
             ))
@@ -584,6 +581,41 @@ def _advance_signals_on_5m(signals, market, cfg):
             )
             if sample:
                 closed.append(sample)
+
+        # Candle-driven exits remain preferred. This fallback prevents an asset
+        # with a missing/empty 5m stream from staying OPEN indefinitely.
+        if sig.get("status") == "OPEN":
+            expires_at = int(sig.get("expires_at") or (
+                int(sig.get("created_ts", 0)) + 48 * 60 * 60 * 1000
+            ))
+            if now_ms >= expires_at:
+                ticker = tickers.get(sig.get("symbol")) or {}
+                try:
+                    live = float(ticker.get("last") or 0.0)
+                    if not math.isfinite(live) or live <= 0:
+                        bid = float(ticker.get("bid") or 0.0)
+                        ask = float(ticker.get("ask") or 0.0)
+                        live = (bid + ask) / 2.0 if bid > 0 and ask > 0 else 0.0
+                except (TypeError, ValueError, OverflowError):
+                    live = 0.0
+                price_source = "live_ticker"
+                if live <= 0:
+                    live = float(sig.get("last_market_price") or sig.get("entry") or 0.0)
+                    price_source = "last_known_or_entry_fallback"
+                if live > 0:
+                    expiry_bar = {"ts": now_ms, "open": live, "high": live,
+                                  "low": live, "close": live}
+                    sample = update_signal(
+                        sig, expiry_bar, cfg.fee_rate, cfg.slippage_rate,
+                        cfg.trailing_start_progress, cfg.trailing_initial_lock,
+                        cfg.trailing_step_progress, cfg.trailing_step_lock,
+                        exit_reason_override="EXPIRED_48H"
+                    )
+                    if sample:
+                        sig["closed_ts"] = now_ms
+                        sig["expiry_price_source"] = price_source
+                        sample["closed_ts"] = now_ms
+                        closed.append(sample)
     return closed
 
 def run_cycle(state):
@@ -727,7 +759,7 @@ def run_cycle(state):
             "reason":"Les poids NN sont chargés, mais le composant GBM/ensemble est absent ou invalide : "+inference_error}
     # Close existing paper signals before model selection so their outcomes
     # can enter this cycle's training set. New signals are created only afterwards.
-    closed=_advance_signals_on_5m(state["signals"],market,cfg)
+    closed=_advance_signals_on_5m(state["signals"],market,cfg,tickers=tickers,now_ms=int(datetime.now(timezone.utc).timestamp()*1000))
     state.setdefault("closed_samples",[]).extend(closed)
 
     # Pending entries survive Action restarts in runtime.json. Their 48h timer is
