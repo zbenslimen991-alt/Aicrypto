@@ -259,7 +259,8 @@ def export_dashboard(db_path, output_path, state):
         "patterns":patterns[-100:],"mutation_candidates":state.get("mutation_candidates",[])[:100],
         "history":state.get("ai_history",[])[-100:],
         "mutation_archive":state.get("mutation_archive",[])[:100],
-        "mutation_history":state.get("mutation_history",[])[-100:]
+        "mutation_history":state.get("mutation_history",[])[-100:],
+        "mutation_rejections":state.get("mutation_rejection_archive",[])[-500:]
       },
       "future_developments":state.get("future_developments",[
         {"title":"Connexion effective du réseau profond 50 couches","status":"Champion validé" if state.get("model_connected") else "En attente du premier modèle validé"},
