@@ -105,42 +105,26 @@ main{min-width:0}.section{display:none;min-width:0;visibility:visible;animation:
 .nav-group-label{line-height:1.4}
 #marketMapPanel,#liquidityPanel,#opportunitiesPanel,#modelLabPanel,#riskCenterPanel,#simulatorPanel,#operationsPanel{min-width:0}
 .new-section-list{display:grid;gap:8px}.new-section-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:10px 11px;border:1px solid var(--line2);border-radius:8px;background:#0d151e}.new-section-row strong{font-size:11px;color:var(--text)}.new-section-row small{display:block;color:var(--muted);font-size:10px;margin-top:3px}.new-section-row .value{font-weight:750;font-size:11px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* Collapsible primary navigation */
+.side{display:flex;flex-direction:column;gap:7px;padding:12px 10px 22px}
+.nav-group{border:1px solid var(--line2);border-radius:10px;overflow:hidden;background:rgba(255,255,255,.012)}
+.nav-group-toggle{display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;color:#d7e0e9;text-align:left;padding:13px 11px;font:inherit;font-size:11px;font-weight:800;letter-spacing:.55px;cursor:pointer}
+.nav-group-toggle:hover,.nav-group.expanded>.nav-group-toggle{background:#17232e;color:var(--lime)}
+.nav-group-icon{width:20px;text-align:center;font-size:16px;color:var(--lime)}.nav-group-name{flex:1}
+.nav-group-chevron{color:#8190a0;transition:transform .18s}.nav-group.expanded .nav-group-chevron{transform:rotate(180deg)}
+.nav-group-items{padding:2px 7px 8px;border-top:1px solid var(--line2)}.nav-group-items[hidden]{display:none}
+.side .nav{display:flex;width:100%;white-space:normal;padding:10px 11px;margin:2px 0;font-size:11px;border-radius:7px}
+.side .nav.active{background:#202b19;color:var(--lime)}
+.side .nav.active:before{left:-8px;right:auto;top:7px;bottom:7px;width:3px;height:auto;border-radius:0 3px 3px 0}
+@media(max-width:760px){.side{gap:6px}.nav-group-toggle{padding:14px 12px}.nav-group-items{padding-bottom:7px}}
 </style>
 </head>
 <body>
 <header><div class="top"><button class="menu-toggle btn" id="menuToggle" aria-label="Ouvrir le menu" aria-expanded="false">☰</button><div class="brand"><div class="logo">A</div><div><h1>AICRYPTO <span class="pill">PAPER AI</span></h1><p>Centre de pilotage du marché & intelligence artificielle</p></div></div><div class="status"><span class="dot"></span><span id="connection">Chargement des données…</span><button class="btn" id="refresh">Actualiser</button></div></div></header>
 <div class="menu-overlay" id="menuOverlay"></div>
 <div class="layout">
-<aside class="side" aria-label="Navigation">
-<div class="nav-group-label">TRADING</div>
-<button class="nav active" data-tab="overview">◈　Vue d'ensemble</button>
-<button class="nav" data-tab="open">↗　Signaux ouverts</button>
-<button class="nav" data-tab="closed">✓　Historique des signaux</button>
-<div class="nav-group-label">MARCHÉ</div>
-<button class="nav" data-tab="news">▤　Actualités</button>
-<button class="nav" data-tab="economic">▦　Calendrier économique</button>
-<button class="nav" data-tab="quality-watch">◎　Opportunités surveillées</button>
-<div class="nav-group-label">INTELLIGENCE ARTIFICIELLE</div>
-<button class="nav" data-tab="health">♥　État du moteur IA</button>
-<button class="nav" data-tab="champion">♛　Champion & performance</button>
-<button class="nav" data-tab="recovery">⟳　Récupération & Shadow</button>
-<button class="nav" data-tab="ai-lab">✦　AI Lab & diagnostics</button>
-<button class="nav" data-tab="risk-monitor">◇　Gestion du risque</button>
-<button class="nav" data-tab="strategy-arena">⚔　Analyse des stratégies</button>
-<div class="nav-group-label">ÉVOLUTION & RECHERCHE</div>
-<button class="nav" data-tab="evolution">⌁　Évolution de l'IA</button>
-<button class="nav" data-tab="genetic-mutations">🧬　Mutations génétiques</button>
-<button class="nav" data-tab="future">✧　Feuille de route</button>
-<div class="nav-group-label">ANALYSE DU MARCHÉ</div>
-<button class="nav" data-tab="market-map">▦　Carte du marché</button>
-<button class="nav" data-tab="liquidity">⌁　Intelligence de liquidité</button>
-<button class="nav" data-tab="opportunities">✧　Classement des opportunités</button>
-<div class="nav-group-label">CONTRÔLE & RECHERCHE</div>
-<button class="nav" data-tab="model-lab">♛　Laboratoire des modèles</button>
-<button class="nav" data-tab="risk-center">◇　Centre des risques</button>
-<button class="nav" data-tab="simulator">⚗　Simulateur de marché</button>
-<button class="nav" data-tab="operations">⚙　Centre des opérations</button>
-</aside>
+<aside class="side" aria-label="Navigation principale"><div class="nav-group expanded" data-nav-group="0"><button class="nav-group-toggle" type="button" aria-expanded="true"><span class="nav-group-icon">▦</span><span class="nav-group-name">COMMAND CENTER</span><span class="nav-group-chevron">⌄</span></button><div class="nav-group-items"><button class="nav active" data-tab="overview">Vue d'ensemble</button><button class="nav" data-tab="operations">Centre des opérations</button><button class="nav" data-tab="health">État du moteur IA</button></div></div><div class="nav-group" data-nav-group="1"><button class="nav-group-toggle" type="button" aria-expanded="false"><span class="nav-group-icon">◫</span><span class="nav-group-name">MARKET INTELLIGENCE</span><span class="nav-group-chevron">⌄</span></button><div class="nav-group-items" hidden><button class="nav" data-tab="market-map">Carte du marché</button><button class="nav" data-tab="liquidity">Intelligence de liquidité</button><button class="nav" data-tab="news">Actualités</button><button class="nav" data-tab="economic">Calendrier économique</button></div></div><div class="nav-group" data-nav-group="2"><button class="nav-group-toggle" type="button" aria-expanded="false"><span class="nav-group-icon">⌁</span><span class="nav-group-name">SIGNAL CENTER</span><span class="nav-group-chevron">⌄</span></button><div class="nav-group-items" hidden><button class="nav" data-tab="opportunities">Classement des opportunités</button><button class="nav" data-tab="quality-watch">Opportunités surveillées</button><button class="nav" data-tab="open">Signaux ouverts</button><button class="nav" data-tab="closed">Historique des signaux</button></div></div><div class="nav-group" data-nav-group="3"><button class="nav-group-toggle" type="button" aria-expanded="false"><span class="nav-group-icon">✦</span><span class="nav-group-name">AI INTELLIGENCE</span><span class="nav-group-chevron">⌄</span></button><div class="nav-group-items" hidden><button class="nav" data-tab="champion">Champion & performance</button><button class="nav" data-tab="model-lab">Laboratoire des modèles</button><button class="nav" data-tab="ai-lab">AI Lab & diagnostics</button><button class="nav" data-tab="evolution">Évolution de l'IA</button><button class="nav" data-tab="genetic-mutations">Mutations génétiques</button></div></div><div class="nav-group" data-nav-group="4"><button class="nav-group-toggle" type="button" aria-expanded="false"><span class="nav-group-icon">◇</span><span class="nav-group-name">RISK & RECOVERY</span><span class="nav-group-chevron">⌄</span></button><div class="nav-group-items" hidden><button class="nav" data-tab="risk-center">Centre des risques</button><button class="nav" data-tab="risk-monitor">Gestion du risque</button><button class="nav" data-tab="recovery">Récupération & Shadow</button></div></div><div class="nav-group" data-nav-group="5"><button class="nav-group-toggle" type="button" aria-expanded="false"><span class="nav-group-icon">⚗</span><span class="nav-group-name">RESEARCH & DEVELOPMENT</span><span class="nav-group-chevron">⌄</span></button><div class="nav-group-items" hidden><button class="nav" data-tab="simulator">Simulateur de marché</button><button class="nav" data-tab="strategy-arena">Analyse des stratégies</button><button class="nav" data-tab="future">Feuille de route</button></div></div></aside>
 <main>
 <section class="section active" id="overview"><div class="heading"><div><h2>Vue d'ensemble</h2><p>Vue globale des marchés, des signaux et du moteur IA.</p></div><span class="pill" id="lastUpdate">En attente</span></div>
 
@@ -730,6 +714,7 @@ function showTab(tab,addHistory=true){
   button.setAttribute('aria-selected',active?'true':'false');
   button.setAttribute('aria-current',active?'page':'false');
  });
+ document.querySelectorAll('.nav-group').forEach(group=>{const contains=!!group.querySelector('.nav[data-tab="'+tab+'"]');if(contains){group.classList.add('expanded');const toggle=group.querySelector('.nav-group-toggle'),items=group.querySelector('.nav-group-items');if(toggle)toggle.setAttribute('aria-expanded','true');if(items)items.hidden=false;}});
  if(location.hash!=='#'+tab){
   const nextUrl=new URL(location.href);nextUrl.hash=tab;
   if(addHistory)history.pushState({tab},'',nextUrl);
@@ -737,6 +722,9 @@ function showTab(tab,addHistory=true){
  }
  return true;
 }
+const primaryNavigation=document.querySelector('.side');
+if(primaryNavigation){primaryNavigation.addEventListener('click',event=>{const toggle=event.target.closest('.nav-group-toggle');if(!toggle)return;const group=toggle.closest('.nav-group');const content=group?.querySelector('.nav-group-items');if(!group||!content)return;const expanded=toggle.getAttribute('aria-expanded')==='true';toggle.setAttribute('aria-expanded',expanded?'false':'true');group.classList.toggle('expanded',!expanded);content.hidden=expanded;});}
+
 const menuToggle=$('menuToggle'),menuOverlay=$('menuOverlay');
 function closeMenu(){document.body.classList.remove('menu-open');if(menuToggle)menuToggle.setAttribute('aria-expanded','false');}
 if(menuToggle)menuToggle.addEventListener('click',()=>{const open=!document.body.classList.contains('menu-open');document.body.classList.toggle('menu-open',open);menuToggle.setAttribute('aria-expanded',open?'true':'false');});
