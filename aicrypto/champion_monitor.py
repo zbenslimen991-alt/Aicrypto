@@ -79,7 +79,7 @@ def _summarize(rows):
     }
 
 
-def build_champion_performance_monitor(signals, champion_id, *,
+def build_champion_performance_monitor(signals, champion_id, *, baseline=None,
                                        rolling_window=100,
                                        minimum_global_trades=40,
                                        minimum_segment_trades=15):
@@ -96,7 +96,7 @@ def build_champion_performance_monitor(signals, champion_id, *,
             continue
         if row.get("decision_source") != "validated_champion_model":
             continue
-        if champion_id and row.get("model_id") != champion_id:
+        if row.get("model_id") != champion_id:
             continue
         if _number(row.get("net_return")) is None:
             continue
@@ -105,6 +105,18 @@ def build_champion_performance_monitor(signals, champion_id, *,
     rolling = cohort[-max(1, int(rolling_window)):]
     overall_metrics = _summarize(cohort)
     rolling_metrics = _summarize(rolling)
+    baseline = baseline if isinstance(baseline, dict) else {}
+    comparison = {}
+    for key in ("auc", "average_return", "profit_factor", "brier", "expected_calibration_error"):
+        baseline_value = _number(baseline.get(key))
+        live_value = _number(rolling_metrics.get("ece") if key == "expected_calibration_error"
+                             else rolling_metrics.get(key))
+        comparison[key] = {
+            "test": baseline_value,
+            "live_rolling": live_value,
+            "delta": live_value - baseline_value
+            if live_value is not None and baseline_value is not None else None,
+        }
 
     by_symbol = defaultdict(list)
     by_timeframe = defaultdict(list)
@@ -163,6 +175,7 @@ def build_champion_performance_monitor(signals, champion_id, *,
         "minimum_segment_trades": int(minimum_segment_trades),
         "overall": overall_metrics,
         "rolling": rolling_metrics,
+        "test_to_live_comparison": comparison,
         "by_symbol": symbols,
         "by_timeframe": timeframes,
         "by_symbol_timeframe": symbol_timeframes,
