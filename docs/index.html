@@ -313,6 +313,9 @@ const champion=h.champion||{}, championTest=champion.test||{};
     '<small>Les anciens signaux sans ID modèle sont attribués par date d’ouverture après approbation lorsque possible.</small>';
   const monitor=d.champion_performance_monitor||h.champion_performance_monitor||{};
   const rolling=monitor.rolling||{}, overall=monitor.overall||{};
+  const comparison=monitor.test_to_live_comparison||{};
+  const compareRow=(key,label)=>'<div class="metric-row"><span class="muted">'+label+' · Test / Live</span><strong>'+
+    pfValue(comparison[key]?.test)+' / '+pfValue(comparison[key]?.live_rolling)+'</strong></div>';
   const monitorStatus=monitor.status==='degraded'
     ? '<strong class="bad">DÉGRADATION DÉTECTÉE — NOUVELLES ENTRÉES EN PAUSE</strong>'
     : monitor.status==='healthy'
@@ -335,6 +338,7 @@ const champion=h.champion||{}, championTest=champion.test||{};
     '<div class="metric-row"><span class="muted">Profit Factor glissant</span><strong>'+pfValue(rolling.profit_factor)+'</strong></div>'+
     '<div class="metric-row"><span class="muted">AUC glissant</span><strong>'+pfValue(rolling.auc)+'</strong></div>'+
     '<div class="metric-row"><span class="muted">Brier / ECE glissants</span><strong>'+pfValue(rolling.brier)+' / '+pfValue(rolling.ece)+'</strong></div>'+
+    compareRow('auc','AUC')+compareRow('brier','Brier')+compareRow('expected_calibration_error','ECE')+
     reasons+ '<h4 style="margin-top:14px">Résultats par actif et timeframe</h4>'+segmentTable+
     '<small>Le garde-fou suspend uniquement les nouvelles entrées; les signaux déjà ouverts continuent d’être suivis et clôturés normalement.</small>';
   const tr=h.model_training||{};
