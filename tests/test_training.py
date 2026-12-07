@@ -272,6 +272,16 @@ class TournamentTests(unittest.TestCase):
         self.assertFalse(decision["passed"])
         self.assertEqual({x["code"] for x in reasons},{"forward_non_positive_average_return","forward_profit_factor_below_minimum","forward_auc_below_minimum"})
 
+    def test_forward_calibration_quality_is_part_of_acceptance_gate(self):
+        candidate={"status":"evaluated","trades":50,"average_return":0.003,
+                   "profit_factor":1.30,"auc":0.58,"brier":0.34,
+                   "expected_calibration_error":0.27}
+        reasons,decision=_forward_acceptance_decision(candidate)
+        codes={item["code"] for item in reasons}
+        self.assertFalse(decision["passed"])
+        self.assertIn("forward_brier_above_maximum",codes)
+        self.assertIn("forward_ece_above_maximum",codes)
+
     def test_candidate_must_beat_champion_on_the_identical_forward_window(self):
         candidate={"status":"evaluated","trades":25,"average_return":0.003,"profit_factor":1.30,"auc":0.58}
         champion={"status":"evaluated","trades":22,"average_return":0.002,"profit_factor":1.25,"auc":0.57}
