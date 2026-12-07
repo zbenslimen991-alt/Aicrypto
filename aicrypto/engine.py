@@ -220,14 +220,18 @@ def _activate_pending_entry(pending, execution_price, execution_ts, cfg):
     return signal
 
 
-def _advance_pending_entries(pending_entries, market, tickers, now_ms, cfg, active_model_id=None, champion_active=True):
-    """Activate zone touches, retain untouched opportunities, and expire stale intents."""
+def _advance_pending_entries(pending_entries, market, tickers, now_ms, cfg, active_model_id=None, champion_active=True, require_champion=True):
+    """Activate zone touches, retain untouched opportunities, and expire stale intents.
+
+    Shadow observations are deliberately independent of Champion availability;
+    this flag must remain false for the isolated shadow ledger only.
+    """
     remaining=[]; activated=[]; expired=[]
     for pending in pending_entries or []:
         if pending.get("status","PENDING_ENTRY")!="PENDING_ENTRY":
             continue
         pending_model_id=(pending.get("model_id") or (pending.get("candidate") or {}).get("model_id"))
-        if not champion_active or (active_model_id is not None and pending_model_id!=active_model_id):
+        if require_champion and (not champion_active or (active_model_id is not None and pending_model_id!=active_model_id)):
             expired.append({**pending,"status":"CANCELLED","expired_ts":int(now_ms),
                             "cancel_reason":"champion_unavailable_or_changed"})
             continue
@@ -898,8 +902,7 @@ def run_cycle(state):
 
     shadow_left,shadow_activated,shadow_expired=_advance_pending_entries(
         state["shadow_pending_entries"],market,tickers,pending_now,cfg,
-        active_model_id=(state.get("model_artifact") or {}).get("model_id"),
-        champion_active=bool((state.get("champion_status") or {}).get("active"))
+        active_model_id=None,champion_active=True,require_champion=False
     )
     state["shadow_pending_entries"]=shadow_left
     if shadow_activated:
@@ -1192,7 +1195,12 @@ def run_cycle(state):
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
-            if champion_ready and entry_tier is not None:
+            shadow_observer_candidate=(
+                not champion_ready
+                and quality.get("decision")=="pass"
+                and technical_score>=float(cfg.min_signal_score)
+            )
+            if (champion_ready and entry_tier is not None) or shadow_observer_candidate:
                 entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
                 candidate_strategies=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")})
                 trade_plan=_build_model_trade_plan(
@@ -1210,8 +1218,14 @@ def run_cycle(state):
                         adjusted_pullback=min(0.04,original_pullback*float(entry_adjustment["pullback_multiplier"]))
                         trade_plan["entry_zone_low"]=max(plan_entry*(1.0-adjusted_pullback),1e-12)
                         trade_plan["entry_preferred"]=trade_plan["entry_zone_low"]+(float(trade_plan["entry_zone_high"])-trade_plan["entry_zone_low"])*0.35
-                    candidate_score=float(score)*float(entry_adjustment.get("score_multiplier",1.0))
+                    candidate_score=(float(score)*float(entry_adjustment.get("score_multiplier",1.0))
+                                     if champion_ready else float(technical_score))
                     candidate_ranking={**ranking_diagnostics,"entry_learning":entry_adjustment}
+                    shadow_only=not champion_ready
+                    candidate_model_id=artifact.get("model_id") if champion_ready else None
+                    candidate_probability=float(model_probability) if champion_ready else float(technical_score)
+                    candidate_threshold=float(model_threshold) if champion_ready else float(cfg.min_signal_score)
+                    candidate_source="validated_champion_model" if champion_ready else "shadow_observer_technical"
                     ticker=tickers.get(symbol) or {}
                     try:
                         live_price=float(ticker.get("last") or 0.0)
@@ -1225,18 +1239,20 @@ def run_cycle(state):
                         "symbol":symbol,"timeframe":tf,"entry_price":live_price,
                         "entry_ts":int(datetime.now(timezone.utc).timestamp()*1000),
                         "score":candidate_score,"raw_score":float(raw_score),
-                        "decision_probability":float(decision_probability),
-                        "model_probability":(float(model_probability) if model_probability is not None else None),
-                        "model_id":artifact.get("model_id"),
-                        "model_version":artifact.get("model_version") or artifact.get("selected_model"),
+                        "decision_probability":candidate_probability,
+                        "model_probability":candidate_probability,
+                        "model_id":candidate_model_id,
+                        "model_version":(artifact.get("model_version") or artifact.get("selected_model")) if champion_ready else "shadow_observer",
                         "champion_accepted_at":artifact.get("accepted_at") or (state.get("model_champion") or {}).get("accepted_at"),
                         "baseline_technical_score":float(technical_score),
-                        "model_threshold":float(model_threshold),"entry_tier":entry_tier,
-                        "decision_source":"validated_champion_model","quality":quality,
+                        "model_threshold":candidate_threshold,"entry_tier":entry_tier or "SHADOW",
+                        "decision_source":candidate_source,"quality":quality,
+                        "_shadow_only":shadow_only,
                         "decision_explanation":{
-                            "accepted":True,"reason":"champion_probability_meets_threshold",
-                            "probability":model_probability,"threshold":model_threshold,
-                            "source":"validated_champion_model"
+                            "accepted":True,
+                            "reason":"champion_probability_meets_threshold" if champion_ready else "shadow_observer_technical_candidate",
+                            "probability":candidate_probability,"threshold":candidate_threshold,
+                            "source":candidate_source
                         },
                         "multi_head_diagnostics":decision_diagnostics,
                         "validated_head_ranking":candidate_ranking,
@@ -1255,7 +1271,7 @@ def run_cycle(state):
     # Use a fresh timestamp after model inference/training, close to the actual
     # decision and ticker snapshot used to create each pending entry.
     pending_now=int(datetime.now(timezone.utc).timestamp()*1000)
-    shadow_mode=bool(performance_monitor.get("pause_new_entries"))
+    shadow_mode=bool(performance_monitor.get("pause_new_entries") or not champion_active)
     for candidate in selected_candidates:
         symbol=candidate["symbol"]
         if symbol in open_symbols:
@@ -1265,7 +1281,7 @@ def run_cycle(state):
         pending=_make_pending_entry(candidate,pending_now)
         live=float(candidate.get("entry_price") or 0.0)
         low=float(plan["entry_zone_low"]); high=float(plan["entry_zone_high"])
-        if shadow_mode:
+        if shadow_mode or candidate.get("_shadow_only"):
             pending["shadow_validation"]=True
             if low<=live<=high:
                 signal=_activate_pending_entry(pending,live,pending_now,cfg)
