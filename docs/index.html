@@ -606,7 +606,7 @@ function renderNewSections(d){
   metric('Limite par cycle',ai.pre_champion_signal_selection?.limit_per_cycle??'—'),
   metric('Champion requis',ai.pre_champion_signal_selection?.champion_required===true?'Oui':'Non renseigné')
  ],'Aucun classement disponible.');
- panel('opportunitiesPanelDetails',watch.slice().sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0)).slice(0,15).map(x=>metric((x.symbol||'—')+' · '+(x.timeframe||'—'),fmt(x.score,3),(x.decision||'—')+' · '+(x.decision_source||'—')),'Aucune opportunité classée.');
+ panel('opportunitiesPanelDetails',watch.slice().sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0)).slice(0,15).map(x=>metric((x.symbol||'—')+' · '+(x.timeframe||'—'),fmt(x.score,3),(x.decision||'—')+' · '+(x.decision_source||'—'))),'Aucune opportunité classée.');
  panel('modelLabPanel',[
   metric('Champion',champ.active?'Actif':'Inactif',champ.selected_model||'Modèle non précisé'),
   metric('Modèle candidat',diag.selected_model||'—',diag.accepted?'Accepté':'Non adopté'),
