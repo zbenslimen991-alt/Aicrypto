@@ -211,6 +211,13 @@ def export_dashboard(db_path, output_path, state):
       "closed_performance":[[_safe_float(x.get("net_return")),(int(x.get("closed_ts")) if isinstance(x.get("closed_ts"),(int,float)) else _timestamp_ms(x.get("closed_ts"))) ] for x in reversed(closed) if x.get("net_return") is not None],
       "champion_performance":champion_performance,
       "champion_performance_monitor":state.get("champion_performance_monitor",{}),
+      "recovery_engine":state.get("recovery_engine",{}),
+      "recovery_training_data":state.get("recovery_training_data",{}),
+      "shadow_validation":{
+        "open":sum(1 for row in state.get("shadow_signals",[]) if row.get("status")=="OPEN"),
+        "pending":sum(1 for row in state.get("shadow_pending_entries",[]) if row.get("status","PENDING_ENTRY")=="PENDING_ENTRY"),
+        "closed_samples":len(state.get("shadow_closed_samples",[]))
+      },
       "news":news_rows[:20],
       "news_overview":news_overview,
       "economic_events":_recent_rows(state.get("economic_events",[])),

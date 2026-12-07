@@ -486,6 +486,64 @@ def _migrate_legacy_champion_schema(artifact, feature_names, feature_schema_hash
     }
 
 
+def _combine_training_samples(real_samples, shadow_samples):
+    """Combine actual and shadow closed outcomes without mutating either source."""
+    combined=[]
+    seen=set()
+    duplicates=0
+    for source,rows in (("live",real_samples),("shadow",shadow_samples)):
+        for original in rows or []:
+            if not isinstance(original,dict):
+                continue
+            row=dict(original)
+            sid=str(row.get("signal_id") or "")
+            if not sid:
+                # Legacy rows without IDs remain eligible; derive a stable dedupe key
+                # from their immutable training payload instead of discarding them.
+                identity="|".join((str(row.get("symbol") or ""),str(row.get("timeframe") or ""),
+                    str(row.get("entry_ts") or ""),str(row.get("closed_ts") or ""),
+                    str(row.get("label")),str(row.get("net_return")),repr(row.get("x"))))
+                sid="legacy:"+hashlib.sha256(identity.encode("utf-8")).hexdigest()
+            if sid in seen:
+                duplicates+=1
+                continue
+            seen.add(sid)
+            row.setdefault("sample_source",source)
+            combined.append(row)
+    def _sort_timestamp(row,key):
+        try:return int(row.get(key) or 0)
+        except (TypeError,ValueError,OverflowError):return 0
+    combined.sort(key=lambda row:(_sort_timestamp(row,"entry_ts"),_sort_timestamp(row,"closed_ts"),str(row.get("signal_id") or "")))
+    return combined,duplicates
+
+
+def _build_recovery_status(monitor, shadow_signals, shadow_pending, shadow_samples, training_status):
+    """Expose the independent shadow/retraining loop without granting it live authority.
+
+    Shadow outcomes are learning evidence only; Champion remains the sole live-entry
+    authority and promotion still passes through the normal chronological tournament.
+    """
+    paused=bool((monitor or {}).get("pause_new_entries"))
+    open_count=sum(1 for row in shadow_signals or [] if row.get("status")=="OPEN")
+    pending_count=sum(1 for row in shadow_pending or [] if row.get("status","PENDING_ENTRY")=="PENDING_ENTRY")
+    return {
+        "mode":"shadow_validation" if paused else "normal_monitoring",
+        "live_entries_paused":paused,
+        "live_entry_authority":"champion_only",
+        "shadow_open_signals":open_count,
+        "shadow_pending_entries":pending_count,
+        "shadow_closed_samples":len(shadow_samples or []),
+        "training_samples_live_and_shadow":int((training_status or {}).get("closed_samples_seen",0)),
+        "training_status":(training_status or {}).get("status","unknown"),
+        "training_due":bool((training_status or {}).get("training_due")),
+        "challenger_models":["gbm","nn","ens"],
+        "promotion_rule":"forward_test_passed_and_beats_incumbent_on_same_window",
+        "resume_rule":"only_after_a_new_validated_champion_is_activated",
+        "shadow_is_not_live_performance":True,
+        "existing_live_signals_continue_to_be_managed":True
+    }
+
+
 def _training_schedule(prior_training, closed_count, has_champion=False, needs_report_refresh=False):
     """Make the first Champion attempt observable and retry rejected candidates every 10 closes."""
     prior_training = prior_training if isinstance(prior_training, dict) else {}
@@ -798,6 +856,27 @@ def run_cycle(state):
     closed=_advance_signals_on_5m(state["signals"],market,cfg,tickers=tickers,now_ms=int(datetime.now(timezone.utc).timestamp()*1000))
     state.setdefault("closed_samples",[]).extend(closed)
 
+    # Shadow observations are persisted independently from live signals and SQLite.
+    # Their outcomes can train candidates, but are never counted as live performance.
+    state.setdefault("shadow_signals",[])
+    state.setdefault("shadow_pending_entries",[])
+    state.setdefault("shadow_pending_history",[])
+    state.setdefault("shadow_closed_samples",[])
+    shadow_closed=_advance_signals_on_5m(
+        state["shadow_signals"],market,cfg,tickers=tickers,
+        now_ms=int(datetime.now(timezone.utc).timestamp()*1000)
+    )
+    known_shadow_ids={str(row.get("signal_id")) for row in state["shadow_closed_samples"]
+                      if isinstance(row,dict) and row.get("signal_id")}
+    for sample in shadow_closed:
+        sample["sample_source"]="shadow"
+        if str(sample.get("signal_id")) not in known_shadow_ids:
+            state["shadow_closed_samples"].append(sample)
+            known_shadow_ids.add(str(sample.get("signal_id")))
+    if shadow_closed:
+        log.info("SHADOW_OUTCOMES_CLOSED count=%s total=%s",
+                 len(shadow_closed),len(state["shadow_closed_samples"]))
+
     # Pending entries survive Action restarts in runtime.json. Their 48h timer is
     # separate from the 48h holding period, which starts only after actual entry.
     state.setdefault("pending_entries",[])
@@ -817,6 +896,27 @@ def run_cycle(state):
     if pending_expired:
         log.info("SMART_ENTRY_EXPIRED count=%s",len(pending_expired))
 
+    shadow_left,shadow_activated,shadow_expired=_advance_pending_entries(
+        state["shadow_pending_entries"],market,tickers,pending_now,cfg,
+        active_model_id=(state.get("model_artifact") or {}).get("model_id"),
+        champion_active=bool((state.get("champion_status") or {}).get("active"))
+    )
+    state["shadow_pending_entries"]=shadow_left
+    if shadow_activated:
+        for signal in shadow_activated:
+            signal["signal_type"]="SHADOW"
+            signal["decision_source"]="shadow_validation"
+            signal["sample_source"]="shadow"
+        state["shadow_signals"].extend(shadow_activated)
+    if shadow_expired:
+        state["shadow_pending_history"]=(state["shadow_pending_history"]+[
+            {**row,"status":"EXPIRED","cancel_reason":row.get("cancel_reason") or "shadow_entry_expired"}
+            for row in shadow_expired
+        ])[-500:]
+    if shadow_activated or shadow_expired:
+        log.info("SHADOW_ENTRY_UPDATE activated=%s expired=%s pending=%s",
+                 len(shadow_activated),len(shadow_expired),len(shadow_left))
+
     # Run a chronological model tournament after new closed signals arrive.
     # The newest 20% remains untouched until the final test report is produced.
     prior_training=state.get("model_training") or {}
@@ -833,7 +933,16 @@ def run_cycle(state):
     # Train once on first initialization, then only after each 10 newly closed signals.
     # A rejected candidate never replaces the current Champion; it is retried after
     # the next batch of 10 closed signals.
-    closed_samples_seen = len(state.get("closed_samples", []))
+    training_samples,training_sample_duplicates=_combine_training_samples(
+        state.get("closed_samples",[]),state.get("shadow_closed_samples",[])
+    )
+    closed_samples_seen = len(training_samples)
+    state["recovery_training_data"]={
+        "live_samples":len(state.get("closed_samples",[])),
+        "shadow_samples":len(state.get("shadow_closed_samples",[])),
+        "combined_samples":closed_samples_seen,
+        "duplicate_or_invalid_source_rows":training_sample_duplicates
+    }
     last_training_closed_count = int(prior_training.get(
         "closed_samples_seen", prior_training.get("samples", 0)) or 0)
     training_schedule = _training_schedule(
@@ -868,7 +977,7 @@ def run_cycle(state):
             # allowing a fair same-window comparison before any replacement.
             previous_artifact=(current_artifact if (artifact_schema_matches or artifact_schema_compatible) else {})
             report, artifact = tournament.run(
-                state["closed_samples"], previous=previous_artifact,
+                training_samples, previous=previous_artifact,
                 feature_schemas=feature_schemas
             )
         except Exception as exc:
@@ -992,6 +1101,7 @@ def run_cycle(state):
     entry_learning_report=build_entry_learning(state.get("closed_samples",[]))
     # Enforce one active signal per asset, regardless of timeframe.
     open_symbols=_open_signal_symbols(state["signals"],state.get("pending_entries",[]))
+    open_symbols |= _open_signal_symbols(state["shadow_signals"],state.get("shadow_pending_entries",[]))
     for symbol,frames in market.items():
         for tf,candles in frames.items():
             if len(candles)<30:continue
@@ -1082,7 +1192,7 @@ def run_cycle(state):
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
-            if champion_ready and entry_tier is not None and not performance_monitor.get("pause_new_entries"):
+            if champion_ready and entry_tier is not None:
                 entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
                 candidate_strategies=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")})
                 trade_plan=_build_model_trade_plan(
@@ -1145,6 +1255,7 @@ def run_cycle(state):
     # Use a fresh timestamp after model inference/training, close to the actual
     # decision and ticker snapshot used to create each pending entry.
     pending_now=int(datetime.now(timezone.utc).timestamp()*1000)
+    shadow_mode=bool(performance_monitor.get("pause_new_entries"))
     for candidate in selected_candidates:
         symbol=candidate["symbol"]
         if symbol in open_symbols:
@@ -1154,6 +1265,23 @@ def run_cycle(state):
         pending=_make_pending_entry(candidate,pending_now)
         live=float(candidate.get("entry_price") or 0.0)
         low=float(plan["entry_zone_low"]); high=float(plan["entry_zone_high"])
+        if shadow_mode:
+            pending["shadow_validation"]=True
+            if low<=live<=high:
+                signal=_activate_pending_entry(pending,live,pending_now,cfg)
+                signal["signal_type"]="SHADOW"
+                signal["decision_source"]="shadow_validation"
+                signal["sample_source"]="shadow"
+                signal["shadow_origin_model_id"]=candidate.get("model_id")
+                state["shadow_signals"].append(signal)
+                log.info("SHADOW_ENTRY_IMMEDIATE symbol=%s price=%s zone=[%s,%s]",
+                         symbol,live,low,high)
+            else:
+                state["shadow_pending_entries"].append(pending)
+                log.info("SHADOW_ENTRY_PENDING symbol=%s price=%s zone=[%s,%s] expires_at=%s",
+                         symbol,live,low,high,pending["expires_at"])
+            open_symbols.add(symbol)
+            continue
         if low<=live<=high:
             signal=_activate_pending_entry(pending,live,pending_now,cfg)
             signal["market_memory"]=market_memory(
@@ -1186,6 +1314,16 @@ def run_cycle(state):
             log.info("SMART_ENTRY_PENDING symbol=%s price=%s zone=[%s,%s] expires_at=%s",
                      symbol,live,low,high,pending["expires_at"])
         open_symbols.add(symbol)
+    state["recovery_engine"]=_build_recovery_status(
+        performance_monitor,state["shadow_signals"],state["shadow_pending_entries"],
+        state["shadow_closed_samples"],state.get("model_training_status",{})
+    )
+    state["recovery_engine"].update({
+        "last_shadow_outcomes_closed":len(shadow_closed),
+        "last_training_attempt_at":(state.get("model_training") or {}).get("trained_at"),
+        "last_promotion_at":(state.get("model_champion") or {}).get("accepted_at"),
+        "active_champion_model_id":(state.get("model_artifact") or {}).get("model_id")
+    })
     state["pre_champion_signal_selection"]={
         "enabled":True,"champion_required":True,
         "champion_active":champion_active,"no_champion_action":"no_new_signals",
