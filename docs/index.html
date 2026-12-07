@@ -118,6 +118,19 @@ main{min-width:0}.section{display:none;min-width:0;visibility:visible;animation:
 .side .nav.active{background:#202b19;color:var(--lime)}
 .side .nav.active:before{left:-8px;right:auto;top:7px;bottom:7px;width:3px;height:auto;border-radius:0 3px 3px 0}
 @media(max-width:760px){.side{gap:6px}.nav-group-toggle{padding:14px 12px}.nav-group-items{padding-bottom:7px}}
+
+/* Permanent full navigation: the page scrolls, never the menu */
+.side{position:static;top:auto;max-height:none;height:auto;overflow:visible;display:block}
+.side .nav-group{display:block;width:100%}
+.side .nav-group-items{display:block!important;overflow:visible;height:auto}
+@media(max-width:760px){
+ .layout{display:block}
+ .side{position:static;top:auto;display:block;max-height:none;height:auto;overflow:visible;white-space:normal;margin-bottom:18px}
+ .side:before{display:block}
+ .side .nav-group{display:block;width:100%;flex:none}
+ .side .nav-group-items{display:block!important;overflow:visible;height:auto}
+ .side .nav{display:flex;width:100%;flex:none;white-space:normal}
+}
 </style>
 </head>
 <body>
