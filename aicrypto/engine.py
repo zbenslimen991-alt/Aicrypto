@@ -497,13 +497,23 @@ def _combine_training_samples(real_samples, shadow_samples):
                 continue
             row=dict(original)
             sid=str(row.get("signal_id") or "")
-            if not sid or sid in seen:
+            if not sid:
+                # Legacy rows without IDs remain eligible; derive a stable dedupe key
+                # from their immutable training payload instead of discarding them.
+                identity="|".join((str(row.get("symbol") or ""),str(row.get("timeframe") or ""),
+                    str(row.get("entry_ts") or ""),str(row.get("closed_ts") or ""),
+                    str(row.get("label")),str(row.get("net_return")),repr(row.get("x"))))
+                sid="legacy:"+hashlib.sha256(identity.encode("utf-8")).hexdigest()
+            if sid in seen:
                 duplicates+=1
                 continue
             seen.add(sid)
             row.setdefault("sample_source",source)
             combined.append(row)
-    combined.sort(key=lambda row:(int(row.get("entry_ts") or 0),int(row.get("closed_ts") or 0),str(row.get("signal_id") or "")))
+    def _sort_timestamp(row,key):
+        try:return int(row.get(key) or 0)
+        except (TypeError,ValueError,OverflowError):return 0
+    combined.sort(key=lambda row:(_sort_timestamp(row,"entry_ts"),_sort_timestamp(row,"closed_ts"),str(row.get("signal_id") or "")))
     return combined,duplicates
 
 
