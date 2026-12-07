@@ -348,6 +348,8 @@ const champion=h.champion||{}, championTest=champion.test||{};
     : '<strong class="good">SURVEILLANCE NORMALE</strong>';
   $('recoveryEngine').innerHTML=
     '<div class="metric-row"><span class="muted">État du moteur</span>'+recoveryMode+'</div>'+
+    '<div class="metric-row"><span class="muted">Disponibilité Champion</span><strong>'+((recovery.champion_available===false)?'<span class="bad">INDISPONIBLE</span>':'<span class="good">DISPONIBLE</span>')+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">Motif de récupération</span><strong>'+safe(recovery.recovery_reason||'healthy')+'</strong></div>'+
     '<div class="metric-row"><span class="muted">Autorité des entrées actives</span><strong>Champion uniquement</strong></div>'+
     '<div class="metric-row"><span class="muted">Shadow · positions ouvertes</span><strong>'+safe(shadow.open??recovery.shadow_open_signals??0)+'</strong></div>'+
     '<div class="metric-row"><span class="muted">Shadow · entrées en attente</span><strong>'+safe(shadow.pending??recovery.shadow_pending_entries??0)+'</strong></div>'+
