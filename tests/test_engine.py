@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches, _make_pending_entry, _advance_pending_entries, _mutation_rejection_summary
+from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches, _make_pending_entry, _advance_pending_entries, _mutation_rejection_summary, _combine_training_samples, _build_recovery_status
 from aicrypto.paper import create_signal, update_signal, _net_return_at_price
 from aicrypto.model import DeepSignalModel
 
@@ -612,6 +612,46 @@ class SmartEntryPendingTests(unittest.TestCase):
         self.assertEqual(expired[0]["status"],"CANCELLED")
         self.assertEqual(expired[0]["expires_at"],now+12*60*60*1000)
         self.assertEqual(expired[0]["cancel_reason"],"entry_zone_not_reached_within_12h")
+
+
+
+class AdaptiveRecoveryTests(unittest.TestCase):
+    def test_shadow_and_live_samples_are_combined_without_mutating_sources(self):
+        live=[{"signal_id":"live-1","entry_ts":2,"closed_ts":5,"label":1,"x":[1]}]
+        shadow=[{"signal_id":"shadow-1","entry_ts":1,"closed_ts":4,"label":0,"x":[0]},
+                {"signal_id":"live-1","entry_ts":2,"closed_ts":5,"label":1,"x":[1]}]
+        combined,duplicates=_combine_training_samples(live,shadow)
+        self.assertEqual([row["signal_id"] for row in combined],["shadow-1","live-1"])
+        self.assertEqual([row["sample_source"] for row in combined],["shadow","live"])
+        self.assertEqual(duplicates,1)
+        self.assertNotIn("sample_source",live[0])
+        self.assertNotIn("sample_source",shadow[0])
+
+    def test_degraded_champion_enters_shadow_validation_without_granting_live_authority(self):
+        report=_build_recovery_status(
+            {"pause_new_entries":True},
+            [{"status":"OPEN"},{"status":"CLOSED"}],
+            [{"status":"PENDING_ENTRY"}],
+            [{"signal_id":"s1"}],
+            {"status":"training_due","training_due":True,"closed_samples_seen":120}
+        )
+        self.assertEqual(report["mode"],"shadow_validation")
+        self.assertTrue(report["live_entries_paused"])
+        self.assertEqual(report["live_entry_authority"],"champion_only")
+        self.assertEqual(report["shadow_open_signals"],1)
+        self.assertEqual(report["shadow_pending_entries"],1)
+        self.assertEqual(report["shadow_closed_samples"],1)
+        self.assertTrue(report["training_due"])
+        self.assertTrue(report["shadow_is_not_live_performance"])
+
+    def test_healthy_champion_returns_to_normal_monitoring(self):
+        report=_build_recovery_status(
+            {"pause_new_entries":False},[],[],[],
+            {"status":"champion_active_waiting_for_batch","training_due":False}
+        )
+        self.assertEqual(report["mode"],"normal_monitoring")
+        self.assertFalse(report["live_entries_paused"])
+        self.assertEqual(report["resume_rule"],"only_after_a_new_validated_champion_is_activated")
 
 
 if __name__ == "__main__":
