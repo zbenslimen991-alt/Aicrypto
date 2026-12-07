@@ -627,6 +627,14 @@ class AdaptiveRecoveryTests(unittest.TestCase):
         self.assertNotIn("sample_source",live[0])
         self.assertNotIn("sample_source",shadow[0])
 
+    def test_legacy_samples_without_ids_are_preserved_and_deduplicated(self):
+        legacy={"symbol":"BTC-USDT","timeframe":"5m","entry_ts":"bad-ts","closed_ts":20,
+                "label":1,"net_return":0.01,"x":[0.1,0.2]}
+        combined,duplicates=_combine_training_samples([legacy],[dict(legacy)])
+        self.assertEqual(len(combined),1)
+        self.assertEqual(duplicates,1)
+        self.assertEqual(combined[0]["sample_source"],"live")
+
     def test_degraded_champion_enters_shadow_validation_without_granting_live_authority(self):
         report=_build_recovery_status(
             {"pause_new_entries":True},
