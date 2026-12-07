@@ -100,6 +100,11 @@ main{min-width:0}.section{display:none;min-width:0;visibility:visible;animation:
 .exit-method-footer{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--line);font-size:10px;color:var(--muted)}
 @media(max-width:560px){.exit-method-row{grid-template-columns:66px minmax(30px,1fr) 68px;gap:7px}.exit-method-name,.exit-method-value{font-size:10px}}
 
+
+/* Additional executive sections */
+.nav-group-label{line-height:1.4}
+#marketMapPanel,#liquidityPanel,#opportunitiesPanel,#modelLabPanel,#riskCenterPanel,#simulatorPanel,#operationsPanel{min-width:0}
+.new-section-list{display:grid;gap:8px}.new-section-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:10px 11px;border:1px solid var(--line2);border-radius:8px;background:#0d151e}.new-section-row strong{font-size:11px;color:var(--text)}.new-section-row small{display:block;color:var(--muted);font-size:10px;margin-top:3px}.new-section-row .value{font-weight:750;font-size:11px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -126,6 +131,15 @@ main{min-width:0}.section{display:none;min-width:0;visibility:visible;animation:
 <button class="nav" data-tab="evolution">⌁　Évolution de l'IA</button>
 <button class="nav" data-tab="genetic-mutations">🧬　Mutations génétiques</button>
 <button class="nav" data-tab="future">✧　Feuille de route</button>
+<div class="nav-group-label">ANALYSE DU MARCHÉ</div>
+<button class="nav" data-tab="market-map">▦　Carte du marché</button>
+<button class="nav" data-tab="liquidity">⌁　Intelligence de liquidité</button>
+<button class="nav" data-tab="opportunities">✧　Classement des opportunités</button>
+<div class="nav-group-label">CONTRÔLE & RECHERCHE</div>
+<button class="nav" data-tab="model-lab">♛　Laboratoire des modèles</button>
+<button class="nav" data-tab="risk-center">◇　Centre des risques</button>
+<button class="nav" data-tab="simulator">⚗　Simulateur de marché</button>
+<button class="nav" data-tab="operations">⚙　Centre des opérations</button>
 </aside>
 <main>
 <section class="section active" id="overview"><div class="heading"><div><h2>Vue d'ensemble</h2><p>Vue globale des marchés, des signaux et du moteur IA.</p></div><span class="pill" id="lastUpdate">En attente</span></div>
@@ -188,7 +202,14 @@ main{min-width:0}.section{display:none;min-width:0;visibility:visible;animation:
 </section>
 <section class="section" id="future"><div class="heading"><div><h2>Fonctionnalités & développements futurs</h2><p>Feuille de route technique du projet Aicrypto.</p></div></div><div id="futureList" class="timeline"></div></section>
 <div class="footer">Aicrypto · Tableau de bord en lecture seule · Données servies par data.json · Paper trading uniquement<br><span id="dataFreshness">Vérification de la fraîcheur des données…</span></div>
-<section class="section" id="champion"><div class="heading"><div><h2>Champion · Performance & surveillance</h2><p>Modèle approuvé, résultats réels et détection de dégradation.</p></div><span class="pill">Modèle actif</span></div><div class="card" style="margin-top:12px"><div id="championPanel"><div class="empty">Chargement du modèle approuvé…</div></div></div><div class="card" style="margin-top:12px"><div id="championPerformance"><div class="empty">En attente des signaux attribués au Champion.</div></div></div><div class="card" style="margin-top:12px"><div id="championGuard"><div class="empty">En attente des résultats réalisés du Champion.</div></div></div></section><section class="section" id="recovery"><div class="heading"><div><h2>Centre de récupération</h2><p>Mode Shadow, challengers, données de récupération et conditions de reprise.</p></div><span class="pill">Champion / Shadow</span></div><div class="card" style="margin-top:12px"><div id="recoveryEngine"><div class="empty">En attente du moteur de récupération.</div></div></div><div class="card" style="margin-top:12px"><div id="trainingReport"><div class="empty">En attente du premier rapport d’apprentissage.</div></div></div></section><section class="section" id="quality-watch"><div class="heading"><div><h2>Opportunités surveillées</h2><p>Liste des opportunités du marché et diagnostic de qualité avant décision.</p></div><span class="pill">Top 20</span></div><div class="card" style="margin-top:12px"><div id="qualityWatchlist"><div class="empty">En attente du scan du marché.</div></div></div></section></main></div>
+<section class="section" id="champion"><div class="heading"><div><h2>Champion · Performance & surveillance</h2><p>Modèle approuvé, résultats réels et détection de dégradation.</p></div><span class="pill">Modèle actif</span></div><div class="card" style="margin-top:12px"><div id="championPanel"><div class="empty">Chargement du modèle approuvé…</div></div></div><div class="card" style="margin-top:12px"><div id="championPerformance"><div class="empty">En attente des signaux attribués au Champion.</div></div></div><div class="card" style="margin-top:12px"><div id="championGuard"><div class="empty">En attente des résultats réalisés du Champion.</div></div></div></section><section class="section" id="recovery"><div class="heading"><div><h2>Centre de récupération</h2><p>Mode Shadow, challengers, données de récupération et conditions de reprise.</p></div><span class="pill">Champion / Shadow</span></div><div class="card" style="margin-top:12px"><div id="recoveryEngine"><div class="empty">En attente du moteur de récupération.</div></div></div><div class="card" style="margin-top:12px"><div id="trainingReport"><div class="empty">En attente du premier rapport d’apprentissage.</div></div></div></section><section class="section" id="quality-watch"><div class="heading"><div><h2>Opportunités surveillées</h2><p>Liste des opportunités du marché et diagnostic de qualité avant décision.</p></div><span class="pill">Top 20</span></div><div class="card" style="margin-top:12px"><div id="qualityWatchlist"><div class="empty">En attente du scan du marché.</div></div></div></section><section class="section" id="market-map"><div class="heading"><div><h2>Carte du marché</h2><p>Vue transversale des actifs, des performances historiques et des régimes de marché.</p></div><span class="pill">LIVE JSON</span></div><div class="grid two"><div class="card"><h3>Indicateurs principaux</h3><div id="marketMapPanel"><div class="empty">En attente des données…</div></div></div><div class="card"><h3>Détails & diagnostics</h3><div id="marketMapPanelDetails"><div class="empty">En attente des données…</div></div></div></div></section>
+<section class="section" id="liquidity"><div class="heading"><div><h2>Intelligence de liquidité</h2><p>Surveillance des zones d’entrée et des signaux disponibles. Les métriques de carnet d’ordres ne sont pas publiées dans le JSON actuel.</p></div><span class="pill">LIVE JSON</span></div><div class="grid two"><div class="card"><h3>Indicateurs principaux</h3><div id="liquidityPanel"><div class="empty">En attente des données…</div></div></div><div class="card"><h3>Détails & diagnostics</h3><div id="liquidityPanelDetails"><div class="empty">En attente des données…</div></div></div></div></section>
+<section class="section" id="opportunities"><div class="heading"><div><h2>Classement des opportunités</h2><p>Classement indicatif issu du moteur de sélection et de ses diagnostics.</p></div><span class="pill">LIVE JSON</span></div><div class="grid two"><div class="card"><h3>Indicateurs principaux</h3><div id="opportunitiesPanel"><div class="empty">En attente des données…</div></div></div><div class="card"><h3>Détails & diagnostics</h3><div id="opportunitiesPanelDetails"><div class="empty">En attente des données…</div></div></div></div></section>
+<section class="section" id="model-lab"><div class="heading"><div><h2>Laboratoire des modèles</h2><p>Comparaison des modèles, qualité de validation et données d’apprentissage.</p></div><span class="pill">LIVE JSON</span></div><div class="grid two"><div class="card"><h3>Indicateurs principaux</h3><div id="modelLabPanel"><div class="empty">En attente des données…</div></div></div><div class="card"><h3>Détails & diagnostics</h3><div id="modelLabPanelDetails"><div class="empty">En attente des données…</div></div></div></div></section>
+<section class="section" id="risk-center"><div class="heading"><div><h2>Centre des risques</h2><p>Risque du portefeuille papier, performances nettes et alertes.</p></div><span class="pill">LIVE JSON</span></div><div class="grid two"><div class="card"><h3>Indicateurs principaux</h3><div id="riskCenterPanel"><div class="empty">En attente des données…</div></div></div><div class="card"><h3>Détails & diagnostics</h3><div id="riskCenterPanelDetails"><div class="empty">En attente des données…</div></div></div></div></section>
+<section class="section" id="simulator"><div class="heading"><div><h2>Simulateur de marché</h2><p>Résultats des backtests Walk-Forward disponibles. Aucun ordre réel n’est exécuté ici.</p></div><span class="pill">LIVE JSON</span></div><div class="grid two"><div class="card"><h3>Indicateurs principaux</h3><div id="simulatorPanel"><div class="empty">En attente des données…</div></div></div><div class="card"><h3>Détails & diagnostics</h3><div id="simulatorPanelDetails"><div class="empty">En attente des données…</div></div></div></div></section>
+<section class="section" id="operations"><div class="heading"><div><h2>Centre des opérations</h2><p>Santé du moteur, cycles, flux et fraîcheur des données publiées.</p></div><span class="pill">LIVE JSON</span></div><div class="grid two"><div class="card"><h3>Indicateurs principaux</h3><div id="operationsPanel"><div class="empty">En attente des données…</div></div></div><div class="card"><h3>Détails & diagnostics</h3><div id="operationsPanelDetails"><div class="empty">En attente des données…</div></div></div></div></section>
+</main></div>
 <script>
 const $=id=>document.getElementById(id);let DATA=null;let ECON_EVENTS=[];
 const fmt=(v,d=2)=>v==null||!Number.isFinite(Number(v))?'—':Number(v).toFixed(d);
@@ -572,6 +593,86 @@ async function refreshCryptoTicker(){
  }
 }
 
+
+function renderNewSections(d){
+ const ai=d.ai_intelligence||{},health=d.ai_health||{},diag=health.model_training||{},risk=ai.risk_monitor||{},portfolio=ai.portfolio_risk||{},watch=ai.signal_quality_watchlist||[],perf=ai.performance_attribution||{},regime=ai.market_regime||{},lab=ai.strategy_lab||{},champ=health.champion||{},training=health.training_status||{},db=d.database||{};
+ const esc=safe, metric=(label,value,sub='')=>'<div class="new-section-row"><div><strong>'+esc(label)+'</strong>'+(sub?'<small>'+esc(sub)+'</small>':'')+'</div><div class="value">'+esc(value??'—')+'</div></div>';
+ const list=(rows,empty)=>rows.length?'<div class="new-section-list">'+rows.join('')+'</div>':'<div class="empty">'+empty+'</div>';
+ const panel=(id,rows,empty)=>{const el=$(id);if(el)el.innerHTML=list(rows,empty);};
+ const tableRows=(arr,labelKey,metricKey,formatter)=>arr.slice(0,18).map(x=>metric(x[labelKey]||'—',formatter?formatter(x[metricKey]):(x[metricKey]??'—'),'Échantillon : '+(x.trades??'—')+' trades'));
+ const symbols=(perf.symbols||[]).slice().sort((a,b)=>(Number(b.trades)||0)-(Number(a.trades)||0));
+ panel('marketMapPanel',[
+  metric('Univers analysé',health.model_training?.data_quality?.market_generalization?.distinct_symbols??symbols.length,'Actifs présents dans les données historiques'),
+  metric('Régime détecté',regime.regime||'Non disponible',regime.benchmark||'Benchmark non renseigné'),
+  metric('Timeframes',((d.overview||{}).timeframes||[]).join(' · ')||'—'),
+  metric('Symboles suivis',health.model_training?.data_quality?.market_generalization?.distinct_symbols??'—')
+ ],'Aucune donnée de marché disponible.');
+ panel('marketMapPanelDetails',tableRows(symbols.slice(0,12),'symbol','average_return',v=>pct(v)),'Pas encore de performance par actif.');
+ panel('liquidityPanel',[
+  metric('Signaux en attente',d.pending_entry_signals?.length||0,'Ordres papier en attente de déclenchement'),
+  metric('Signaux ouverts',d.open_signals?.length||0,'Suivi des signaux déjà déclenchés'),
+  metric('Qualité observée',watch.length,'Candidats évalués par le moteur'),
+  metric('Régime du marché',regime.regime||'—',regime.timeframe||'—')
+ ],'Données de surveillance indisponibles.');
+ const liquidityRows=(d.open_signals||[]).slice(0,10).map(x=>metric((x.symbol||'—')+' · '+(x.timeframe||'—'),'Entrée '+(x.entry??'—'),'Zone '+(x.entry_zone_low??'—')+' – '+(x.entry_zone_high??'—')));
+ panel('liquidityPanelDetails',liquidityRows,'Aucun signal ouvert. Le carnet d’ordres et les heatmaps de liquidité ne sont pas fournis par le JSON.');
+ panel('opportunitiesPanel',[
+  metric('Candidats évalués',watch.length),
+  metric('Sélectionnés ce cycle',ai.pre_champion_signal_selection?.selected_this_cycle??'—'),
+  metric('Limite par cycle',ai.pre_champion_signal_selection?.limit_per_cycle??'—'),
+  metric('Champion requis',ai.pre_champion_signal_selection?.champion_required===true?'Oui':'Non renseigné')
+ ],'Aucun classement disponible.');
+ panel('opportunitiesPanelDetails',watch.slice().sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0)).slice(0,15).map(x=>metric((x.symbol||'—')+' · '+(x.timeframe||'—'),fmt(x.score,3),(x.decision||'—')+' · '+(x.decision_source||'—')),'Aucune opportunité classée.');
+ panel('modelLabPanel',[
+  metric('Champion',champ.active?'Actif':'Inactif',champ.selected_model||'Modèle non précisé'),
+  metric('Modèle candidat',diag.selected_model||'—',diag.accepted?'Accepté':'Non adopté'),
+  metric('Échantillons apprentissage',diag.samples??health.closed_learning_samples??0),
+  metric('État entraînement',training.status||'—',training.reason||'')
+ ],'Diagnostics des modèles indisponibles.');
+ const test=diag.test||{}, auc=diag.auc||{};
+ panel('modelLabPanelDetails',[
+  metric('AUC test',fmt(test.auc??auc[diag.selected_model]??diag.gate_auc,3)),
+  metric('Brier',fmt(test.brier,3)),
+  metric('ECE',fmt(test.expected_calibration_error,3)),
+  metric('Profit Factor',fmt(test.profit_factor,2)),
+  metric('Rendement moyen',pct(test.average_return)),
+  metric('Trades test',test.trades??'—')
+ ],'Pas de rapport de validation disponible.');
+ panel('riskCenterPanel',[
+  metric('Signaux ouverts',portfolio.open_signals??d.open_signals?.length??0),
+  metric('Actifs distincts',portfolio.distinct_symbols??'—'),
+  metric('État du risque',risk.performance_status||risk.status||'—'),
+  metric('Win rate',pct(risk.win_rate)),
+  metric('Profit Factor',fmt(risk.profit_factor,2)),
+  metric('Drawdown maximal',pct(risk.max_drawdown))
+ ],'Mesures de risque indisponibles.');
+ panel('riskCenterPanelDetails',(risk.warnings||[]).slice(0,8).map((x,i)=>metric('Alerte '+(i+1),x)),'Aucune alerte publiée.');
+ const strategies=lab.strategies||[];
+ panel('simulatorPanel',[
+  metric('Statut du laboratoire',lab.status||'—'),
+  metric('Univers',lab.universe_symbols??'—','Symboles'),
+  metric('Timeframes',(lab.timeframes||[]).join(' · ')||'—'),
+  metric('Horizon',lab.horizon_bars??'—','Bougies')
+ ],'Résultats de simulation indisponibles.');
+ panel('simulatorPanelDetails',strategies.slice(0,12).map(x=>metric(x.strategy||'Stratégie',x.status||'—','Trades '+(x.trades??0)+' · WR '+pct(x.win_rate)+' · PF '+fmt(x.profit_factor,2))), 'Aucun backtest disponible.');
+ panel('operationsPanel',[
+  metric('Cycles exécutés',d.overview?.cycles??'—'),
+  metric('Dernier cycle',date(health.last_cycle_utc||d.overview?.last_cycle_utc)),
+  metric('Erreurs API',health.api_errors??d.overview?.api_errors??0),
+  metric('Sources actualités',health.news_sources_successful??'—','Répondantes'),
+  metric('Flux économiques',health.economic_events_24h??'—','Événements sur 24 h'),
+  metric('Base de données',db.status||db.mode||'—')
+ ],'État des opérations indisponible.');
+ panel('operationsPanelDetails',[
+  metric('Données générées',date(d.generated_at)),
+  metric('Signaux totaux',d.overview?.signals_total??'—'),
+  metric('Signaux clôturés',d.overview?.signals_closed??'—'),
+  metric('Features actives',health.active_features??'—'),
+  metric('Taille du registre',health.feature_registry_size??'—'),
+  metric('Mutations candidates',health.mutation_candidates??'—')
+ ],'Aucun détail opérationnel disponible.');
+}
+
 async function load(){
  let payload=null;
  try{
@@ -602,6 +703,7 @@ async function load(){
  }
  try{
   render(payload);
+  renderNewSections(payload);
   updateDataFreshness();
   $('connection').textContent='JSON synchronisé';
   if(document.querySelector('.nav.active'))showTab(document.querySelector('.nav.active').dataset.tab);
