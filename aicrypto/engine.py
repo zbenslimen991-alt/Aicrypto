@@ -959,11 +959,25 @@ def run_cycle(state):
         )
 
     champion_id=(state.get("model_artifact") or {}).get("model_id")
+    champion_test_baseline=(state.get("model_champion") or {}).get("test") or (state.get("model_training") or {}).get("test") or {}
     performance_monitor=build_champion_performance_monitor(
-        state.get("signals",[]),champion_id,rolling_window=100,
-        minimum_global_trades=40,minimum_segment_trades=15
+        state.get("signals",[]),champion_id,baseline=champion_test_baseline,
+        rolling_window=100,minimum_global_trades=40,minimum_segment_trades=15
     )
     state["champion_performance_monitor"]=performance_monitor
+    if performance_monitor.get("pause_new_entries"):
+        # Do not allow unfilled pending entries to become new trades after a
+        # degradation alert. Already-open signals remain under normal exit control.
+        cancelled=[]
+        for pending in state.get("pending_entries",[]):
+            item=dict(pending)
+            item.update({"status":"CANCELLED","cancel_reason":"champion_performance_degraded",
+                         "expired_ts":int(datetime.now(timezone.utc).timestamp()*1000)})
+            cancelled.append(item)
+        if cancelled:
+            state["pending_entry_history"]=(state.get("pending_entry_history",[])+cancelled)[-200:]
+            state["pending_entries"]=[]
+            log.warning("CHAMPION_PERFORMANCE_GUARD cancelled_pending_entries=%s",len(cancelled))
     if performance_monitor.get("pause_new_entries"):
         log.error("CHAMPION_PERFORMANCE_GUARD paused=true reasons=%s rolling=%s",
                   performance_monitor.get("reasons"),performance_monitor.get("rolling"))
