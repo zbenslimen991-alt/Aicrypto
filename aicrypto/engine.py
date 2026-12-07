@@ -521,18 +521,22 @@ def _combine_training_samples(real_samples, shadow_samples):
     return combined,duplicates
 
 
-def _build_recovery_status(monitor, shadow_signals, shadow_pending, shadow_samples, training_status):
+def _build_recovery_status(monitor, shadow_signals, shadow_pending, shadow_samples, training_status, champion_available=True):
     """Expose the independent shadow/retraining loop without granting it live authority.
 
     Shadow outcomes are learning evidence only; Champion remains the sole live-entry
     authority and promotion still passes through the normal chronological tournament.
     """
-    paused=bool((monitor or {}).get("pause_new_entries"))
+    degraded=bool((monitor or {}).get("pause_new_entries"))
+    champion_available=bool(champion_available)
+    paused=bool(degraded or not champion_available)
     open_count=sum(1 for row in shadow_signals or [] if row.get("status")=="OPEN")
     pending_count=sum(1 for row in shadow_pending or [] if row.get("status","PENDING_ENTRY")=="PENDING_ENTRY")
     return {
         "mode":"shadow_validation" if paused else "normal_monitoring",
         "live_entries_paused":paused,
+        "champion_available":champion_available,
+        "recovery_reason":"performance_degradation" if degraded else ("champion_unavailable" if not champion_available else "healthy"),
         "live_entry_authority":"champion_only",
         "shadow_open_signals":open_count,
         "shadow_pending_entries":pending_count,
@@ -1332,7 +1336,8 @@ def run_cycle(state):
         open_symbols.add(symbol)
     state["recovery_engine"]=_build_recovery_status(
         performance_monitor,state["shadow_signals"],state["shadow_pending_entries"],
-        state["shadow_closed_samples"],state.get("model_training_status",{})
+        state["shadow_closed_samples"],state.get("model_training_status",{}),
+        champion_available=champion_active
     )
     state["recovery_engine"].update({
         "last_shadow_outcomes_closed":len(shadow_closed),
