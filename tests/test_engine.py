@@ -659,6 +659,16 @@ class AdaptiveRecoveryTests(unittest.TestCase):
         )
         self.assertEqual(report["mode"],"normal_monitoring")
         self.assertFalse(report["live_entries_paused"])
+
+    def test_unavailable_champion_keeps_shadow_recovery_active(self):
+        report=_build_recovery_status(
+            {"pause_new_entries":False},[],[{"status":"PENDING_ENTRY"}],[],
+            {"status":"training_due","training_due":True},champion_available=False
+        )
+        self.assertEqual(report["mode"],"shadow_validation")
+        self.assertTrue(report["live_entries_paused"])
+        self.assertFalse(report["champion_available"])
+        self.assertEqual(report["recovery_reason"],"champion_unavailable")
         self.assertEqual(report["resume_rule"],"only_after_a_new_validated_champion_is_activated")
 
 
