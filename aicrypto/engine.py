@@ -518,7 +518,11 @@ def _combine_training_samples(real_samples, shadow_samples):
 
 
 def _build_recovery_status(monitor, shadow_signals, shadow_pending, shadow_samples, training_status):
-    """Expose the independent shadow/retraining loop without granting it live authority."""
+    """Expose the independent shadow/retraining loop without granting it live authority.
+
+    Shadow outcomes are learning evidence only; Champion remains the sole live-entry
+    authority and promotion still passes through the normal chronological tournament.
+    """
     paused=bool((monitor or {}).get("pause_new_entries"))
     open_count=sum(1 for row in shadow_signals or [] if row.get("status")=="OPEN")
     pending_count=sum(1 for row in shadow_pending or [] if row.get("status","PENDING_ENTRY")=="PENDING_ENTRY")
