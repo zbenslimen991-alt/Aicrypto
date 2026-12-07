@@ -210,6 +210,7 @@ def export_dashboard(db_path, output_path, state):
       # Keep the chart history complete while the detailed table stays compact.
       "closed_performance":[[_safe_float(x.get("net_return")),(int(x.get("closed_ts")) if isinstance(x.get("closed_ts"),(int,float)) else _timestamp_ms(x.get("closed_ts"))) ] for x in reversed(closed) if x.get("net_return") is not None],
       "champion_performance":champion_performance,
+      "champion_performance_monitor":state.get("champion_performance_monitor",{}),
       "news":news_rows[:20],
       "news_overview":news_overview,
       "economic_events":_recent_rows(state.get("economic_events",[])),

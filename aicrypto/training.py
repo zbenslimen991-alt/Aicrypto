@@ -89,6 +89,14 @@ def _forward_acceptance_decision(candidate, champion=None, has_champion=False):
     if auc is None or float(auc)<=0.52:
         reasons.append({"code":"forward_auc_below_minimum",
                         "message":f"AUC في Forward Test يجب أن يتجاوز 0.52؛ الحالي: {auc}."})
+    brier=candidate.get("brier")
+    ece=candidate.get("expected_calibration_error")
+    if brier is not None and float(brier)>0.30:
+        reasons.append({"code":"forward_brier_above_maximum",
+                        "message":f"Forward Brier must be <= 0.30; current: {float(brier):.4f}."})
+    if ece is not None and float(ece)>0.20:
+        reasons.append({"code":"forward_ece_above_maximum",
+                        "message":f"Forward ECE must be <= 0.20; current: {float(ece):.4f}."})
     comparison={"available":not has_champion,"passed":not has_champion,
                 "evaluation":"same_independent_forward_window",
                 "candidate":candidate,"champion":None}
@@ -204,7 +212,21 @@ def _best_threshold(y, p, returns):
         # the untouched Test partition with the strict 10-trade quality gates.
         if m["trades"] < max(5, int(len(y) * .05)):
             continue
-        score = (m["average_return"] or -1.0) + min(m["profit_factor"], 3.0) * .001
+        # Prefer thresholds whose expectancy remains positive after a
+        # conservative sampling-error haircut; this reduces noisy, tiny-cohort
+        # winners being selected on Tune.
+        selected = np.asarray(returns, dtype=float)[np.asarray(p, dtype=float) >= threshold]
+        mean_return = float(selected.mean()) if len(selected) else -1.0
+        standard_error = (float(selected.std(ddof=1)) / np.sqrt(len(selected))
+                          if len(selected) > 1 else 1.0)
+        lower_confidence_expectancy = mean_return - 0.50 * standard_error
+        score = (
+            lower_confidence_expectancy,
+            mean_return,
+            min(float(m["profit_factor"]), 3.0),
+            -float(m["brier"]),
+            -float(m["expected_calibration_error"]),
+        )
         if best is None or score > best[0]:
             best = (score, threshold, m)
     return best[1] if best else None
@@ -724,7 +746,9 @@ class ModelTournament:
                                 and test_metrics["average_return"] is not None
                                 and test_metrics["average_return"] > 0
                                 and test_metrics["profit_factor"] > 1.05
-                                and (test_metrics["auc"] or 0) > .52)
+                                and (test_metrics["auc"] or 0) > .52
+                                and test_metrics["brier"] <= 0.30
+                                and test_metrics["expected_calibration_error"] <= 0.20)
         incumbent=previous or {};previous_metrics=None
         if incumbent.get("selected_model") and incumbent.get("threshold") is not None:
             try:
@@ -753,6 +777,10 @@ class ModelTournament:
             rejection_reasons.append({"code":"profit_factor_below_minimum","message":"Profit Factor يجب أن يتجاوز 1.05؛ الحالي: "+str(round(test_metrics["profit_factor"],3))})
         if test_metrics["auc"] is None or test_metrics["auc"] <= .52:
             rejection_reasons.append({"code":"auc_below_minimum","message":"AUC يجب أن يتجاوز 0.52؛ الحالي: "+str(test_metrics["auc"])})
+        if test_metrics["brier"] > 0.30:
+            rejection_reasons.append({"code":"brier_above_maximum","message":"Brier يجب ألا يتجاوز 0.30؛ الحالي: "+str(round(test_metrics["brier"],4))})
+        if test_metrics["expected_calibration_error"] > 0.20:
+            rejection_reasons.append({"code":"ece_above_maximum","message":"ECE يجب ألا يتجاوز 0.20؛ الحالي: "+str(round(test_metrics["expected_calibration_error"],4))})
         if has_incumbent and not comparison_available:
             rejection_reasons.append({"code":"incumbent_not_evaluable","message":"تعذر تقييم Champion الحالي على نفس نافذة Test؛ لذلك لم يُسمح باستبداله."})
         elif has_incumbent and not champion_improved:

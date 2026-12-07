@@ -10,6 +10,7 @@ from .paper import create_signal,update_signal,refresh_open_signal_levels
 from .news import fetch_and_analyze,market_news_adjustment
 from .model import DeepSignalModel
 from .training import ModelTournament
+from .champion_monitor import build_champion_performance_monitor
 
 def _validate_champion_inference(artifact, model, input_size):
     """Validate every component needed by the selected live inference path."""
@@ -957,6 +958,33 @@ def run_cycle(state):
             report.get("reason"), report.get("reason_detail")
         )
 
+    champion_id=(state.get("model_artifact") or {}).get("model_id")
+    champion_test_baseline=(state.get("model_champion") or {}).get("test") or (state.get("model_training") or {}).get("test") or {}
+    performance_monitor=build_champion_performance_monitor(
+        state.get("signals",[]),champion_id,baseline=champion_test_baseline,
+        rolling_window=100,minimum_global_trades=40,minimum_segment_trades=15
+    )
+    state["champion_performance_monitor"]=performance_monitor
+    if performance_monitor.get("pause_new_entries"):
+        # Do not allow unfilled pending entries to become new trades after a
+        # degradation alert. Already-open signals remain under normal exit control.
+        cancelled=[]
+        for pending in state.get("pending_entries",[]):
+            item=dict(pending)
+            item.update({"status":"CANCELLED","cancel_reason":"champion_performance_degraded",
+                         "expired_ts":int(datetime.now(timezone.utc).timestamp()*1000)})
+            cancelled.append(item)
+        if cancelled:
+            state["pending_entry_history"]=(state.get("pending_entry_history",[])+cancelled)[-200:]
+            state["pending_entries"]=[]
+            log.warning("CHAMPION_PERFORMANCE_GUARD cancelled_pending_entries=%s",len(cancelled))
+    if performance_monitor.get("pause_new_entries"):
+        log.error("CHAMPION_PERFORMANCE_GUARD paused=true reasons=%s rolling=%s",
+                  performance_monitor.get("reasons"),performance_monitor.get("rolling"))
+    else:
+        log.info("CHAMPION_PERFORMANCE_GUARD paused=false status=%s rolling=%s",
+                 performance_monitor.get("status"),performance_monitor.get("rolling"))
+
     closed=[];quality_watchlist=[];pending_signal_candidates=[]
     # Learn from the complete canonical closed-signal history; no extra storage or truncation.
     entry_learning_report=build_entry_learning(state.get("closed_samples",[]))
@@ -1029,10 +1057,20 @@ def run_cycle(state):
                                       "model_threshold":model_threshold,
                                       "decision":quality.get("decision","unrated"),
                                       "decision_source":decision_source,
-                                      "entry_eligibility":entry_tier or ("CHAMPION_UNAVAILABLE" if not champion_ready else "BELOW_CHAMPION_THRESHOLD"),
+                                      "entry_eligibility":(
+                                          "CHAMPION_PERFORMANCE_GUARD_PAUSED"
+                                          if champion_ready and entry_tier is not None and performance_monitor.get("pause_new_entries")
+                                          else entry_tier or ("CHAMPION_UNAVAILABLE" if not champion_ready else "BELOW_CHAMPION_THRESHOLD")
+                                      ),
                                       "decision_explanation":{
                                           "accepted":entry_tier is not None,
-                                          "reason":"champion_probability_meets_threshold" if champion_ready and entry_tier is not None else "champion_unavailable_no_entry" if not champion_ready else "below_champion_threshold",
+                                          "reason":(
+                                              "champion_performance_degraded"
+                                              if champion_ready and entry_tier is not None and performance_monitor.get("pause_new_entries")
+                                              else "champion_probability_meets_threshold" if champion_ready and entry_tier is not None
+                                              else "champion_unavailable_no_entry" if not champion_ready
+                                              else "below_champion_threshold"
+                                          ),
                                           "probability":model_probability if champion_ready else None,
                                           "threshold":model_threshold,"source":decision_source,
                                           "champion_status":state.get("champion_status",{})
@@ -1042,7 +1080,7 @@ def run_cycle(state):
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
-            if champion_ready and entry_tier is not None:
+            if champion_ready and entry_tier is not None and not performance_monitor.get("pause_new_entries"):
                 entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
                 candidate_strategies=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")})
                 trade_plan=_build_model_trade_plan(
