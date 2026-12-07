@@ -4,7 +4,8 @@ import numpy as np
 from datetime import datetime,timezone
 from config import SETTINGS
 from .okx import OKXClient,summarize_api_errors
-from .features import build_registry,vectorize,mutate_candidates,ensure_pattern_features
+from .features import (build_registry,vectorize,mutate_candidates,ensure_pattern_features,
+                       MARKET_CONTEXT_FEATURE_NAMES,market_context_vector)
 from .patterns import detect_patterns,detect_entry_patterns
 from .paper import create_signal,update_signal,refresh_open_signal_levels
 from .news import fetch_and_analyze,market_news_adjustment
@@ -718,7 +719,8 @@ def run_cycle(state):
     evolved_indices=[i for i,spec in enumerate(registry) if spec.get("origin") in evolved_origins]
     feature_names=([registry[i].get("id",f"feature_{i}") for i in core_indices]
         +[f"news_context_{i}" for i in range(len(news_features))]
-        +[registry[i].get("id",f"feature_{i}") for i in evolved_indices])
+        +[registry[i].get("id",f"feature_{i}") for i in evolved_indices]
+        +list(MARKET_CONTEXT_FEATURE_NAMES))
     feature_schema_hash=hashlib.sha256("|".join(feature_names).encode("utf-8")).hexdigest()[:20]
     # Keep one compact manifest per feature schema so older closed samples can
     # be remapped by feature ID instead of being silently discarded forever.
@@ -888,7 +890,7 @@ def run_cycle(state):
         state["model_training"] = {
             **report, "trained_at": training_stamp,
             "genetic_architecture":dict(architecture_candidate),
-            "feature_count": len(registry) + len(news_features),
+            "feature_count": len(feature_names),
             "feature_schema_hash": feature_schema_hash,
             "closed_samples_seen": closed_samples_seen,
             "first_champion_attempted": bool(
@@ -902,7 +904,7 @@ def run_cycle(state):
             artifact={**artifact,"accepted_at":training_stamp,"model_version":report.get("selected_model"),
                       "model_id":hashlib.sha256(identity_seed.encode("utf-8")).hexdigest()[:16]}
             candidate_model,candidate_checkpoint_loaded,candidate_checkpoint_source,candidate_checkpoint_error=_restore_model_checkpoint(
-                len(registry)+len(news_features),
+                len(feature_names),
                 [("candidate_nn_state",artifact.get("nn_state"))],
                 cfg.learning_rate
             )
@@ -1000,7 +1002,7 @@ def run_cycle(state):
             base_vector=vectorize(candles,registry)
             # Preserve the historical core+news prefix; all evolved features are appended after it.
             ordered_vector=np.concatenate((base_vector[core_indices],np.asarray(news_features,dtype=np.float32),
-                                           base_vector[evolved_indices]))
+                                           base_vector[evolved_indices],market_context_vector(tf)))
             vector=np.asarray(ordered_vector,dtype=np.float32)
             decision_diagnostics=predict_decision_heads(vector,state.get("decision_policy",{}))
             artifact=state.get("model_artifact", {})
@@ -1199,7 +1201,7 @@ def run_cycle(state):
     # Existing signals were advanced before Champion selection and market scoring.
     # Keep the complete closed-signal history; SQLite is the durable canonical store.
     # Separate supervised heads: expected strategy return + future price excursions.
-    policy_input_size=len(registry)+len(news_features)
+    policy_input_size=len(feature_names)
     current_policy=state.get("decision_policy") or {}
     if (closed or not current_policy or current_policy.get("input_size") != policy_input_size
             or current_policy.get("feature_schema_hash") != feature_schema_hash):

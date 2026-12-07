@@ -3,9 +3,18 @@ import numpy as np
 
 from aicrypto.training import (ModelTournament, _platt_calibrate, _split_calibration_selection,
                                _split_forward_test, _threshold_diagnostics, _forward_acceptance_decision)
+from aicrypto.features import MARKET_CONTEXT_TIMEFRAMES, market_context_vector
 
 
 class TournamentTests(unittest.TestCase):
+    def test_market_context_vector_encodes_one_shared_timeframe(self):
+        for index,timeframe in enumerate(MARKET_CONTEXT_TIMEFRAMES):
+            vector=market_context_vector(timeframe)
+            self.assertEqual(vector.shape,(5,))
+            self.assertEqual(float(vector.sum()),1.0)
+            self.assertEqual(float(vector[index]),1.0)
+        self.assertEqual(float(market_context_vector("unsupported").sum()),0.0)
+
     def test_threshold_diagnostics_report_every_threshold_and_rejection_reason(self):
         labels = np.asarray([0, 1] * 20)
         probabilities = np.linspace(.10, .39, 40)
@@ -30,7 +39,9 @@ class TournamentTests(unittest.TestCase):
             label = int(x[0] + .25*x[1] > 0)
             ret = .012 if label else -.009
             rows.append({"x": x.tolist(), "label": label, "net_return": ret,
-                         "signal_id": str(i), "entry_ts": (i+1)*3_600_000, "closed_ts": (i+1)*3_600_000+100})
+                         "signal_id": str(i), "entry_ts": (i+1)*3_600_000, "closed_ts": (i+1)*3_600_000+100,
+                         "symbol":f"ASSET-{i%6}",
+                         "timeframe":MARKET_CONTEXT_TIMEFRAMES[i%len(MARKET_CONTEXT_TIMEFRAMES)]})
         report, artifact = ModelTournament(8, layers=2, width=4).run(rows)
         self.assertEqual(report["validation"], "purged_chronological_60_20_20")
         self.assertEqual(report["train_samples"], 176)
@@ -47,6 +58,11 @@ class TournamentTests(unittest.TestCase):
         self.assertTrue(report["forward_test"].get("used_for_acceptance", False))
         self.assertTrue(report["forward_test_split"]["used_for_acceptance"])
         self.assertIn("invalid_samples_by_reason", report["data_quality"])
+        coverage=report["data_quality"]["market_generalization"]
+        self.assertEqual(coverage["mode"],"one_global_champion_for_all_spot_assets")
+        self.assertEqual(coverage["distinct_symbols"],6)
+        self.assertEqual(coverage["distinct_timeframes"],5)
+        self.assertEqual(coverage["symbol_timeframe_groups"],30)
         self.assertIsInstance(report["accepted"], bool)
         if not report["accepted"]:
             self.assertEqual(artifact, {})

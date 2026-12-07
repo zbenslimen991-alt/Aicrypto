@@ -399,6 +399,16 @@ class ModelTournament:
                     old_vector[old_index[str(name)]] if str(name) in old_index else 0.0
                     for name in self.feature_names
                 ], dtype=np.float32)
+                # Reconstruct timeframe context for legacy samples from persisted metadata.
+                known_timeframes=("5m","15m","1H","4H","1D")
+                sample_timeframe=str(original.get("timeframe") or "")
+                for feature_index,feature_name in enumerate(self.feature_names):
+                    prefix="market_context_timeframe_"
+                    if feature_name.startswith(prefix):
+                        migrated_vector[feature_index]=float(
+                            sample_timeframe==feature_name[len(prefix):]
+                            and sample_timeframe in known_timeframes
+                        )
                 migrated = dict(original)
                 migrated["x"] = migrated_vector.tolist()
                 migrated["feature_schema_hash"] = expected_schema_hash
@@ -426,6 +436,7 @@ class ModelTournament:
         seen_ids = set()
         duplicate_ids = 0
         clean = []
+        clean_market_rows = []
         invalid_reasons = {"feature_length": 0, "non_finite_features": 0,
                            "invalid_label": 0, "invalid_return": 0,
                            "invalid_time_interval": 0, "malformed_row": 0}
@@ -458,6 +469,7 @@ class ModelTournament:
                     invalid_reasons["invalid_time_interval"] += 1
                     continue
                 clean.append((x, y, ret, entry_ts, closed_ts))
+                clean_market_rows.append(row)
             except (KeyError, TypeError, ValueError, OverflowError):
                 invalid_reasons["malformed_row"] += 1
                 continue
@@ -466,11 +478,47 @@ class ModelTournament:
         schema_hashes = sorted({str(row.get("feature_schema_hash")) for row in all_source_rows
                                 if isinstance(row, dict) and row.get("feature_schema_hash")})
         dataset_fingerprint = hashlib.sha256(("|".join(sample_ids) + ":" + "|".join(schema_hashes)).encode("utf-8")).hexdigest()[:20]
+        symbol_counts={}
+        timeframe_counts={}
+        symbol_timeframe_counts={}
+        for market_row in clean_market_rows:
+            symbol=str(market_row.get("symbol") or "")
+            timeframe=str(market_row.get("timeframe") or "")
+            if symbol:
+                symbol_counts[symbol]=symbol_counts.get(symbol,0)+1
+            if timeframe:
+                timeframe_counts[timeframe]=timeframe_counts.get(timeframe,0)+1
+            if symbol and timeframe:
+                key=symbol+"|"+timeframe
+                symbol_timeframe_counts[key]=symbol_timeframe_counts.get(key,0)+1
+        market_generalization={
+            "mode":"one_global_champion_for_all_spot_assets",
+            "symbol_identity_features":False,
+            "timeframe_context_features":[name for name in self.feature_names
+                if name.startswith("market_context_timeframe_")],
+            "distinct_symbols":len(symbol_counts),
+            "distinct_timeframes":len(timeframe_counts),
+            "symbol_timeframe_groups":len(symbol_timeframe_counts),
+            "samples_by_timeframe":dict(sorted(timeframe_counts.items())),
+            "top_symbols_by_samples":sorted(
+                [{"symbol":key,"samples":value} for key,value in symbol_counts.items()],
+                key=lambda item:(-item["samples"],item["symbol"])
+            )[:20],
+            "minimum_samples_per_symbol":min(symbol_counts.values()) if symbol_counts else 0,
+            "maximum_symbol_sample_share":(
+                max(symbol_counts.values())/max(1,sum(symbol_counts.values()))
+                if symbol_counts else 0.0
+            ),
+            "historical_rows_with_market_metadata":sum(
+                1 for row in clean_market_rows if row.get("symbol") and row.get("timeframe")
+            )
+        }
         data_quality = {"input_samples": len(all_source_rows),
                         "schema_compatible_samples": len(source_rows),
                         "schema_incompatible_samples": incompatible_schema_samples,
                         "schema_migrated_samples": schema_migrated_samples,
                         "valid_samples": n,
+                        "market_generalization":market_generalization,
                         "duplicate_signal_ids": duplicate_ids,
                         "invalid_samples_by_reason": invalid_reasons,
                         "chronological_order": "entry_ts_ascending" if has_entry_timestamps else "unavailable",

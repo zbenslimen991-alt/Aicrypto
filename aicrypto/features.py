@@ -10,6 +10,16 @@ BASES=("return","log_return","range_pct","body_pct","upper_wick","lower_wick","c
 WINDOWS=(3,5,8,10,14,20,30,50,75,100)
 TRANSFORMS=("raw","abs","signed_log","tanh")
 
+# Shared cross-market model context; no symbol IDs, so the model learns transferable
+# price/volume behaviour rather than memorising individual coins.
+MARKET_CONTEXT_TIMEFRAMES=("5m","15m","1H","4H","1D")
+MARKET_CONTEXT_FEATURE_NAMES=tuple(f"market_context_timeframe_{tf}" for tf in MARKET_CONTEXT_TIMEFRAMES)
+
+def market_context_vector(timeframe):
+    """Encode timeframe for one global model across all spot assets."""
+    current=str(timeframe or "")
+    return np.asarray([float(current==tf) for tf in MARKET_CONTEXT_TIMEFRAMES],dtype=np.float32)
+
 def build_registry(target=3000):
     specs=[]
     for base,window,transform in product(BASES,WINDOWS,TRANSFORMS):
