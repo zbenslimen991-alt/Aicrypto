@@ -73,8 +73,10 @@ def _migrate_samples_to_schema(samples, feature_schemas, feature_names, expected
             old_names=list(old_names) if isinstance(old_names,(list,tuple)) else []
             if not old_names or len(old_names)!=len(old_x): raise ValueError("missing_schema_manifest")
             old_index={str(name):i for i,name in enumerate(old_names)}
-            overlap=sum(1 for name in feature_names if str(name) in old_index)
-            if overlap/max(1,len(feature_names))<0.80: raise ValueError("insufficient_schema_overlap")
+            overlap=sum(1 for name in old_names if str(name) in set(map(str, feature_names)))
+            # Append-only schemas legitimately add new features. Measure coverage
+            # against the historical schema, then zero-fill only genuinely new IDs.
+            if overlap/max(1,len(old_names))<0.80: raise ValueError("insufficient_historical_schema_overlap")
             row=dict(original)
             row["x"]=[float(old_x[old_index[str(name)]]) if str(name) in old_index else 0.0
                        for name in feature_names]
@@ -1373,7 +1375,12 @@ def run_cycle(state):
     # Deep Pattern Discovery: discover feature interactions on closed outcomes only.
     # The newest chronological holdout is never used to choose features or thresholds.
     prior_patterns=state.get("pattern_discovery") or {}
-    if closed or not prior_patterns or prior_patterns.get("feature_schema_hash") != feature_schema_hash:
+    current_learning_count=len(state.get("closed_samples",[]))
+    prior_pattern_count=int(prior_patterns.get("source_samples",prior_patterns.get("samples",0)) or 0)
+    if (closed or not prior_patterns
+            or prior_patterns.get("feature_schema_hash") != feature_schema_hash
+            or prior_pattern_count != current_learning_count
+            or str(prior_patterns.get("status","")).startswith("insufficient")):
         # Interaction discovery requires identical feature semantics, not merely equal vector width.
         pattern_samples,_pattern_incompatible=_migrate_samples_to_schema(
             state.get("closed_samples",[]),feature_schemas,feature_names,feature_schema_hash)
@@ -1390,6 +1397,9 @@ def run_cycle(state):
             min_train=20, min_validation=8, min_test=12, max_patterns=12
         )
         state["pattern_discovery"]["feature_schema_hash"]=feature_schema_hash
+        state["pattern_discovery"]["source_samples"]=current_learning_count
+        state["pattern_discovery"]["schema_migration_incompatible_samples"]=_pattern_incompatible
+        state["pattern_discovery"]["schema_migration_compatible_samples"]=len(pattern_samples)
         state["pattern_discovery"]["updated_at"]=datetime.now(timezone.utc).isoformat()
         pattern_archive={item.get("id"):item for item in state.get("pattern_feature_archive",[]) if item.get("id")}
         for pattern in (state["pattern_discovery"].get("validated_patterns") or []):
@@ -1516,7 +1526,10 @@ def run_cycle(state):
     state["ai_intelligence"]["portfolio_risk"]=portfolio_risk_monitor(state.get("signals",[]),state["ai_intelligence"]["market_correlations"])
     state["ai_intelligence"]["market_regime"]=current_regime
     state["ai_intelligence"]["strategy_lab"]=strategy_lab_report
-    state["ai_intelligence"]["adaptive_learning"]=build_adaptive_learning(state.get("closed_samples",[]))
+    adaptive_report=build_adaptive_learning(state.get("closed_samples",[]))
+    adaptive_report["source"]="canonical_sqlite_closed_samples_with_legacy_json_fallback"
+    adaptive_report["source_sample_count"]=len(state.get("closed_samples",[]))
+    state["ai_intelligence"]["adaptive_learning"]=adaptive_report
     state["ai_intelligence"]["entry_learning"]=entry_learning_report
     state["entry_learning"]=entry_learning_report
     state["ai_intelligence"]["outcome_learning"]=outcome_learning_insights(
