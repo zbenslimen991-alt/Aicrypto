@@ -39,8 +39,18 @@ def build_adaptive_learning(samples, min_recent=20, min_baseline=30,
             if sid:
                 seen.add(sid)
             valid_unique_samples += 1
-            tags = set(str(x) for x in (row.get("strategy_tags") or []) if x)
+            raw_tags = row.get("strategy_tags") or []
+            if isinstance(raw_tags, str):
+                raw_tags = [raw_tags]
+            tags = set(str(x).strip() for x in raw_tags if x and str(x).strip())
+            # Older closed signals may predate strategy_tags. Recover the cohort
+            # from the persisted selected strategy before using an explicit
+            # unclassified bucket; never silently drop a valid closed outcome.
+            fallback = row.get("strategy_selected") or row.get("strategy")
+            if not tags and fallback:
+                tags = {str(fallback).strip()}
             if not tags:
+                tags = {"UNCLASSIFIED"}
                 samples_without_strategy += 1
             for strategy in tags:
                 key = (strategy, str(row.get("timeframe") or "unknown"),
