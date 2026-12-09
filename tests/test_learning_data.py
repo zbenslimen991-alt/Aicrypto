@@ -2,7 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aicrypto.database import _initialize_one, database_health, db_session, get_learning_samples
+from aicrypto.database import (_initialize_one, database_health, db_session, get_learning_samples,
+                               get_closed_signal_history, backfill_learning_samples)
 from aicrypto.training import _pf
 
 
@@ -48,6 +49,48 @@ class LearningDataTests(unittest.TestCase):
             self.assertAlmostEqual(samples[1]["max_adverse_pct"], 0.03)
             self.assertAlmostEqual(samples[1]["best_entry_pullback_pct"], 0.02)
             self.assertEqual(samples[1]["entry_timing_label_version"], 1)
+
+    def test_backfills_missing_learning_rows_from_closed_signal_payloads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "aicrypto.sqlite"
+            _initialize_one(base)
+            with db_session(base) as con:
+                con.execute(
+                    "INSERT INTO signals(signal_id,symbol,timeframe,status,created_ts,closed_ts,"
+                    "entry,take_profit,stop_loss,initial_stop_loss,exit_price,exit_reason,score,"
+                    "net_return,label,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    ("legacy", "BTC-USDT", "1H", "CLOSED", 100, 200, 100, 105, 95, 95,
+                     104, "TAKE_PROFIT", 0.8, 0.04, 1,
+                     '{"features":[0.1,0.2],"strategy_selected":"PULLBACK","market_regime":"range"}')
+                )
+            report = backfill_learning_samples(base)
+            self.assertEqual(report["restored"], 1)
+            samples = get_learning_samples(base)
+            self.assertEqual(len(samples), 1)
+            self.assertEqual(samples[0]["strategy_tags"], [])
+            history = get_closed_signal_history(base)
+            self.assertEqual(len(history), 1)
+            self.assertEqual(history[0]["strategy_selected"], "PULLBACK")
+            self.assertEqual(backfill_learning_samples(base)["restored"], 0)
+
+    def test_closed_history_includes_rows_without_feature_vectors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "aicrypto.sqlite"
+            _initialize_one(base)
+            with db_session(base) as con:
+                con.execute(
+                    "INSERT INTO signals(signal_id,symbol,timeframe,status,created_ts,closed_ts,"
+                    "entry,take_profit,stop_loss,initial_stop_loss,exit_price,exit_reason,score,"
+                    "net_return,label,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    ("legacy-no-x", "ETH-USDT", "15m", "CLOSED", 100, 200, 100, 105, 95, 95,
+                     99, "STOP_LOSS", 0.5, -0.01, 0,
+                     '{"strategy_selected":"BREAKOUT","strategy_tags":["BREAKOUT"]}')
+                )
+            self.assertEqual(get_learning_samples(base), [])
+            history = get_closed_signal_history(base)
+            self.assertEqual(len(history), 1)
+            self.assertEqual(history[0]["net_return"], -0.01)
+            self.assertEqual(history[0]["strategy_tags"], ["BREAKOUT"])
 
     def test_database_health_checks_all_shards(self):
         with tempfile.TemporaryDirectory() as tmp:
