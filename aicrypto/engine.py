@@ -1440,7 +1440,9 @@ def run_cycle(state):
         or str(prior_patterns.get("status","")).startswith("insufficient"))
     if discovery_due:
         # Interaction discovery requires identical feature semantics, not merely equal vector width.
-        pattern_samples=compatible_closed_samples
+        # Use isolated rows: discovery removes the inserted news feature block,
+        # while mutation validation still needs the full current feature vector.
+        pattern_samples=[dict(sample) for sample in compatible_closed_samples]
         profiler.mark("sample_schema_migration")
         # Pattern gates refer to registry IDs, so remove the inserted news block and
         # keep the exact registry order for this discovery-only view.
@@ -1456,7 +1458,7 @@ def run_cycle(state):
         )
         state["pattern_discovery"]["feature_schema_hash"]=feature_schema_hash
         state["pattern_discovery"]["source_samples"]=current_learning_count
-        state["pattern_discovery"]["schema_migration_incompatible_samples"]=_pattern_incompatible
+        state["pattern_discovery"]["schema_migration_incompatible_samples"]=schema_migration_failures
         state["pattern_discovery"]["schema_migration_compatible_samples"]=len(pattern_samples)
         state["pattern_discovery"]["updated_at"]=datetime.now(timezone.utc).isoformat()
         pattern_archive={item.get("id"):item for item in state.get("pattern_feature_archive",[]) if item.get("id")}
