@@ -298,6 +298,95 @@ def get_signal_counts(path):
     return get_dashboard_snapshot(path)["counts"]
 
 
+
+def backfill_learning_samples(path):
+    """Idempotently restore missing feature-bearing samples from durable CLOSED rows."""
+    restored = 0
+    skipped = {"missing_features": 0, "invalid_outcome": 0}
+    for shard in _shard_paths(path):
+        if not shard.exists():
+            continue
+        con = _connect(shard)
+        try:
+            rows = con.execute(
+                "SELECT s.signal_id,s.payload_json,s.label,s.net_return,s.closed_ts "
+                "FROM signals s LEFT JOIN learning_samples ls ON ls.signal_id=s.signal_id "
+                "WHERE s.status='CLOSED' AND ls.signal_id IS NULL"
+            ).fetchall()
+            for row in rows:
+                try:
+                    payload = json.loads(row["payload_json"] or "{}")
+                    features = payload.get("features")
+                    if not isinstance(features, list) or not features:
+                        skipped["missing_features"] += 1
+                        continue
+                    values = [float(value) for value in features]
+                    if not all(math.isfinite(value) for value in values):
+                        skipped["missing_features"] += 1
+                        continue
+                    net_return = float(row["net_return"] if row["net_return"] is not None
+                                       else payload.get("net_return"))
+                    closed_ts = int(row["closed_ts"] or payload.get("closed_ts") or 0)
+                    raw_label = row["label"] if row["label"] is not None else payload.get("label")
+                    label = int(raw_label) if raw_label is not None else int(net_return > 0)
+                    if label not in (0, 1) or not math.isfinite(net_return) or closed_ts <= 0:
+                        skipped["invalid_outcome"] += 1
+                        continue
+                    con.execute(
+                        "INSERT OR IGNORE INTO learning_samples(signal_id,features_json,label,net_return,closed_ts) "
+                        "VALUES(?,?,?,?,?)",
+                        (row["signal_id"], json.dumps(values, separators=(",", ":")),
+                         label, net_return, closed_ts)
+                    )
+                    restored += int(con.execute("SELECT changes()").fetchone()[0] > 0)
+                except (TypeError, ValueError, OverflowError, json.JSONDecodeError):
+                    skipped["invalid_outcome"] += 1
+            con.commit()
+        finally:
+            con.close()
+    return {"restored": restored, "skipped": skipped}
+
+
+def get_closed_signal_history(path):
+    """Read every CLOSED signal payload across shards, even when its feature vector is absent."""
+    rows = []
+    for shard in _shard_paths(path):
+        if not shard.exists():
+            continue
+        con = _connect(shard)
+        try:
+            found = con.execute(
+                "SELECT signal_id,symbol,timeframe,created_ts,closed_ts,net_return,label,exit_reason,payload_json "
+                "FROM signals WHERE status='CLOSED' ORDER BY closed_ts,signal_id"
+            ).fetchall()
+            for row in found:
+                try:
+                    payload = json.loads(row["payload_json"] or "{}")
+                    net_return = float(row["net_return"] if row["net_return"] is not None
+                                       else payload.get("net_return"))
+                    entry_ts = int(row["created_ts"] or 0)
+                    closed_ts = int(row["closed_ts"] or payload.get("closed_ts") or 0)
+                    if not math.isfinite(net_return) or entry_ts <= 0 or closed_ts < entry_ts:
+                        continue
+                    item = dict(payload)
+                    item.update({
+                        "signal_id": row["signal_id"], "symbol": payload.get("symbol") or row["symbol"],
+                        "timeframe": row["timeframe"], "entry_ts": entry_ts, "closed_ts": closed_ts,
+                        "net_return": net_return, "label": row["label"] if row["label"] is not None else payload.get("label"),
+                        "exit_reason": payload.get("exit_reason") or row["exit_reason"],
+                        "strategy_tags": payload.get("strategy_tags") or [],
+                        "strategy_selected": payload.get("strategy_selected") or payload.get("strategy"),
+                        "market_regime": payload.get("market_regime"),
+                        "entry_region": payload.get("entry_region"),
+                    })
+                    rows.append(item)
+                except (TypeError, ValueError, OverflowError, json.JSONDecodeError):
+                    continue
+        finally:
+            con.close()
+    unique = {str(row["signal_id"]): row for row in rows}
+    return sorted(unique.values(), key=lambda row: (row["closed_ts"], row["signal_id"]))
+
 def get_learning_samples(path, limit=None):
     """Read every unique closed-signal sample across every SQLite shard in close-time order.
 
