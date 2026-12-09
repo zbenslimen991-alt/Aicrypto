@@ -27,13 +27,14 @@ def _stats(values):
             "average_return": float(values.mean()), "profit_factor": float(_profit_factor(values))}
 
 
-def _simulate_fold(candles, start, end, pattern, fee, slippage, horizon, tp_pct, sl_pct):
+def _simulate_fold(candles, start, end, pattern, fee, slippage, horizon, tp_pct, sl_pct, pattern_hits=None):
     returns = []
     next_available = max(20, start)
     for index in range(max(20, start), max(20, end - 1)):
         if index < next_available or index + 1 >= end:
             continue
-        names = {row.get("name") for row in detect_entry_patterns(candles[:index + 1], 20)}
+        names = (pattern_hits[index] if pattern_hits is not None else
+                 {row.get("name") for row in detect_entry_patterns(candles[:index + 1], 20)})
         if pattern not in names:
             continue
         entry_index = index + 1
@@ -78,6 +79,23 @@ def backtest_pattern_strategies(market, tickers=None, fee_rate=0.001,
         key=lambda symbol: float((volumes.get(symbol) or {}).get("quote_volume_24h", 0.0)),
         reverse=True
     )[:max_symbols]
+    # Detect each closed-candle pattern once per symbol/timeframe. The previous
+    # implementation repeated this identical 20-bar scan for every one of the
+    # 12 strategy rules, multiplying CPU work without changing backtest results.
+    pattern_cache = {}
+    for symbol in symbols:
+        frames = market.get(symbol) or {}
+        for timeframe in timeframes:
+            candles = frames.get(timeframe) or []
+            n = len(candles)
+            if n < 100:
+                continue
+            hits = [set() for _ in range(n)]
+            for index in range(20, n):
+                hits[index] = {row.get("name") for row in
+                               detect_entry_patterns(candles[:index + 1], 20)}
+            pattern_cache[(symbol, timeframe)] = hits
+
     results = []
     for pattern in PATTERN_RULES:
         fold_returns = [[], [], []]
@@ -94,7 +112,8 @@ def backtest_pattern_strategies(market, tickers=None, fee_rate=0.001,
                 for fold_index, (start, end) in enumerate(folds):
                     fold_returns[fold_index].extend(
                         _simulate_fold(candles, start, end, pattern, fee_rate,
-                                       slippage_rate, horizon, .03, .015)
+                                       slippage_rate, horizon, .03, .015,
+                                       pattern_cache.get((symbol, timeframe)))
                     )
         fold_stats = [_stats(values) for values in fold_returns]
         all_returns = [value for values in fold_returns for value in values]
