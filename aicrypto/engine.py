@@ -1,5 +1,5 @@
 """One bounded market scan cycle."""
-import logging,math,hashlib
+import logging,math,hashlib,time
 import numpy as np
 from datetime import datetime,timezone
 from config import SETTINGS
@@ -61,31 +61,61 @@ log=logging.getLogger(__name__)
 
 
 def _migrate_samples_to_schema(samples, feature_schemas, feature_names, expected_hash):
-    """Map historical vectors by stable feature ID; new features are zero until observed."""
+    """Map historical vectors by stable feature ID with one projection per old schema."""
     migrated=[]; incompatible=0
     schemas=feature_schemas if isinstance(feature_schemas,dict) else {}
+    current_names=[str(name) for name in feature_names]
+    current_name_set=set(current_names)
+    projection_cache={}
     for original in samples or []:
         if not isinstance(original,dict): continue
         if original.get("feature_schema_hash")==expected_hash:
             migrated.append(original); continue
-        old_names=schemas.get(str(original.get("feature_schema_hash") or ""))
+        old_hash=str(original.get("feature_schema_hash") or "")
         try:
             old_x=np.asarray(original.get("x"),dtype=np.float32).reshape(-1)
-            old_names=list(old_names) if isinstance(old_names,(list,tuple)) else []
-            if not old_names or len(old_names)!=len(old_x): raise ValueError("missing_schema_manifest")
-            old_index={str(name):i for i,name in enumerate(old_names)}
-            overlap=sum(1 for name in old_names if str(name) in set(map(str, feature_names)))
-            # Append-only schemas legitimately add new features. Measure coverage
-            # against the historical schema, then zero-fill only genuinely new IDs.
-            if overlap/max(1,len(old_names))<0.80: raise ValueError("insufficient_historical_schema_overlap")
+            projection=projection_cache.get(old_hash)
+            if projection is None:
+                old_names=schemas.get(old_hash)
+                old_names=list(old_names) if isinstance(old_names,(list,tuple)) else []
+                if not old_names or len(old_names)==0: raise ValueError("missing_schema_manifest")
+                old_index={str(name):i for i,name in enumerate(old_names)}
+                overlap=sum(1 for name in old_index if name in current_name_set)
+                if overlap/max(1,len(old_names))<0.80:
+                    raise ValueError("insufficient_historical_schema_overlap")
+                indices=np.asarray([old_index.get(name,-1) for name in current_names],dtype=np.int64)
+                projection=(len(old_names),indices)
+                projection_cache[old_hash]=projection
+            old_size,indices=projection
+            if len(old_x)!=old_size: raise ValueError("schema_vector_length_mismatch")
+            mapped=np.zeros(len(current_names),dtype=np.float32)
+            valid=indices>=0
+            mapped[valid]=old_x[indices[valid]]
             row=dict(original)
-            row["x"]=[float(old_x[old_index[str(name)]]) if str(name) in old_index else 0.0
-                       for name in feature_names]
+            row["x"]=mapped.tolist()
             row["feature_schema_hash"]=expected_hash
             migrated.append(row)
         except (TypeError,ValueError,OverflowError):
             incompatible+=1
     return migrated,incompatible
+
+
+class _CycleProfiler:
+    """Low-overhead stage timing for the bounded scanner cycle."""
+    def __init__(self):
+        self.started=time.perf_counter()
+        self.last=self.started
+        self.rows=[]
+
+    def mark(self, stage):
+        now=time.perf_counter()
+        row={"stage":str(stage),"seconds":round(now-self.last,3),
+             "total_seconds":round(now-self.started,3)}
+        self.rows.append(row)
+        self.last=now
+        log.info("CYCLE_STAGE_TIMING stage=%s seconds=%.3f total_seconds=%.3f",
+                 row["stage"],row["seconds"],row["total_seconds"])
+        return row
 
 
 def _mutation_rejection_summary(candidates):
@@ -721,6 +751,7 @@ def _advance_signals_on_5m(signals, market, cfg, tickers=None, now_ms=None):
 
 def run_cycle(state):
     cfg=SETTINGS
+    profiler=_CycleProfiler()
     try:
         news_data=fetch_and_analyze()
         state["news"]=news_data["news"]
@@ -731,6 +762,7 @@ def run_cycle(state):
         log.exception("News ingestion failed: %s",exc)
         state.setdefault("news",[]);state.setdefault("economic_events",[]);state.setdefault("upcoming_economic_events",[])
         state.setdefault("news_stats",{})["last_error"]=str(exc)[:300]
+    profiler.mark("news_ingestion")
     news_adjustment,news_features=market_news_adjustment(state.get("news",[]),state.get("economic_events",[]))
     client=OKXClient(cfg.base_url,cfg.timeout,cfg.workers)
     symbols=client.instruments()
@@ -740,8 +772,10 @@ def run_cycle(state):
         log.warning("Spot ticker snapshot unavailable: %s",exc)
         tickers={}
     market,errors=client.snapshot(symbols,cfg.timeframes,cfg.candle_limit)
+    profiler.mark("okx_market_snapshot")
     current_regime=market_regime(market)
     strategy_lab_report=backtest_pattern_strategies(market,tickers,cfg.fee_rate,cfg.slippage_rate)
+    profiler.mark("strategy_lab_backtest")
     registry=state.get("features") or build_registry(cfg.feature_count)
     if len(registry)<cfg.feature_count:registry=build_registry(cfg.feature_count)
     registry=ensure_pattern_features(registry)
@@ -1387,18 +1421,27 @@ def run_cycle(state):
         )
         state["decision_policy"]["trained_at"]=datetime.now(timezone.utc).isoformat()
 
-    # Deep Pattern Discovery: discover feature interactions on closed outcomes only.
-    # The newest chronological holdout is never used to choose features or thresholds.
+    # Prepare the complete closed-signal history once and share it with discovery
+    # and genetic validation. Historical samples are never discarded.
+    all_mutation_samples=[row for row in state.get("closed_samples",[]) if isinstance(row,dict)]
+    compatible_closed_samples,schema_migration_failures=_migrate_samples_to_schema(
+        all_mutation_samples,feature_schemas,feature_names,feature_schema_hash)
+
+    # Deep Pattern Discovery uses every closed sample, but runs in batches instead
+    # of repeating an expensive full-history search after every single closure.
     prior_patterns=state.get("pattern_discovery") or {}
     current_learning_count=len(state.get("closed_samples",[]))
     prior_pattern_count=int(prior_patterns.get("source_samples",prior_patterns.get("samples",0)) or 0)
-    if (closed or not prior_patterns
-            or prior_patterns.get("feature_schema_hash") != feature_schema_hash
-            or prior_pattern_count != current_learning_count
-            or str(prior_patterns.get("status","")).startswith("insufficient")):
+    new_discovery_samples=current_learning_count-prior_pattern_count
+    discovery_due=(not prior_patterns
+        or prior_patterns.get("feature_schema_hash") != feature_schema_hash
+        or new_discovery_samples >= 25
+        or new_discovery_samples < 0
+        or str(prior_patterns.get("status","")).startswith("insufficient"))
+    if discovery_due:
         # Interaction discovery requires identical feature semantics, not merely equal vector width.
-        pattern_samples,_pattern_incompatible=_migrate_samples_to_schema(
-            state.get("closed_samples",[]),feature_schemas,feature_names,feature_schema_hash)
+        pattern_samples=compatible_closed_samples
+        profiler.mark("sample_schema_migration")
         # Pattern gates refer to registry IDs, so remove the inserted news block and
         # keep the exact registry order for this discovery-only view.
         registry_feature_names=[registry[i].get("id",f"feature_{i}") for i in range(len(registry))]
@@ -1456,6 +1499,7 @@ def run_cycle(state):
             "dataset_fingerprint":(training_record.get("data_quality") or {}).get("dataset_fingerprint")
         })
         state["ai_history"]=history[-200:]
+    profiler.mark("pattern_discovery")
     previous_generations=state.get("mutation_history",[])
     stagnation=0
     for generation_row in reversed(previous_generations):
@@ -1467,9 +1511,7 @@ def run_cycle(state):
         stagnation=stagnation)
     # Genetic candidates must be tested only against the exact feature schema
     # that produced the current registry. Historical incompatible rows remain stored.
-    all_mutation_samples=[row for row in state.get("closed_samples",[]) if isinstance(row,dict)]
-    compatible_mutation_samples,schema_migration_failures=_migrate_samples_to_schema(
-        all_mutation_samples,feature_schemas,feature_names,feature_schema_hash)
+    compatible_mutation_samples=compatible_closed_samples
     state["mutation_candidates"]=validate_mutations(
         registry,raw_candidates,compatible_mutation_samples,min_samples=150,
         expected_schema_hash=feature_schema_hash,feature_names=feature_names
@@ -1511,6 +1553,7 @@ def run_cycle(state):
         "rejection_reasons":_mutation_rejection_summary(state["mutation_candidates"])
     })
     state["mutation_history"]=state["mutation_history"][-200:]
+    profiler.mark("genetic_mutation_validation")
     validated_now=sum(1 for item in state["mutation_candidates"] if item.get("status")=="validated_candidate")
     state["genetic_evolution_status"]={
         "generation":state["stats"].get("cycles",0)+1,
@@ -1593,6 +1636,9 @@ def run_cycle(state):
         "status":"multi_head_supervised" if (state.get("decision_policy") or {}).get("heads") else "learning_from_closed_signals"
     }
     state["ai_intelligence"]["signal_quality_watchlist"]=sorted(quality_watchlist,key=lambda row:row["score"],reverse=True)[:100]
+    profiler.mark("cycle_learning_and_reporting")
+    state["performance_profile"]={"updated_at":datetime.now(timezone.utc).isoformat(),
+                                  "stages":profiler.rows,"total_seconds":round(time.perf_counter()-profiler.started,3)}
     state["stats"].update({"cycles":state["stats"].get("cycles",0)+1,"symbols_seen":len(symbols),
       "streams_seen":sum(len(v) for v in market.values()),"errors":len(errors),
       "api_error_categories":summarize_api_errors(errors),"api_error_examples":errors[:10],
