@@ -501,6 +501,9 @@ const champion=h.champion||{}, championTest=champion.test||{};
   }).join('');
   $('trainingReport').innerHTML+='<div class="item" style="margin-top:10px"><strong>اكتشاف الأنماط العميقة</strong>'+
     '<div class="metric-row"><span class="muted">الحالة</span><strong>'+safe(discovery.status||'insufficient_history')+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">الإشارات المغلقة في المصدر</span><strong>'+safe(discovery.source_samples??0)+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">العينات المتوافقة مع مخطط الخصائص</span><strong>'+safe(discovery.schema_migration_compatible_samples??discovery.samples??0)+'</strong></div>'+
+    '<div class="metric-row"><span class="muted">العينات غير المتوافقة</span><strong>'+safe(discovery.schema_migration_incompatible_samples??0)+'</strong></div>'+
     '<div class="metric-row"><span class="muted">الخصائص المفحوصة</span><strong>'+safe(discovery.features_examined??0)+'</strong></div>'+
     '<div class="metric-row"><span class="muted">التركيبات المختبرة</span><strong>'+safe(discovery.candidate_patterns??0)+'</strong></div>'+
     '<div class="metric-row"><span class="muted">الأنماط المجتازة للاختبار</span><strong>'+safe((discovery.validated_patterns||[]).length)+'</strong></div>'+
