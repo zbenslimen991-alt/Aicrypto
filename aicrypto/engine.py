@@ -1546,6 +1546,9 @@ def run_cycle(state):
     state["ai_intelligence"]["pattern_discovery"]={
         "status":(state.get("pattern_discovery") or {}).get("status","insufficient_history"),
         "samples":(state.get("pattern_discovery") or {}).get("samples",0),
+        "source_samples":(state.get("pattern_discovery") or {}).get("source_samples",0),
+        "schema_migration_compatible_samples":(state.get("pattern_discovery") or {}).get("schema_migration_compatible_samples",0),
+        "schema_migration_incompatible_samples":(state.get("pattern_discovery") or {}).get("schema_migration_incompatible_samples",0),
         "features_examined":(state.get("pattern_discovery") or {}).get("features_examined",0),
         "candidate_patterns":(state.get("pattern_discovery") or {}).get("candidate_patterns",0),
         "validated_patterns":(state.get("pattern_discovery") or {}).get("validated_patterns",[]),
