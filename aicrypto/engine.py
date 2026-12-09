@@ -1109,6 +1109,9 @@ def run_cycle(state):
     closed=[];quality_watchlist=[];pending_signal_candidates=[]
     # Learn from the complete canonical closed-signal history; no extra storage or truncation.
     adaptive_history=state.get("closed_history") or state.get("closed_samples",[])
+    # Build strategy cohorts before scanning candidates so this cycle's validated
+    # learning can refine Champion-approved candidate ranking immediately.
+    adaptive_report=build_adaptive_learning(adaptive_history)
     entry_learning_report=build_entry_learning(adaptive_history)
     # Enforce one active signal per asset, regardless of timeframe.
     open_symbols=_open_signal_symbols(state["signals"],state.get("pending_entries",[]))
@@ -1538,7 +1541,6 @@ def run_cycle(state):
     state["ai_intelligence"]["portfolio_risk"]=portfolio_risk_monitor(state.get("signals",[]),state["ai_intelligence"]["market_correlations"])
     state["ai_intelligence"]["market_regime"]=current_regime
     state["ai_intelligence"]["strategy_lab"]=strategy_lab_report
-    adaptive_report=build_adaptive_learning(adaptive_history)
     adaptive_report["source"]="canonical_sqlite_closed_samples_with_legacy_json_fallback"
     adaptive_report["source_sample_count"]=len(adaptive_history)
     state["ai_intelligence"]["adaptive_learning"]=adaptive_report
