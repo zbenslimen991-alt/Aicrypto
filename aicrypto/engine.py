@@ -51,7 +51,8 @@ def _restore_model_checkpoint(input_size, checkpoints, learning_rate=.0002):
 
 from .decision_policy import train_decision_policy,select_strategy,predict_levels,predict_decision_heads
 from .pattern_discovery import discover_feature_interactions
-from .adaptive_learning import build_adaptive_learning,build_entry_learning,entry_learning_adjustment
+from .adaptive_learning import (build_adaptive_learning,build_entry_learning,
+                                entry_learning_adjustment,strategy_learning_adjustment)
 from .strategy_lab import backtest_pattern_strategies
 from .intelligence import (validate_mutations,build_ai_intelligence,market_correlations,market_regime,
                             market_memory,signal_quality,portfolio_risk_monitor,outcome_learning_insights,model_drift)
@@ -1225,9 +1226,19 @@ def run_cycle(state):
                         adjusted_pullback=min(0.04,original_pullback*float(entry_adjustment["pullback_multiplier"]))
                         trade_plan["entry_zone_low"]=max(plan_entry*(1.0-adjusted_pullback),1e-12)
                         trade_plan["entry_preferred"]=trade_plan["entry_zone_low"]+(float(trade_plan["entry_zone_high"])-trade_plan["entry_zone_low"])*0.35
-                    candidate_score=(float(score)*float(entry_adjustment.get("score_multiplier",1.0))
-                                     if champion_ready else float(technical_score))
-                    candidate_ranking={**ranking_diagnostics,"entry_learning":entry_adjustment}
+                    strategy_adjustment=strategy_learning_adjustment(
+                        adaptive_report,candidate_strategies,tf,
+                        current_regime.get("regime","unknown")
+                    )
+                    # Strategy learning refines ranking only after Champion has
+                    # approved the candidate; it cannot alter probability or threshold.
+                    candidate_score=(float(score)
+                        *float(entry_adjustment.get("score_multiplier",1.0))
+                        *float(strategy_adjustment.get("score_multiplier",1.0))
+                        if champion_ready else float(technical_score))
+                    candidate_ranking={**ranking_diagnostics,
+                        "entry_learning":entry_adjustment,
+                        "strategy_learning":strategy_adjustment}
                     shadow_only=not champion_ready
                     candidate_model_id=artifact.get("model_id") if champion_ready else None
                     candidate_probability=float(model_probability) if champion_ready else float(technical_score)
