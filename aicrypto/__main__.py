@@ -2,7 +2,8 @@ import logging
 from pathlib import Path
 from config import SETTINGS
 from .state import load_state,save_state
-from .database import initialize,persist_signals,get_signal_counts,get_learning_samples,database_health
+from .database import (initialize,persist_signals,get_signal_counts,get_learning_samples,
+                       get_closed_signal_history,backfill_learning_samples,database_health)
 from .engine import run_cycle
 from .dashboard import export_dashboard
 from .db_maintenance import rebalance_database
@@ -19,9 +20,15 @@ def main():
     state=load_state(path,SETTINGS.initial_equity)
     # SQLite is the canonical, all-shard source for closed learning samples.
     # Keep the JSON copy only as a backwards-compatible fallback for older installations.
+    backfill_report=backfill_learning_samples(db_path)
+    if backfill_report.get("restored"):
+        logging.info("Recovered missing historical learning rows from CLOSED signals: %s",backfill_report)
     durable_samples=get_learning_samples(db_path)
     if durable_samples:
         state["closed_samples"]=durable_samples
+    # Strategy monitoring uses every durable CLOSED signal, including legacy rows
+    # whose feature vectors are unavailable for supervised model training.
+    state["closed_history"]=get_closed_signal_history(db_path)
     state=run_cycle(state)
     # Only CLOSED signals are inserted into learning_samples.
     persist_signals(db_path,state.get("signals",[]))
