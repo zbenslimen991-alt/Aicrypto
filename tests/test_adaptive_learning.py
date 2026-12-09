@@ -32,6 +32,31 @@ class AdaptiveLearningTests(unittest.TestCase):
         self.assertEqual(report["valid_unique_samples"],250)
         self.assertEqual(report["samples_in_cohorts"],250)
 
+    def test_legacy_samples_without_strategy_tags_are_not_dropped(self):
+        rows=[]
+        for i in range(40):
+            ts=1_700_000_000+i*1000
+            rows.append({"signal_id":str(i),"entry_ts":ts,"closed_ts":ts+100,
+                         "net_return":0.002 if i%2 else -0.001,
+                         "strategy_selected":"PULLBACK","timeframe":"1H",
+                         "market_regime":"range"})
+        report=build_adaptive_learning(rows,min_recent=10,min_baseline=10,
+                                       recent_window=10,baseline_window=20)
+        self.assertEqual(report["valid_unique_samples"],40)
+        self.assertEqual(report["samples_in_cohorts"],40)
+        self.assertEqual(report["cohorts"],1)
+        self.assertEqual(report["cohort_results"][0]["strategy"],"PULLBACK")
+
+    def test_unclassified_legacy_samples_remain_visible(self):
+        rows=[{"signal_id":str(i),"entry_ts":1700000000+i*1000,
+               "closed_ts":1700000100+i*1000,"net_return":0.001}
+              for i in range(5)]
+        report=build_adaptive_learning(rows)
+        self.assertEqual(report["valid_unique_samples"],5)
+        self.assertEqual(report["samples_in_cohorts"],5)
+        self.assertEqual(report["samples_without_strategy"],5)
+        self.assertEqual(report["cohort_results"][0]["strategy"],"UNCLASSIFIED")
+
     def test_handles_insufficient_history(self):
         report = build_adaptive_learning([])
         self.assertEqual(report["status"], "insufficient_history")
