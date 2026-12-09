@@ -1,5 +1,6 @@
 import unittest
-from aicrypto.adaptive_learning import build_adaptive_learning, build_entry_learning, entry_learning_adjustment
+from aicrypto.adaptive_learning import (build_adaptive_learning, build_entry_learning,
+    entry_learning_adjustment, strategy_learning_adjustment)
 
 
 class AdaptiveLearningTests(unittest.TestCase):
@@ -56,6 +57,35 @@ class AdaptiveLearningTests(unittest.TestCase):
         self.assertEqual(report["samples_in_cohorts"],5)
         self.assertEqual(report["samples_without_strategy"],5)
         self.assertEqual(report["cohort_results"][0]["strategy"],"UNCLASSIFIED")
+
+
+    def test_strategy_learning_adjustment_uses_validated_cohort_for_ranking(self):
+        report={"cohort_results":[{
+            "strategy":"BREAKOUT","timeframe":"1H","market_regime":"trend",
+            "status":"performance_improved","advisory_weight":1.15,
+            "recent":{"samples":30},"baseline":{"samples":90}}]}
+        result=strategy_learning_adjustment(report,["BREAKOUT"],"1H","trend")
+        self.assertTrue(result["applied"])
+        self.assertEqual(result["score_multiplier"],1.10)
+        self.assertEqual(result["matched_cohorts"][0]["strategy"],"BREAKOUT")
+
+    def test_strategy_learning_does_not_apply_with_insufficient_history(self):
+        report={"cohort_results":[{
+            "strategy":"BREAKOUT","timeframe":"1H","market_regime":"trend",
+            "status":"collecting_history","advisory_weight":1.0,
+            "recent":{"samples":5},"baseline":{"samples":0}}]}
+        result=strategy_learning_adjustment(report,["BREAKOUT"],"1H","trend")
+        self.assertFalse(result["applied"])
+        self.assertEqual(result["score_multiplier"],1.0)
+
+    def test_strategy_learning_matches_timeframe_and_regime(self):
+        report={"cohort_results":[{
+            "strategy":"BREAKOUT","timeframe":"4H","market_regime":"range",
+            "status":"performance_degraded","advisory_weight":0.85,
+            "recent":{"samples":30},"baseline":{"samples":90}}]}
+        result=strategy_learning_adjustment(report,["BREAKOUT"],"1H","trend")
+        self.assertFalse(result["applied"])
+        self.assertEqual(result["score_multiplier"],1.0)
 
     def test_handles_insufficient_history(self):
         report = build_adaptive_learning([])
