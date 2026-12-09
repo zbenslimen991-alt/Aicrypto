@@ -188,3 +188,37 @@ def entry_learning_adjustment(report, symbol, timeframe, entry_region="unknown")
         "matched_cohorts": degraded,
         "reason": "Repeated stop-losses and negative net return in this asset/timeframe/entry region"
     }
+
+
+def strategy_learning_adjustment(report, strategies, timeframe, market_regime="unknown"):
+    """Bounded ranking feedback from validated historical strategy cohorts.
+
+    This never changes Champion probability or its acceptance threshold; it only
+    adjusts the ordering of candidates that Champion has already approved.
+    """
+    names = sorted({str(x).strip() for x in (strategies or []) if x and str(x).strip()})
+    if not names:
+        return {"applied": False, "score_multiplier": 1.0, "matched_cohorts": [],
+                "reason": "no_detected_strategy"}
+    tf = str(timeframe or "unknown")
+    regime = str(market_regime or "unknown")
+    rows = (report or {}).get("cohort_results", [])
+    matched = [
+        row for row in rows
+        if row.get("strategy") in names
+        and str(row.get("timeframe") or "unknown") == tf
+        and str(row.get("market_regime") or "unknown") == regime
+        and row.get("status") in {"stable", "performance_improved", "performance_degraded"}
+        and int((row.get("recent") or {}).get("samples") or 0) >= 20
+        and int((row.get("baseline") or {}).get("samples") or 0) >= 30
+    ]
+    if not matched:
+        return {"applied": False, "score_multiplier": 1.0, "matched_cohorts": [],
+                "reason": "no_validated_strategy_cohort"}
+    weights = [float(np.clip(row.get("advisory_weight", 1.0), 0.85, 1.15))
+               for row in matched]
+    multiplier = float(np.clip(sum(weights) / len(weights), 0.90, 1.10))
+    return {"applied": True, "score_multiplier": multiplier,
+            "matched_cohorts": matched, "strategies": names,
+            "timeframe": tf, "market_regime": regime,
+            "reason": "validated_recent_vs_baseline_strategy_performance"}
