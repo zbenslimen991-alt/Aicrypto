@@ -238,6 +238,7 @@ def train_decision_policy(samples, expected_features=None, expected_schema_hash=
     """Fit expected-return strategy heads and excursion/entry-pullback regression."""
     source_samples=list(samples or [])
     rows=_valid_rows(source_samples, expected_features, expected_schema_hash)
+    walk_forward=_walk_forward_validation(rows)
     unique_ids=[row.get("signal_id") for row in source_samples if isinstance(row,dict) and row.get("signal_id") is not None]
     duplicate_samples=max(0,len(unique_ids)-len(set(unique_ids)))
     schema_excluded_samples=(sum(1 for row in source_samples if isinstance(row,dict)
@@ -355,7 +356,6 @@ def train_decision_policy(samples, expected_features=None, expected_schema_hash=
     if entry_timing:
         head_status["entry_timing"]={"status":"trained","samples":entry_timing["samples"],
                                      "horizon_minutes":60,"label_version":1}
-    walk_forward=_walk_forward_validation(rows)
     return {"version":4,"walk_forward_validation":walk_forward,
             "input_size":(len(rows[0][1]) if rows else expected_features),
             "input_samples":len(source_samples),"trained_samples":len(rows),
