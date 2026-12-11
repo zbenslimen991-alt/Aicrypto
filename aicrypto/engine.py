@@ -1309,7 +1309,12 @@ def run_cycle(state):
                                       "entry_eligibility":(
                                           "CHAMPION_PERFORMANCE_GUARD_PAUSED"
                                           if champion_ready and entry_tier is not None and performance_monitor.get("pause_new_entries")
-                                          else entry_tier or ("CHAMPION_UNAVAILABLE" if not champion_ready else "BELOW_CHAMPION_THRESHOLD")
+                                          else entry_tier
+                                          if entry_tier is not None
+                                          else head_gate.get("reason","mandatory_heads_rejected")
+                                          if champion_ready and not head_gate.get("accepted")
+                                          else "CHAMPION_UNAVAILABLE" if not champion_ready
+                                          else "BELOW_CHAMPION_THRESHOLD"
                                       ),
                                       "decision_explanation":{
                                           "accepted":entry_tier is not None,
