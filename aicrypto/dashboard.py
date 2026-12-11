@@ -36,7 +36,7 @@ def _recent_rows(rows, now=None):
 
 
 
-def _compact_public(value, array_limit=30, string_limit=500, depth=0, max_depth=8, key_hint=""):
+def _compact_public(value, array_limit=30, string_limit=500, depth=0, max_depth=12, key_hint=""):
     """Bound nested diagnostic payloads so the public dashboard stays lightweight."""
     if depth >= max_depth:
         return None
