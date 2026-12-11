@@ -348,10 +348,16 @@ def decision_policy_readiness(policy):
         elif not validated:
             missing.append(name+":not_walk_forward_validated")
     risk_limit=(metrics.get("downside_risk") or {}).get("risk_limit_pct")
-    if risk_limit is None or not np.isfinite(float(risk_limit)):
-        missing.append("downside_risk:limit_unavailable")
     threshold=(metrics.get("profitability") or {}).get("threshold")
-    if threshold is None or not np.isfinite(float(threshold)):
+    try:
+        if risk_limit is None or not np.isfinite(float(risk_limit)):
+            missing.append("downside_risk:limit_unavailable")
+    except (TypeError,ValueError,OverflowError):
+        missing.append("downside_risk:limit_unavailable")
+    try:
+        if threshold is None or not np.isfinite(float(threshold)):
+            missing.append("profitability:threshold_unavailable")
+    except (TypeError,ValueError,OverflowError):
         missing.append("profitability:threshold_unavailable")
     return {"ready":not missing,"required_heads":list(required),
             "validated_heads":[name for name in required
