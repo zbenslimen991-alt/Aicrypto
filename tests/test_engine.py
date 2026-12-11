@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches, _make_pending_entry, _advance_pending_entries, _mutation_rejection_summary, _combine_training_samples, _build_recovery_status
+from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches, _make_pending_entry, _advance_pending_entries, _mutation_rejection_summary, _combine_training_samples, _build_recovery_status, _migrate_samples_to_schema, _project_pattern_discovery_samples
 from aicrypto.paper import create_signal, update_signal, _net_return_at_price
 from aicrypto.model import DeepSignalModel
 
@@ -670,6 +670,45 @@ class AdaptiveRecoveryTests(unittest.TestCase):
         self.assertFalse(report["champion_available"])
         self.assertEqual(report["recovery_reason"],"champion_unavailable")
         self.assertEqual(report["resume_rule"],"only_after_a_new_validated_champion_is_activated")
+
+
+class LearningSchemaRegressionTests(unittest.TestCase):
+    def test_historical_samples_are_migrated_by_feature_id_without_deletion(self):
+        original={"signal_id":"old-1","feature_schema_hash":"old",
+                  "x":[1.0,2.0],"net_return":0.01}
+        migrated,failed=_migrate_samples_to_schema(
+            [original],{"old":["alpha","beta"]},
+            ["beta","gamma","alpha"],"current"
+        )
+        self.assertEqual(failed,0)
+        self.assertEqual(len(migrated),1)
+        self.assertEqual(migrated[0]["x"],[2.0,0.0,1.0])
+        self.assertEqual(migrated[0]["feature_schema_hash"],"current")
+        self.assertEqual(original["x"],[1.0,2.0])
+        self.assertEqual(original["feature_schema_hash"],"old")
+
+    def test_pattern_projection_removes_news_and_market_context_and_aligns_names(self):
+        registry=[{"id":"core_a"},{"id":"evolved_b"},{"id":"core_c"}]
+        # Canonical layout: core_a, core_c, two news fields, evolved_b, five context fields.
+        feature_names=["core_a","core_c","news_0","news_1","evolved_b",
+                       "ctx_0","ctx_1","ctx_2","ctx_3","ctx_4"]
+        sample={"signal_id":"s1","x":[10,20,30,40,50,60,61,62,63,64]}
+        projected,names,invalid=_project_pattern_discovery_samples(
+            [sample],[0,2],[1],2,feature_names,registry
+        )
+        self.assertEqual(invalid,0)
+        self.assertEqual(names,["core_a","core_c","evolved_b"])
+        self.assertEqual(projected[0]["x"],[10.0,20.0,50.0])
+        self.assertEqual(sample["x"],[10,20,30,40,50,60,61,62,63,64])
+
+    def test_pattern_projection_rejects_wrong_width_instead_of_silent_misalignment(self):
+        projected,names,invalid=_project_pattern_discovery_samples(
+            [{"x":[1,2,3]}],[0],[1],1,["core","news","evolved","ctx"],
+            [{"id":"core"},{"id":"evolved"}]
+        )
+        self.assertEqual(projected,[])
+        self.assertEqual(invalid,1)
+        self.assertEqual(names,["core","evolved"])
 
 
 if __name__ == "__main__":
