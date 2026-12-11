@@ -1383,9 +1383,11 @@ def run_cycle(state):
             state["counterfactual_signals"].append(signal)
         else:
             state["counterfactual_pending_entries"].append(pending)
-    # Bound only the active research queue; closed learning outcomes remain retained.
-    state["counterfactual_pending_entries"]=state["counterfactual_pending_entries"][-100:]
-    state["counterfactual_signals"]=state["counterfactual_signals"][-100:]
+    # Closed counterfactual signals have already been converted to durable learning
+    # samples above; retain only active positions here so a 48h hold is never truncated.
+    state["counterfactual_signals"]=[
+        row for row in state["counterfactual_signals"] if row.get("status")=="OPEN"
+    ]
     for candidate in selected_candidates:
         symbol=candidate["symbol"]
         if symbol in open_symbols:
