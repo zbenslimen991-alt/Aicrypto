@@ -1604,11 +1604,12 @@ def run_cycle(state):
     # Research-only AI improvements: never feeds the Champion live-entry gate.
     state["ai_intelligence"]["advanced_research"]=build_advanced_research(
         state.get("closed_samples",[]),
-        watchlist=state.get("ai_intelligence",{}).get("signal_quality_watchlist",[]),
+        watchlist=quality_watchlist,
         correlations=state.get("ai_intelligence",{}).get("market_correlations",{}),
         decision_policy=state.get("decision_policy",{}),
         drift=state.get("ai_intelligence",{}).get("model_drift",{}),
-        evolution=state.get("genetic_evolution_status",{})
+        evolution=state.get("genetic_evolution_status",{}),
+        execution_signals=state.get("signals",[])
     )
     state["adaptive_learning"]=state["ai_intelligence"]["adaptive_learning"]
     state["ai_intelligence"]["pattern_discovery"]={
