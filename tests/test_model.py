@@ -17,6 +17,19 @@ class DeepModelTests(unittest.TestCase):
         self.assertTrue(0.0 <= model.predict(samples[0]["x"]) <= 1.0)
         self.assertEqual(model.scaler_count, 3)
 
+    def test_weighted_training_keeps_all_closed_samples(self):
+        model = DeepSignalModel(input_size=3, layers=2, width=4)
+        samples = [
+            {"x": [1.0, 0.0, 0.0], "label": 0},
+            {"x": [0.0, 1.0, 0.0], "label": 0},
+            {"x": [0.0, 0.0, 1.0], "label": 1},
+        ]
+        result = model.train_closed_samples(samples, epochs=1,
+                                            sample_weights=[0.75, 0.75, 1.5])
+        self.assertEqual(result["trained"], 3)
+        self.assertEqual(result["samples"], 3)
+        self.assertEqual(model.scaler_count, 3)
+
     def test_scaler_history_is_merged_across_training_cycles(self):
         model = DeepSignalModel(input_size=2, layers=2, width=3)
         model.train_closed_samples([
