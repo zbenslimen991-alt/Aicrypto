@@ -44,6 +44,44 @@ def _pf(returns):
     return gains / losses
 
 
+def _training_sample_weights(labels, net_returns):
+    """Balanced, bounded importance weights; never discard losing or winning samples.
+
+    Square-root inverse-frequency weights reduce class dominance without
+    aggressively duplicating the minority class. A small capped return-magnitude
+    factor gives costly outcomes more learning attention while keeping weights
+    stable and normalized for both GBM and the neural network.
+    """
+    y = np.asarray(labels, dtype=int).reshape(-1)
+    returns = np.asarray(net_returns, dtype=float).reshape(-1)
+    if len(y) != len(returns) or not len(y):
+        raise ValueError("training_labels_and_returns_must_have_same_nonzero_length")
+    counts = np.bincount(y, minlength=2).astype(float)
+    total = float(len(y))
+    class_weights = np.ones(2, dtype=float)
+    present = counts > 0
+    class_weights[present] = np.sqrt(total / (2.0 * counts[present]))
+    class_weights = np.clip(class_weights, 0.50, 2.50)
+    # Both unusually large winners and losers matter; cap their extra influence.
+    outcome_weights = 1.0 + 2.0 * np.minimum(np.abs(returns), 0.10)
+    weights = np.clip(class_weights[y] * outcome_weights, 0.25, 4.0)
+    weights = weights / max(float(weights.mean()), 1e-8)
+    return weights.astype(np.float32), {
+        "method": "sqrt_inverse_class_frequency_x_capped_net_return_magnitude",
+        "samples": int(len(y)),
+        "positive_samples": int(counts[1]),
+        "negative_samples": int(counts[0]),
+        "positive_share": float(counts[1] / total),
+        "negative_share": float(counts[0] / total),
+        "class_weights": {"negative": float(class_weights[0]), "positive": float(class_weights[1])},
+        "return_weight_cap": 1.20,
+        "normalized_weight_min": float(weights.min()),
+        "normalized_weight_max": float(weights.max()),
+        "normalized_weight_mean": float(weights.mean()),
+        "all_samples_retained": True
+    }
+
+
 def _metrics(y, p, returns, threshold):
     p = np.asarray(p, dtype=float)
     y = np.asarray(y, dtype=int)
@@ -362,7 +400,10 @@ class ModelTournament:
                 "algorithm": "DeepSignalModel MLP",
                 "layers": self.layers, "width": self.width,
                 "learning_rate": self.learning_rate, "epochs": 2,
-                "training_data": "closed_signals_only"
+                "training_data": "all_valid_closed_signals",
+                "class_imbalance": "sqrt_inverse_frequency",
+                "profit_awareness": "bounded_net_return_magnitude_weight",
+                "sample_weight_cap": 4.0
             }
         }
         # A split must be ordered by ENTRY time, not close time. Sorting by close
@@ -626,7 +667,9 @@ class ModelTournament:
             l2_regularization=2.0, max_bins=63, early_stopping=False,
             random_state=17
         )
-        gbm.fit(Xtr, ytr)
+        training_weights, training_weight_report = _training_sample_weights(
+            ytr, np.asarray([row[2] for row in train], dtype=float))
+        gbm.fit(Xtr, ytr, sample_weight=training_weights)
         pg_tu = gbm.predict_proba(Xtu)[:, 1]
         pg_te = gbm.predict_proba(Xte)[:, 1]
         pg_forward=gbm.predict_proba(Xforward)[:,1] if len(Xforward) else np.asarray([],dtype=float)
@@ -644,7 +687,8 @@ class ModelTournament:
                 "seed":mutation_seed}
         model_config["nn"]["weight_mutation"]=weight_mutation
         nn.train_closed_samples([{"x": x.tolist(), "label": int(y)}
-                                 for x, y, _, _, _ in train], epochs=2)
+                                 for x, y, _, _, _ in train],
+                                epochs=2, sample_weights=training_weights)
         pn_tu = np.asarray([nn.predict(x) for x in Xtu])
         pn_te = np.asarray([nn.predict(x) for x in Xte])
         pn_forward=np.asarray([nn.predict(x) for x in Xforward]) if len(Xforward) else np.asarray([],dtype=float)
@@ -875,6 +919,7 @@ class ModelTournament:
                 "train": float(ytr.mean()), "tune": float(ytu.mean()),
                 "test": float(yte.mean())
             },
+            "training_weighting": training_weight_report,
             "accepted": accepted,
             "reason_detail": "تم اعتماد النموذج." if accepted else "لم يتم اعتماد النموذج؛ راجع أسباب الرفض أدناه.",
             "rejection_reasons": rejection_reasons,
