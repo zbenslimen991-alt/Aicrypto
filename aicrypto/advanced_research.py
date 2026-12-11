@@ -43,13 +43,15 @@ def _metrics(rows):
             "max_drawdown": float(drawdown)}
 
 
+def _stamp(row):
+    try:
+        return int(row.get("entry_ts") or row.get("closed_ts") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _chronological(rows):
-    def stamp(row):
-        try:
-            return int(row.get("entry_ts") or row.get("closed_ts") or 0)
-        except (TypeError, ValueError, OverflowError):
-            return 0
-    return sorted(rows, key=lambda row: (stamp(row), str(row.get("signal_id") or "")))
+    return sorted(rows, key=lambda row: (_stamp(row), str(row.get("signal_id") or "")))
 
 
 def regime_expert_report(samples, decision_policy=None, min_samples=30):
@@ -85,11 +87,12 @@ def regime_expert_report(samples, decision_policy=None, min_samples=30):
             continue
         split = max(1, min(len(rows) - 1, int(len(rows) * 0.70)))
         holdout = rows[split:]
+        holdout_start = _stamp(rows[split])
         baseline = [row for row in valid
                     if str(row.get("timeframe") or "unknown") == timeframe
-                    and str(row.get("market_regime") or "unknown") == regime]
+                    and str(row.get("market_regime") or "unknown") == regime
+                    and _stamp(row) >= holdout_start]
         baseline = _chronological(baseline)
-        baseline = baseline[max(0, int(len(baseline) * 0.70)):]
         expert_metrics = _metrics(holdout)
         baseline_metrics = _metrics(baseline)
         key = f"{strategy}|{timeframe}|{regime}"
@@ -151,8 +154,11 @@ def candidate_uncertainty_report(watchlist, drift=None, max_items=100):
         ratio = _finite(diagnostics.get("return_to_adverse_ratio"))
         if ratio is not None and ratio < 1.0:
             conflicts.append("expected_return_below_predicted_adverse_risk")
-        level = "high" if len(conflicts) >= 2 or disagreement is not None and disagreement >= 0.30 else (
-            "moderate" if conflicts or disagreement is not None and disagreement >= 0.15 else "low")
+        has_uncertainty_evidence = (champion_p is not None and auxiliary_p is not None
+                                    and expected is not None)
+        level = ("unavailable" if not has_uncertainty_evidence else
+                 "high" if len(conflicts) >= 2 or disagreement is not None and disagreement >= 0.30 else
+                 "moderate" if conflicts or disagreement is not None and disagreement >= 0.15 else "low")
         output.append({
             "symbol": row.get("symbol"), "timeframe": row.get("timeframe"),
             "champion_probability": champion_p, "auxiliary_profit_probability": auxiliary_p,
@@ -162,7 +168,7 @@ def candidate_uncertainty_report(watchlist, drift=None, max_items=100):
             "advisory_only": True
         })
     counts = {level: sum(item["uncertainty"] == level for item in output)
-              for level in ("low", "moderate", "high")}
+              for level in ("low", "moderate", "high", "unavailable")}
     drift_status = (drift or {}).get("outcome_drift", {}).get("status", "unknown")
     return {"status": "observed" if output else "no_candidates",
             "candidate_count": len(output), "uncertainty_counts": counts,
@@ -185,7 +191,7 @@ def diversification_advisory(watchlist, correlations=None, limit=10,
             pairs[(str(b), str(a))] = abs(value)
     chosen, skipped = [], []
     used = set()
-    for row in ranked:
+    for original_rank, row in enumerate(ranked, start=1):
         symbol = str(row["symbol"])
         if symbol in used:
             continue
@@ -200,7 +206,7 @@ def diversification_advisory(watchlist, correlations=None, limit=10,
         chosen.append({"symbol": symbol, "timeframe": row.get("timeframe"),
                        "score": _finite(row.get("score")),
                        "model_probability": _finite(row.get("model_probability")),
-                       "rank_in_existing_watchlist": len(chosen) + len(skipped) + 1})
+                       "rank_in_existing_watchlist": original_rank})
         used.add(symbol)
         if len(chosen) >= max(1, int(limit)):
             break
