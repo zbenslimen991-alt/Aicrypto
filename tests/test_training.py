@@ -2,7 +2,8 @@ import unittest
 import numpy as np
 
 from aicrypto.training import (ModelTournament, _platt_calibrate, _split_calibration_selection,
-                               _split_forward_test, _threshold_diagnostics, _forward_acceptance_decision)
+                               _split_forward_test, _threshold_diagnostics, _forward_acceptance_decision,
+                               _training_sample_weights)
 from aicrypto.features import MARKET_CONTEXT_TIMEFRAMES, market_context_vector
 
 
@@ -14,6 +15,19 @@ class TournamentTests(unittest.TestCase):
             self.assertEqual(float(vector.sum()),1.0)
             self.assertEqual(float(vector[index]),1.0)
         self.assertEqual(float(market_context_vector("unsupported").sum()),0.0)
+
+    def test_training_weights_balance_classes_without_dropping_samples(self):
+        labels = np.asarray([0] * 90 + [1] * 10)
+        returns = np.asarray([-0.01] * 89 + [-0.09] + [0.01] * 9 + [0.08])
+        weights, report = _training_sample_weights(labels, returns)
+        self.assertEqual(len(weights), len(labels))
+        self.assertTrue(np.isfinite(weights).all())
+        self.assertTrue(np.all(weights > 0))
+        self.assertAlmostEqual(float(weights.mean()), 1.0, places=6)
+        self.assertGreater(float(weights[90:].mean()), float(weights[:90].mean()))
+        self.assertGreater(float(weights[89]), float(weights[0]))
+        self.assertTrue(report["all_samples_retained"])
+        self.assertEqual(report["samples"], 100)
 
     def test_threshold_diagnostics_report_every_threshold_and_rejection_reason(self):
         labels = np.asarray([0, 1] * 20)
