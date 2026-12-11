@@ -49,7 +49,7 @@ def _restore_model_checkpoint(input_size, checkpoints, learning_rate=.0002):
         ";".join(errors) if errors else "no_usable_checkpoint"
     )
 
-from .decision_policy import train_decision_policy,select_strategy,predict_levels,predict_decision_heads
+from .decision_policy import (train_decision_policy,select_strategy,predict_levels,predict_decision_heads,\n                                decision_policy_readiness,evaluate_decision_heads)
 from .pattern_discovery import discover_feature_interactions
 from .adaptive_learning import (build_adaptive_learning,build_entry_learning,
                                 entry_learning_adjustment,strategy_learning_adjustment)
@@ -978,6 +978,23 @@ def run_cycle(state):
     state.setdefault("pending_entries",[])
     state.setdefault("pending_entry_history",[])
     pending_now=int(datetime.now(timezone.utc).timestamp()*1000)
+    # A pending order is still a live entry: cancel it unless every mandatory
+    # decision head remains trained and independently walk-forward validated.
+    pending_head_readiness=decision_policy_readiness(state.get("decision_policy",{}))
+    if not pending_head_readiness.get("ready"):
+        cancelled=[]
+        for row in state["pending_entries"]:
+            item=dict(row)
+            item.update({"status":"CANCELLED",
+                         "cancel_reason":"mandatory_decision_heads_not_ready",
+                         "cancel_detail":pending_head_readiness.get("missing_requirements",[]),
+                         "expired_ts":pending_now})
+            cancelled.append(item)
+        if cancelled:
+            state["pending_entry_history"]=(state["pending_entry_history"]+cancelled)[-500:]
+            state["pending_entries"]=[]
+            log.warning("MANDATORY_HEAD_GUARD cancelled_pending=%s missing=%s",
+                        len(cancelled),pending_head_readiness.get("missing_requirements"))
     pending_left,pending_activated,pending_expired=_advance_pending_entries(
         state["pending_entries"],market,tickers,pending_now,cfg,
         active_model_id=(state.get("model_artifact") or {}).get("model_id"),
@@ -1278,7 +1295,9 @@ def run_cycle(state):
                 decision_diagnostics,state.get("decision_policy",{})
             )
             score=float(np.clip(score*ranking_adjustment,0.0,1.0))
-            entry_tier=_model_entry_tier(model_probability,artifact,quality,cfg) if champion_ready else None
+            head_gate=evaluate_decision_heads(decision_diagnostics,state.get("decision_policy",{}))
+            entry_tier=(_model_entry_tier(model_probability,artifact,quality,cfg)
+                        if champion_ready and head_gate.get("accepted") else None)
             model_threshold=artifact.get("threshold") if champion_ready else None
             quality_watchlist.append({"symbol":symbol,"timeframe":tf,"raw_score":raw_score,
                                       "score":float(score),"model_probability":model_probability,
@@ -1296,13 +1315,16 @@ def run_cycle(state):
                                           "reason":(
                                               "champion_performance_degraded"
                                               if champion_ready and entry_tier is not None and performance_monitor.get("pause_new_entries")
-                                              else "champion_probability_meets_threshold" if champion_ready and entry_tier is not None
+                                              else "all_four_heads_approved_and_champion_threshold_met"
+                                              if champion_ready and entry_tier is not None
+                                              else head_gate.get("reason") if champion_ready and not head_gate.get("accepted")
                                               else "champion_unavailable_no_entry" if not champion_ready
                                               else "below_champion_threshold"
                                           ),
                                           "probability":model_probability if champion_ready else None,
                                           "threshold":model_threshold,"source":decision_source,
-                                          "champion_status":state.get("champion_status",{})
+                                          "champion_status":state.get("champion_status",{}),
+                                          "mandatory_head_gate":head_gate
                                       },
                                       "multi_head_diagnostics":decision_diagnostics,
                                       "validated_head_ranking":ranking_diagnostics,
@@ -1374,11 +1396,13 @@ def run_cycle(state):
                         "_shadow_only":shadow_only,
                         "decision_explanation":{
                             "accepted":True,
-                            "reason":"champion_probability_meets_threshold" if champion_ready else "shadow_observer_technical_candidate",
+                            "reason":"all_four_heads_approved_and_champion_threshold_met" if champion_ready else "shadow_observer_technical_candidate",
                             "probability":candidate_probability,"threshold":candidate_threshold,
-                            "source":candidate_source
+                            "source":candidate_source,
+                            "mandatory_head_gate":head_gate
                         },
                         "multi_head_diagnostics":decision_diagnostics,
+                        "mandatory_head_gate":head_gate,
                         "validated_head_ranking":candidate_ranking,
                         "entry_learning_adjustment":entry_adjustment,
                         "trade_plan":trade_plan,"vector":vector.copy(),
@@ -1512,7 +1536,9 @@ def run_cycle(state):
         "open_asset_rule":"one_open_or_pending_entry_per_asset_across_all_timeframes",
         "entry_execution":"wait_for_smart_zone_touch",
         "pending_entries":len(state.get("pending_entries",[])),
-        "ranking":"quality_adjusted_score_desc_top_10_no_backfill"
+        "ranking":"quality_adjusted_score_desc_top_10_no_backfill",
+        "live_entry_gate":"champion_threshold_and_all_four_walk_forward_validated_heads",
+        "mandatory_decision_heads":decision_policy_readiness(state.get("decision_policy",{}))
     }
     # Existing signals were advanced before Champion selection and market scoring.
     # Keep the complete closed-signal history; SQLite is the durable canonical store.
@@ -1773,8 +1799,10 @@ def run_cycle(state):
         "entry_timing_head_samples":((state.get("decision_policy") or {}).get("entry_timing") or {}).get("samples",0),
         "entry_timing_validation":(((state.get("decision_policy") or {}).get("walk_forward_validation") or {}).get("heads") or {}).get("entry_timing",{}),
         "entry_timing_horizon_minutes":((state.get("decision_policy") or {}).get("entry_timing") or {}).get("horizon_minutes",60),
-        "live_entry_gate":"validated_champion_probability_threshold",
-        "multi_head_role":"validated_heads_adjust_ranking_only",
+        "live_entry_gate":"champion_threshold_and_all_four_walk_forward_validated_heads",
+        "multi_head_role":"all_four_heads_are_mandatory_live_entry_vetoes",
+        "mandatory_heads_required":["profitability","expected_return","downside_risk","entry_timing"],
+        "mandatory_heads_readiness":decision_policy_readiness(state.get("decision_policy",{})),
         "walk_forward_validation":(state.get("decision_policy") or {}).get("walk_forward_validation",{}),
         "schema_migration":(state.get("decision_policy") or {}).get("schema_migration",{}),
         "level_model_samples":((state.get("decision_policy") or {}).get("levels") or {}).get("samples",0),
