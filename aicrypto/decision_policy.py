@@ -41,7 +41,7 @@ def _valid_rows(samples, expected_features=None, expected_schema_hash=None):
 
 def _make_classifier(name, seed):
     if name == "random_forest":
-        return RandomForestClassifier(n_estimators=160,max_depth=8,min_samples_leaf=8,
+        return RandomForestClassifier(n_estimators=96,max_depth=7,min_samples_leaf=10,
                                       max_features="sqrt",class_weight="balanced_subsample",
                                       random_state=seed,n_jobs=1)
     if name == "extra_trees":
@@ -55,7 +55,7 @@ def _make_classifier(name, seed):
 def _make_regressor(name, seed):
     if name == "random_forest":
         return RandomForestRegressor(n_estimators=160,max_depth=8,min_samples_leaf=8,
-                                     max_features=0.8,random_state=seed,n_jobs=1)
+                                     max_features="sqrt",random_state=seed,n_jobs=1)
     if name == "extra_trees":
         return ExtraTreesRegressor(n_estimators=160,max_depth=8,min_samples_leaf=8,
                                    max_features=0.8,random_state=seed,n_jobs=1)
