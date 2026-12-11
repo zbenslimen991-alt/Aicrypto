@@ -101,6 +101,37 @@ def _migrate_samples_to_schema(samples, feature_schemas, feature_names, expected
     return migrated,incompatible
 
 
+def _project_pattern_discovery_samples(samples, core_indices, evolved_indices,
+                                       news_feature_count, feature_names, registry):
+    """Project canonical vectors to registry order, excluding news and market context."""
+    core=list(core_indices or [])
+    evolved=list(evolved_indices or [])
+    names=[registry[i].get("id",f"feature_{i}") for i in core+evolved]
+    core_end=len(core)
+    evolved_end=core_end+int(news_feature_count)+len(evolved)
+    projected=[]
+    invalid=0
+    expected_width=len(feature_names or [])
+    for original in samples or []:
+        if not isinstance(original,dict):
+            continue
+        row=dict(original)
+        try:
+            x=np.asarray(row.get("x",[]),dtype=np.float32).reshape(-1)
+            if len(x)!=expected_width or not np.isfinite(x).all():
+                invalid+=1
+                continue
+            row["x"]=np.concatenate((x[:core_end],
+                x[core_end+int(news_feature_count):evolved_end])).tolist()
+            if len(row["x"])!=len(names):
+                invalid+=1
+                continue
+            projected.append(row)
+        except (TypeError,ValueError,OverflowError):
+            invalid+=1
+    return projected,names,invalid
+
+
 class _CycleProfiler:
     """Low-overhead stage timing for the bounded scanner cycle."""
     def __init__(self):
@@ -1532,21 +1563,14 @@ def run_cycle(state):
         # while mutation validation still needs the full current feature vector.
         pattern_samples=[dict(sample) for sample in compatible_closed_samples]
         profiler.mark("sample_schema_migration")
-        # Pattern gates refer to registry IDs, so remove the inserted news block and
-        # keep the exact registry order for this discovery-only view.
-        # The live vector is core + news + evolved + market-context. Discovery
-        # consumes only registry features, in exactly core/evolved order.
-        registry_feature_order=list(core_indices)+list(evolved_indices)
-        registry_feature_names=[registry[i].get("id",f"feature_{i}") for i in registry_feature_order]
-        core_end=len(core_indices)
-        evolved_end=core_end+len(news_features)+len(evolved_indices)
-        for sample in pattern_samples:
-            x=np.asarray(sample.get("x",[]),dtype=np.float32).reshape(-1)
-            if len(x)!=len(feature_names):
-                sample["x"]=[]
-                continue
-            sample["x"]=np.concatenate((x[:core_end],
-                x[core_end+len(news_features):evolved_end])).tolist()
+        # Strip both inserted news features and the trailing market-context
+        # one-hot block, preserving exact registry feature order.
+        pattern_samples,registry_feature_names,pattern_projection_invalid=(
+            _project_pattern_discovery_samples(
+                pattern_samples,core_indices,evolved_indices,len(news_features),
+                feature_names,registry
+            )
+        )
         state["pattern_discovery"]=discover_feature_interactions(
             pattern_samples, registry_feature_names,
             max_features=18, min_total_samples=120,
@@ -1556,6 +1580,7 @@ def run_cycle(state):
         state["pattern_discovery"]["source_samples"]=current_learning_count
         state["pattern_discovery"]["schema_migration_incompatible_samples"]=schema_migration_failures
         state["pattern_discovery"]["schema_migration_compatible_samples"]=len(pattern_samples)
+        state["pattern_discovery"]["projection_invalid_samples"]=pattern_projection_invalid
         state["pattern_discovery"]["updated_at"]=datetime.now(timezone.utc).isoformat()
         pattern_archive={item.get("id"):item for item in state.get("pattern_feature_archive",[]) if item.get("id")}
         for pattern in (state["pattern_discovery"].get("validated_patterns") or []):
@@ -1601,7 +1626,10 @@ def run_cycle(state):
     previous_generations=state.get("mutation_history",[])
     stagnation=0
     for generation_row in reversed(previous_generations):
-        if int(generation_row.get("validated",0) or 0)>0: break
+        # A candidate passing validation is not a genetic improvement until it
+        # is actually promoted. Legacy generations without this field count as
+        # unpromoted rather than falsely resetting the stagnation clock.
+        if int(generation_row.get("promoted",0) or 0)>0: break
         stagnation+=1
     evolutionary_parents=state.get("mutation_archive",[])+state.get("mutation_candidates",[])
     raw_candidates=mutate_candidates(registry,cfg.mutation_batch_size,
@@ -1646,6 +1674,7 @@ def run_cycle(state):
         "generation":state["stats"].get("cycles",0)+1,
         "tested":len(state["mutation_candidates"]),
         "validated":sum(1 for item in state["mutation_candidates"] if item.get("status")=="validated_candidate"),
+        "promoted":int(mutation_promotions+pattern_promotions),
         "rejected":sum(1 for item in state["mutation_candidates"] if item.get("status")=="rejected"),
         "pending":sum(1 for item in state["mutation_candidates"] if item.get("status")=="pending_data"),
         "rejection_reasons":_mutation_rejection_summary(state["mutation_candidates"])
