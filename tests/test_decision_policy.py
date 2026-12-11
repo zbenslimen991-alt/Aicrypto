@@ -1,7 +1,8 @@
 import unittest
 import numpy as np
 
-from aicrypto.decision_policy import (train_decision_policy, select_strategy, predict_levels,\n    predict_decision_heads, decision_policy_readiness, evaluate_decision_heads)
+from aicrypto.decision_policy import (train_decision_policy, select_strategy, predict_levels,
+    predict_decision_heads, decision_policy_readiness, evaluate_decision_heads)
 from aicrypto.paper import create_signal, update_signal
 
 
