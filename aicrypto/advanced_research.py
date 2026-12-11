@@ -212,10 +212,12 @@ def diversification_advisory(watchlist, correlations=None, limit=10,
     }
 
 
-def execution_realism_audit(samples):
+def execution_realism_audit(samples, execution_signals=None):
     """Audit realized execution costs and exit outcomes from stored paper records."""
-    rows = [row for row in (samples or []) if isinstance(row, dict)]
-    cost_values, gross_values, net_values = [], [], []
+    signal_rows = [row for row in (execution_signals or [])
+                   if isinstance(row, dict) and row.get("status") == "CLOSED"]
+    rows = signal_rows if signal_rows else [row for row in (samples or []) if isinstance(row, dict)]
+    cost_values, gross_values, net_values, paired_costs = [], [], [], []
     by_exit = defaultdict(list)
     missing_cost = 0
     for row in rows:
@@ -229,9 +231,12 @@ def execution_realism_audit(samples):
         if cost is not None:
             cost_values.append(cost)
         elif net is not None and gross is not None:
-            cost_values.append(gross - net)
+            cost = gross - net
+            cost_values.append(cost)
         else:
             missing_cost += 1
+        if net is not None and gross is not None:
+            paired_costs.append(gross - net)
         reason = str(row.get("exit_reason") or "unknown")
         if net is not None:
             by_exit[reason].append(net)
@@ -245,8 +250,8 @@ def execution_realism_audit(samples):
         "average_gross_return": float(np.mean(gross_values)) if gross_values else None,
         "average_net_return": float(np.mean(net_values)) if net_values else None,
         "cost_impact_on_average_return": (
-            float(np.mean(gross_values) - np.mean(net_values))
-            if gross_values and net_values and len(gross_values) == len(net_values) else None),
+            float(np.mean(paired_costs)) if paired_costs else None),
+        "execution_source": "closed_signal_records" if signal_rows else "closed_sample_fallback",
         "exit_outcomes": {name: _metrics([{"net_return": value} for value in values])
                           for name, values in sorted(by_exit.items())},
         "execution_assumptions": {
@@ -289,8 +294,31 @@ def segment_stability_report(samples, min_samples=12):
             "automatic_degradation_action_changed": False}
 
 
+def level_and_entry_research(samples, decision_policy=None):
+    """Report readiness of existing excursion and smart-entry supervised heads."""
+    valid = [row for row in (samples or []) if isinstance(row, dict)]
+    favorable = sum(1 for row in valid if _finite(row.get("max_favorable_pct")) is not None)
+    adverse = sum(1 for row in valid if _finite(row.get("max_adverse_pct")) is not None)
+    timing = sum(1 for row in valid
+                 if int(row.get("entry_timing_label_version", 0) or 0) == 1
+                 and _finite(row.get("best_entry_pullback_pct")) is not None
+                 and int(row.get("entry_timing_observed_bars", 0) or 0) >= 12)
+    policy = decision_policy or {}
+    return {
+        "status": "observed" if valid else "awaiting_closed_samples",
+        "excursion_samples": {"favorable": favorable, "adverse": adverse},
+        "valid_smart_entry_labels": timing,
+        "existing_levels_head_samples": int((policy.get("levels") or {}).get("samples", 0) or 0),
+        "existing_entry_timing_head_samples": int((policy.get("entry_timing") or {}).get("samples", 0) or 0),
+        "entry_timing_walk_forward": ((policy.get("walk_forward_validation") or {}).get("heads") or {}).get("entry_timing", {}),
+        "exit_path_ordering_available": False,
+        "limitation": "MFE/MAE alone cannot establish whether TP or SL was touched first; do not optimize exits from unordered excursions."
+    }
+
+
 def build_advanced_research(samples, watchlist=None, correlations=None,
-                            decision_policy=None, drift=None, evolution=None):
+                            decision_policy=None, drift=None, evolution=None,
+                            execution_signals=None):
     """Compose read-only research diagnostics; never feeds a live decision."""
     return {
         "version": 1,
@@ -300,7 +328,8 @@ def build_advanced_research(samples, watchlist=None, correlations=None,
         "regime_experts": regime_expert_report(samples, decision_policy),
         "candidate_uncertainty": candidate_uncertainty_report(watchlist, drift),
         "portfolio_diversification": diversification_advisory(watchlist, correlations),
-        "execution_realism": execution_realism_audit(samples),
+        "execution_realism": execution_realism_audit(samples, execution_signals),
+        "entry_exit_learning": level_and_entry_research(samples, decision_policy),
         "segment_stability": segment_stability_report(samples),
         "genetic_evolution": {
             "existing_status": evolution or {},
