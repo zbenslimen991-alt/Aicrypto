@@ -89,6 +89,31 @@ class AdvancedResearchTests(unittest.TestCase):
         self.assertFalse(result["exit_path_ordering_available"])
         self.assertEqual(result["existing_entry_timing_head_samples"], 80)
 
+    def test_counterfactual_shortlist_uses_only_champion_ranks_below_top_ten(self):
+        from aicrypto.advanced_research import counterfactual_opportunity_shortlist
+        rows = [{"symbol": f"COIN{i}-USDT", "score": 1.0 - i / 100,
+                 "decision_source": "validated_champion_model"} for i in range(1, 18)]
+        rows.append({"symbol": "TECH-USDT", "score": 0.99,
+                     "decision_source": "shadow_observer_technical"})
+        selected = [{"symbol": "COIN1-USDT"}]
+        result = counterfactual_opportunity_shortlist(rows, set(), selected, top_n=10, limit=3)
+        self.assertEqual([row["symbol"] for row in result],
+                         ["COIN11-USDT", "COIN12-USDT", "COIN13-USDT"])
+        self.assertEqual([row["_counterfactual_rank"] for row in result], [11, 12, 13])
+
+    def test_counterfactual_shortlist_never_uses_open_or_duplicate_assets(self):
+        from aicrypto.advanced_research import counterfactual_opportunity_shortlist
+        rows = [{"symbol": "AAA-USDT", "score": 0.9,
+                 "decision_source": "validated_champion_model"},
+                {"symbol": "BBB-USDT", "score": 0.8,
+                 "decision_source": "validated_champion_model"},
+                {"symbol": "BBB-USDT", "score": 0.7,
+                 "decision_source": "validated_champion_model"},
+                {"symbol": "CCC-USDT", "score": 0.6,
+                 "decision_source": "validated_champion_model", "_shadow_only": True}]
+        result = counterfactual_opportunity_shortlist(rows, {"AAA-USDT"}, [], top_n=0, limit=5)
+        self.assertEqual([row["symbol"] for row in result], ["BBB-USDT"])
+
     def test_regime_expert_needs_chronological_holdout(self):
         rows = []
         for index in range(50):
