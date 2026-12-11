@@ -1363,8 +1363,12 @@ def run_cycle(state):
     )
     # Observe a small, independent cohort just below the live top ten. These
     # shadow entries are excluded from live duplicate guards and live performance.
+    counterfactual_blocked_symbols=set(open_symbols)
+    counterfactual_blocked_symbols |= _open_signal_symbols(
+        state["counterfactual_signals"],state["counterfactual_pending_entries"]
+    )
     counterfactual_candidates=counterfactual_opportunity_shortlist(
-        pending_signal_candidates,open_symbols,selected_candidates,top_n=10,limit=5
+        pending_signal_candidates,counterfactual_blocked_symbols,selected_candidates,top_n=10,limit=5
     ) if champion_active else []
     # Use a fresh timestamp after model inference/training, close to the actual
     # decision and ticker snapshot used to create each pending entry.
