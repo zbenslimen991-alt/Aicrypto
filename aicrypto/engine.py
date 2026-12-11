@@ -1291,17 +1291,26 @@ def run_cycle(state):
             decision_probability=float(model_probability) if champion_ready else None
             decision_source="validated_champion_model" if champion_ready else "champion_unavailable_no_entry"
             raw_score=decision_probability if decision_probability is not None else 0.0
-            score=raw_score*(.75+.25*float(quality.get("quality_score",0.0))/100.0)
+            market_quality_score=float(np.clip(float(quality.get("quality_score",0.0)),0.0,100.0))
+            market_quality_multiplier=0.75+0.25*market_quality_score/100.0
             ranking_adjustment,ranking_diagnostics=_validated_head_rank_adjustment(
                 decision_diagnostics,state.get("decision_policy",{})
             )
-            score=float(np.clip(score*ranking_adjustment,0.0,1.0))
+            pre_learning_score=float(np.clip(raw_score*market_quality_multiplier*ranking_adjustment,0.0,1.0))
+            score=pre_learning_score
             head_gate=evaluate_decision_heads(decision_diagnostics,state.get("decision_policy",{}))
             entry_tier=(_model_entry_tier(model_probability,artifact,quality,cfg)
                         if champion_ready and head_gate.get("accepted") else None)
             model_threshold=artifact.get("threshold") if champion_ready else None
             quality_watchlist.append({"symbol":symbol,"timeframe":tf,"raw_score":raw_score,
-                                      "score":float(score),"model_probability":model_probability,
+                                      "champion_probability":model_probability if champion_ready else None,
+                                      "champion_threshold":model_threshold,
+                                      "market_quality_score":market_quality_score,
+                                      "market_quality_multiplier":market_quality_multiplier,
+                                      "validated_heads_multiplier":ranking_adjustment,
+                                      "pre_learning_score":pre_learning_score,
+                                      "score":float(score),"final_ranking_score":float(score),
+                                      "model_probability":model_probability,
                                       "baseline_score":technical_score,
                                       "model_threshold":model_threshold,
                                       "decision":quality.get("decision","unrated"),
@@ -1366,10 +1375,27 @@ def run_cycle(state):
                     )
                     # Strategy learning refines ranking only after Champion has
                     # approved the candidate; it cannot alter probability or threshold.
-                    candidate_score=(float(score)
-                        *float(entry_adjustment.get("score_multiplier",1.0))
-                        *float(strategy_adjustment.get("score_multiplier",1.0))
+                    entry_score_multiplier=float(entry_adjustment.get("score_multiplier",1.0))
+                    strategy_score_multiplier=float(strategy_adjustment.get("score_multiplier",1.0))
+                    candidate_score=(float(score)*entry_score_multiplier*strategy_score_multiplier
                         if champion_ready else float(technical_score))
+                    ranking_breakdown={
+                        "champion_probability":model_probability if champion_ready else None,
+                        "champion_threshold":model_threshold if champion_ready else None,
+                        "market_quality_score":market_quality_score,
+                        "market_quality_multiplier":market_quality_multiplier,
+                        "validated_heads_multiplier":ranking_adjustment,
+                        "pre_learning_score":float(score),
+                        "entry_learning_multiplier":entry_score_multiplier,
+                        "strategy_learning_multiplier":strategy_score_multiplier,
+                        "final_ranking_score":float(candidate_score),
+                        "ranking_formula":"Champion probability × market quality multiplier × validated-head multiplier × entry-learning multiplier × strategy-learning multiplier"
+                    }
+                    for watch_row in reversed(quality_watchlist):
+                        if watch_row.get("symbol")==symbol and watch_row.get("timeframe")==tf:
+                            watch_row.update(ranking_breakdown)
+                            watch_row["score"]=float(candidate_score)
+                            break
                     candidate_ranking={**ranking_diagnostics,
                         "entry_learning":entry_adjustment,
                         "strategy_learning":strategy_adjustment}
@@ -1391,6 +1417,7 @@ def run_cycle(state):
                         "symbol":symbol,"timeframe":tf,"entry_price":live_price,
                         "entry_ts":int(datetime.now(timezone.utc).timestamp()*1000),
                         "score":candidate_score,"raw_score":float(raw_score),
+                        "ranking_breakdown":ranking_breakdown,
                         "decision_probability":candidate_probability,
                         "model_probability":candidate_probability,
                         "model_id":candidate_model_id,
@@ -1422,6 +1449,20 @@ def run_cycle(state):
     selected_candidates,selection_budget=_select_pre_champion_candidates(
         pending_signal_candidates,open_symbols,limit=10
     )
+    selected_rank_by_key={(row.get("symbol"),row.get("timeframe")):row.get("_selection_rank")
+                          for row in selected_candidates}
+    probability_order=sorted(quality_watchlist,key=lambda row:float(row.get("raw_score",0.0)),reverse=True)
+    probability_rank_by_key={(row.get("symbol"),row.get("timeframe")):rank
+                             for rank,row in enumerate(probability_order,start=1)}
+    for watch_row in quality_watchlist:
+        key=(watch_row.get("symbol"),watch_row.get("timeframe"))
+        watch_row["champion_probability_rank"]=probability_rank_by_key.get(key)
+        watch_row["final_score_rank"]=None
+        watch_row["top_10_selection_rank"]=selected_rank_by_key.get(key)
+        watch_row["rank_change_vs_champion"]=(
+            probability_rank_by_key[key]-selected_rank_by_key[key]
+            if key in probability_rank_by_key and key in selected_rank_by_key else None
+        )
     # Observe a small, independent cohort just below the live top ten. These
     # shadow entries are excluded from live duplicate guards and live performance.
     counterfactual_blocked_symbols=set(open_symbols)
@@ -1815,7 +1856,10 @@ def run_cycle(state):
         "trained_at":(state.get("decision_policy") or {}).get("trained_at"),
         "status":"multi_head_supervised" if (state.get("decision_policy") or {}).get("heads") else "learning_from_closed_signals"
     }
-    state["ai_intelligence"]["signal_quality_watchlist"]=sorted(quality_watchlist,key=lambda row:row["score"],reverse=True)[:100]
+    final_score_order=sorted(quality_watchlist,key=lambda row:float(row.get("score",0.0)),reverse=True)
+    for rank,watch_row in enumerate(final_score_order,start=1):
+        watch_row["final_score_rank"]=rank
+    state["ai_intelligence"]["signal_quality_watchlist"]=final_score_order[:100]
     profiler.mark("cycle_learning_and_reporting")
     state["performance_profile"]={"updated_at":datetime.now(timezone.utc).isoformat(),
                                   "stages":profiler.rows,"total_seconds":round(time.perf_counter()-profiler.started,3)}
