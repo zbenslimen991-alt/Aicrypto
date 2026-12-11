@@ -45,7 +45,10 @@ def _metrics(rows):
 
 def _chronological(rows):
     def stamp(row):
-        return int(row.get("entry_ts") or row.get("closed_ts") or 0)
+        try:
+            return int(row.get("entry_ts") or row.get("closed_ts") or 0)
+        except (TypeError, ValueError, OverflowError):
+            return 0
     return sorted(rows, key=lambda row: (stamp(row), str(row.get("signal_id") or "")))
 
 
@@ -299,10 +302,14 @@ def level_and_entry_research(samples, decision_policy=None):
     valid = [row for row in (samples or []) if isinstance(row, dict)]
     favorable = sum(1 for row in valid if _finite(row.get("max_favorable_pct")) is not None)
     adverse = sum(1 for row in valid if _finite(row.get("max_adverse_pct")) is not None)
-    timing = sum(1 for row in valid
-                 if int(row.get("entry_timing_label_version", 0) or 0) == 1
-                 and _finite(row.get("best_entry_pullback_pct")) is not None
-                 and int(row.get("entry_timing_observed_bars", 0) or 0) >= 12)
+    def valid_timing_label(row):
+        try:
+            return (int(row.get("entry_timing_label_version", 0) or 0) == 1
+                    and _finite(row.get("best_entry_pullback_pct")) is not None
+                    and int(row.get("entry_timing_observed_bars", 0) or 0) >= 12)
+        except (TypeError, ValueError, OverflowError):
+            return False
+    timing = sum(1 for row in valid if valid_timing_label(row))
     policy = decision_policy or {}
     return {
         "status": "observed" if valid else "awaiting_closed_samples",
