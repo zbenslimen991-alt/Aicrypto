@@ -78,21 +78,41 @@ def _walk_forward_validation(rows, min_train=40, min_test=10, gap_ms=4*60*60*100
         return result
     X=np.stack([item[1] for item in train])
     y=np.asarray([item[2] for item in train],dtype=float)
+    Xtu=np.stack([item[1] for item in tune])
+    ytu=np.asarray([item[2] for item in tune],dtype=float)
     Xt=np.stack([item[1] for item in test])
     yt=np.asarray([item[2] for item in test],dtype=float)
     metrics={}
     labels=(y>0).astype(int)
+    tune_labels=(ytu>0).astype(int)
     test_labels=(yt>0).astype(int)
-    if len(np.unique(labels))==2 and len(np.unique(test_labels))==2:
+    if (len(np.unique(labels))==2 and len(np.unique(tune_labels))==2
+            and len(np.unique(test_labels))==2):
         model=HistGradientBoostingClassifier(max_iter=80,learning_rate=.05,
             max_leaf_nodes=7,l2_regularization=2.0,early_stopping=False,random_state=101)
         model.fit(X,labels)
-        probs=model.predict_proba(Xt)[:,list(model.classes_).index(1)]
+        class_index=list(model.classes_).index(1)
+        tune_probs=model.predict_proba(Xtu)[:,class_index]
+        probs=model.predict_proba(Xt)[:,class_index]
+        # Choose the probability cut-off on Tune only; Test remains untouched.
+        threshold_candidates=np.unique(np.concatenate(([0.0,0.5,1.0],tune_probs)))
+        def _balanced_accuracy(cut):
+            predicted=(tune_probs>=float(cut)).astype(int)
+            recalls=[]
+            for label in (0,1):
+                mask=tune_labels==label
+                recalls.append(float(np.mean(predicted[mask]==label)))
+            return float(np.mean(recalls))
+        threshold=max((float(value) for value in threshold_candidates),
+                      key=lambda value:(_balanced_accuracy(value),-abs(value-0.5)))
+        tune_balanced_accuracy=_balanced_accuracy(threshold)
         auc=float(roc_auc_score(test_labels,probs))
         brier=float(brier_score_loss(test_labels,probs))
         baseline=float(brier_score_loss(test_labels,np.full(len(test_labels),labels.mean())))
         metrics["profitability"]={"auc":auc,"brier":brier,"baseline_brier":baseline,
-            "validated":bool(auc>0.52 and brier<baseline),"samples":len(test)}
+            "threshold":threshold,"tune_balanced_accuracy":tune_balanced_accuracy,
+            "validated":bool(auc>0.52 and brier<baseline and tune_balanced_accuracy>0.50),
+            "samples":len(test),"tune_samples":len(tune)}
     model=HistGradientBoostingRegressor(max_iter=80,learning_rate=.05,
         max_leaf_nodes=7,l2_regularization=2.0,early_stopping=False,random_state=103)
     model.fit(X,y)
@@ -121,6 +141,8 @@ def _walk_forward_validation(rows, min_train=40, min_test=10, gap_ms=4*60*60*100
         risk_mae=float(mean_absolute_error(rty,risk_model.predict(rtx)))
         risk_base=float(mean_absolute_error(rty,np.full(len(rty),float(np.median(ry)))))
         metrics["downside_risk"]={"mae":risk_mae,"baseline_mae":risk_base,
+            "risk_limit_pct":float(np.quantile(ry,0.75)),
+            "risk_limit_source":"75th_percentile_of_walk_forward_train_labels",
             "validated":bool(risk_mae<risk_base),"samples":len(risk_test)}
     timing_train=[]; timing_test=[]
     for item,target in ((train,timing_train),(test,timing_test)):
@@ -305,8 +327,87 @@ def select_strategy(candidates, features, policy, samples, timeframe, regime):
     return names[0],"regime_fallback",None
 
 
+def decision_policy_readiness(policy):
+    """Fail closed unless all four heads are trained and walk-forward validated."""
+    policy=policy if isinstance(policy,dict) else {}
+    validation=policy.get("walk_forward_validation") or {}
+    metrics=validation.get("heads") or {}
+    head_status=policy.get("head_status") or {}
+    required=("profitability","expected_return","downside_risk","entry_timing")
+    missing=[]
+    for name in required:
+        trained=(head_status.get(name) or {}).get("status")=="trained"
+        validated=bool((metrics.get(name) or {}).get("validated"))
+        model_present=(bool((policy.get("entry_timing") or {}).get("model"))
+                       if name=="entry_timing" else
+                       bool(((policy.get("heads") or {}).get(name) or {}).get("model")))
+        if not trained:
+            missing.append(name+":not_trained")
+        elif not model_present:
+            missing.append(name+":model_missing")
+        elif not validated:
+            missing.append(name+":not_walk_forward_validated")
+    risk_limit=(metrics.get("downside_risk") or {}).get("risk_limit_pct")
+    if risk_limit is None or not np.isfinite(float(risk_limit)):
+        missing.append("downside_risk:limit_unavailable")
+    threshold=(metrics.get("profitability") or {}).get("threshold")
+    if threshold is None or not np.isfinite(float(threshold)):
+        missing.append("profitability:threshold_unavailable")
+    return {"ready":not missing,"required_heads":list(required),
+            "validated_heads":[name for name in required
+                               if (metrics.get(name) or {}).get("validated")],
+            "missing_requirements":missing,
+            "validation_status":validation.get("status","not_validated")}
+
+
+def evaluate_decision_heads(diagnostics, policy):
+    """Mandatory live-entry gate: all four independently validated heads must approve."""
+    readiness=decision_policy_readiness(policy)
+    result={"accepted":False,"reason":"mandatory_heads_unavailable",
+            "readiness":readiness,"checks":{}}
+    if not readiness["ready"]:
+        result["reason"]="mandatory_heads_not_ready"
+        return result
+    diagnostics=diagnostics if isinstance(diagnostics,dict) else {}
+    values={
+        "profitability":diagnostics.get("profit_probability"),
+        "expected_return":diagnostics.get("expected_net_return"),
+        "downside_risk":diagnostics.get("predicted_adverse_pct"),
+        "entry_timing":diagnostics.get("predicted_pullback_pct")
+    }
+    if any(value is None for value in values.values()):
+        result["reason"]="mandatory_head_prediction_missing"
+        result["missing_predictions"]=[name for name,value in values.items() if value is None]
+        return result
+    try:
+        values={name:float(value) for name,value in values.items()}
+    except (TypeError,ValueError,OverflowError):
+        result["reason"]="mandatory_head_prediction_invalid"
+        return result
+    if not np.isfinite(list(values.values())).all():
+        result["reason"]="mandatory_head_prediction_non_finite"
+        return result
+    validation=(policy.get("walk_forward_validation") or {}).get("heads") or {}
+    probability_threshold=float(validation["profitability"]["threshold"])
+    risk_limit=float(validation["downside_risk"]["risk_limit_pct"])
+    checks={
+        "profitability":{"value":values["profitability"],"threshold":probability_threshold,
+                         "passed":values["profitability"]>=probability_threshold},
+        "expected_return":{"value":values["expected_return"],"minimum_net_return":0.0,
+                           "passed":values["expected_return"]>0.0},
+        "downside_risk":{"value":values["downside_risk"],"maximum_adverse_pct":risk_limit,
+                         "passed":values["downside_risk"]<=risk_limit},
+        "entry_timing":{"predicted_pullback_pct":values["entry_timing"],
+                        "passed":0.0<=values["entry_timing"]<=0.04}
+    }
+    failed=[name for name,item in checks.items() if not item["passed"]]
+    result.update({"accepted":not failed,"reason":"all_four_heads_approved" if not failed else
+                   "mandatory_head_rejected","failed_heads":failed,"checks":checks})
+    return result
+
+
 def predict_decision_heads(features, policy):
-    """Return multi-head diagnostics without changing the live entry gate."""
+    """Return predictions from all four supervised decision heads."""
     x=np.asarray(features,dtype=np.float32).reshape(1,-1)
     result={"profit_probability":None,"expected_net_return":None,
             "predicted_adverse_pct":None,"predicted_pullback_pct":None,
