@@ -2,7 +2,8 @@
 import base64
 import pickle
 import numpy as np
-from sklearn.ensemble import (HistGradientBoostingClassifier, HistGradientBoostingRegressor,\n    RandomForestClassifier, RandomForestRegressor, ExtraTreesClassifier, ExtraTreesRegressor)
+from sklearn.ensemble import (HistGradientBoostingClassifier, HistGradientBoostingRegressor,
+    RandomForestClassifier, RandomForestRegressor, ExtraTreesClassifier, ExtraTreesRegressor)
 from sklearn.metrics import roc_auc_score, brier_score_loss, mean_absolute_error
 
 _CACHE = {}
