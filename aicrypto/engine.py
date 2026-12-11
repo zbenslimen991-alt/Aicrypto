@@ -1609,7 +1609,8 @@ def run_cycle(state):
     # Train from the migrated full history, never from a recent-only slice.
     policy_input_size=len(feature_names)
     current_policy=state.get("decision_policy") or {}
-    if (closed or not current_policy or current_policy.get("input_size") != policy_input_size
+    if (closed or not current_policy or int(current_policy.get("version",0) or 0)<5
+            or current_policy.get("input_size") != policy_input_size
             or current_policy.get("feature_schema_hash") != feature_schema_hash
             or current_policy.get("schema_incompatible_samples",0)>0):
         state["decision_policy"]=train_decision_policy(
