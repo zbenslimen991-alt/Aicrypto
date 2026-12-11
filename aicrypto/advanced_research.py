@@ -364,8 +364,11 @@ def counterfactual_opportunity_shortlist(candidates, open_symbols=None, selected
                     key=lambda row: float(row.get("score") or 0.0), reverse=True)
     result = []
     seen = set()
+    frozen_top_n = max(0, int(top_n))
     for rank, row in enumerate(ranked, start=1):
-        if rank <= max(0, int(top_n)):
+        if rank <= frozen_top_n:
+            if row.get("symbol"):
+                blocked.add(str(row.get("symbol")))
             continue
         if row.get("decision_source") != "validated_champion_model" or row.get("_shadow_only"):
             continue
