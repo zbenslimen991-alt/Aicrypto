@@ -357,7 +357,9 @@ def train_decision_policy(samples, expected_features=None, expected_schema_hash=
     if entry_timing:
         head_status["entry_timing"]={"status":"trained","samples":entry_timing["samples"],
                                      "horizon_minutes":60,"label_version":1}
-    return {"version":4,"walk_forward_validation":walk_forward,
+    return {"version":5,"training_method":"per_head_tune_selected_estimators",
+            "validation_method":"purged_chronological_60_20_20",
+            "walk_forward_validation":walk_forward,
             "input_size":(len(rows[0][1]) if rows else expected_features),
             "input_samples":len(source_samples),"trained_samples":len(rows),
             "duplicate_samples":duplicate_samples,
