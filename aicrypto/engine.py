@@ -1383,6 +1383,10 @@ def run_cycle(state):
             state["counterfactual_signals"].append(signal)
         else:
             state["counterfactual_pending_entries"].append(pending)
+    if counterfactual_candidates:
+        log.info("COUNTERFACTUAL_SHADOW_SELECTION selected=%s pending=%s open=%s live_authority=none",
+                 len(counterfactual_candidates),len(state["counterfactual_pending_entries"]),
+                 sum(1 for row in state["counterfactual_signals"] if row.get("status")=="OPEN"))
     # Closed counterfactual signals have already been converted to durable learning
     # samples above; retain only active positions here so a 48h hold is never truncated.
     state["counterfactual_signals"]=[
