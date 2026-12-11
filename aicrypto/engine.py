@@ -56,6 +56,7 @@ from .adaptive_learning import (build_adaptive_learning,build_entry_learning,
 from .strategy_lab import backtest_pattern_strategies
 from .intelligence import (validate_mutations,build_ai_intelligence,market_correlations,market_regime,
                             market_memory,signal_quality,portfolio_risk_monitor,outcome_learning_insights,model_drift)
+from .advanced_research import build_advanced_research
 
 log=logging.getLogger(__name__)
 
@@ -1599,6 +1600,15 @@ def run_cycle(state):
     state["ai_intelligence"]["model_drift"]=model_drift(
         state.get("closed_samples",[]),[{"id":name} for name in feature_names],
         expected_schema_hash=feature_schema_hash
+    )
+    # Research-only AI improvements: never feeds the Champion live-entry gate.
+    state["ai_intelligence"]["advanced_research"]=build_advanced_research(
+        state.get("closed_samples",[]),
+        watchlist=state.get("ai_intelligence",{}).get("signal_quality_watchlist",[]),
+        correlations=state.get("ai_intelligence",{}).get("market_correlations",{}),
+        decision_policy=state.get("decision_policy",{}),
+        drift=state.get("ai_intelligence",{}).get("model_drift",{}),
+        evolution=state.get("genetic_evolution_status",{})
     )
     state["adaptive_learning"]=state["ai_intelligence"]["adaptive_learning"]
     state["ai_intelligence"]["pattern_discovery"]={
