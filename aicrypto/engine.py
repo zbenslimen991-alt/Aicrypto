@@ -1749,6 +1749,7 @@ def run_cycle(state):
         "source_samples":(state.get("pattern_discovery") or {}).get("source_samples",0),
         "schema_migration_compatible_samples":(state.get("pattern_discovery") or {}).get("schema_migration_compatible_samples",0),
         "schema_migration_incompatible_samples":(state.get("pattern_discovery") or {}).get("schema_migration_incompatible_samples",0),
+        "projection_invalid_samples":(state.get("pattern_discovery") or {}).get("projection_invalid_samples",0),
         "features_examined":(state.get("pattern_discovery") or {}).get("features_examined",0),
         "candidate_patterns":(state.get("pattern_discovery") or {}).get("candidate_patterns",0),
         "validated_patterns":(state.get("pattern_discovery") or {}).get("validated_patterns",[]),
@@ -1775,6 +1776,7 @@ def run_cycle(state):
         "live_entry_gate":"validated_champion_probability_threshold",
         "multi_head_role":"validated_heads_adjust_ranking_only",
         "walk_forward_validation":(state.get("decision_policy") or {}).get("walk_forward_validation",{}),
+        "schema_migration":(state.get("decision_policy") or {}).get("schema_migration",{}),
         "level_model_samples":((state.get("decision_policy") or {}).get("levels") or {}).get("samples",0),
         "trained_at":(state.get("decision_policy") or {}).get("trained_at"),
         "status":"multi_head_supervised" if (state.get("decision_policy") or {}).get("heads") else "learning_from_closed_signals"
