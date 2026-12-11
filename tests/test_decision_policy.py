@@ -48,7 +48,8 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
         for i,row in enumerate(samples):
             row["signal_id"]=str(i)
         policy=train_decision_policy(samples)
-        self.assertEqual(policy["version"],4)
+        self.assertEqual(policy["version"],5)
+        self.assertEqual(policy["training_method"],"per_head_tune_selected_estimators")
         self.assertIn("profitability",policy["heads"])
         self.assertIn("expected_return",policy["heads"])
         self.assertIn("downside_risk",policy["heads"])
@@ -77,6 +78,10 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
         self.assertEqual(validation["gap_hours"],4)
         self.assertIn("threshold",validation["heads"]["profitability"])
         self.assertIn("risk_limit_pct",validation["heads"]["downside_risk"])
+        self.assertIn(validation["heads"]["expected_return"]["selected_algorithm"],
+                      ("hist_gradient_boosting","random_forest","extra_trees"))
+        self.assertIn(validation["heads"]["entry_timing"]["selected_algorithm"],
+                      ("hist_gradient_boosting","random_forest","extra_trees"))
 
     def _fully_validated_policy(self):
         names=("profitability","expected_return","downside_risk","entry_timing")
