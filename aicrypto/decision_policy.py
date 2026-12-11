@@ -51,9 +51,12 @@ def _walk_forward_validation(rows, min_train=40, min_test=10, gap_ms=4*60*60*100
             continue
     ordered.sort(key=lambda item:(item[3],str(item[0].get("signal_id",""))))
     n=len(ordered)
+    required_heads=("profitability","expected_return","downside_risk","entry_timing")
     result={"status":"insufficient_temporal_data","method":"purged_chronological_60_20_20",
             "gap_hours":4,"samples":n,"train_samples":0,"tune_samples":0,"test_samples":0,
-            "heads":{}}
+            "heads":{},"validated_heads":[],"all_heads_validated":False,
+            "head_status":{name:{"status":"not_evaluated","validated":False,
+                "reason_code":"insufficient_temporal_data"} for name in required_heads}}
     if n < min_train+min_test+10:
         return result
     train_end=max(min_train,int(n*.60))
@@ -75,6 +78,10 @@ def _walk_forward_validation(rows, min_train=40, min_test=10, gap_ms=4*60*60*100
                    "tune_to_test_gap_ms":
                    test_start-max((item[4] for item in tune),default=0)})
     if len(train)<min_train or len(tune)<5 or len(test)<min_test:
+        reason=("insufficient_after_temporal_embargo" if len(train)<min_train or len(tune)<5
+                else "insufficient_test_samples")
+        result["head_status"]={name:{"status":"not_evaluated","validated":False,
+            "reason_code":reason} for name in required_heads}
         return result
     X=np.stack([item[1] for item in train])
     y=np.asarray([item[2] for item in train],dtype=float)
@@ -113,6 +120,12 @@ def _walk_forward_validation(rows, min_train=40, min_test=10, gap_ms=4*60*60*100
             "threshold":threshold,"tune_balanced_accuracy":tune_balanced_accuracy,
             "validated":bool(auc>0.52 and brier<baseline and tune_balanced_accuracy>0.50),
             "samples":len(test),"tune_samples":len(tune)}
+    else:
+        metrics["profitability"]={"validated":False,"reason_code":"both_classes_required",
+            "train_positive":int(labels.sum()),"train_negative":int((1-labels).sum()),
+            "tune_positive":int(tune_labels.sum()),"tune_negative":int((1-tune_labels).sum()),
+            "test_positive":int(test_labels.sum()),"test_negative":int((1-test_labels).sum()),
+            "samples":len(test),"tune_samples":len(tune)}
     model=HistGradientBoostingRegressor(max_iter=80,learning_rate=.05,
         max_leaf_nodes=7,l2_regularization=2.0,early_stopping=False,random_state=103)
     model.fit(X,y)
@@ -144,6 +157,9 @@ def _walk_forward_validation(rows, min_train=40, min_test=10, gap_ms=4*60*60*100
             "risk_limit_pct":float(np.quantile(ry,0.75)),
             "risk_limit_source":"75th_percentile_of_walk_forward_train_labels",
             "validated":bool(risk_mae<risk_base),"samples":len(risk_test)}
+    else:
+        metrics["downside_risk"]={"validated":False,"reason_code":"insufficient_excursion_labels",
+            "train_samples":len(risk_train),"test_samples":len(risk_test)}
     timing_train=[]; timing_test=[]
     for item,target in ((train,timing_train),(test,timing_test)):
         for row,x,_,_,_ in item:
@@ -161,10 +177,23 @@ def _walk_forward_validation(rows, min_train=40, min_test=10, gap_ms=4*60*60*100
         timing_base=float(mean_absolute_error(tty,np.full(len(tty),float(np.median(ty)))))
         metrics["entry_timing"]={"mae":timing_mae,"baseline_mae":timing_base,
             "validated":bool(timing_mae<timing_base),"samples":len(timing_test)}
+    else:
+        metrics["entry_timing"]={"validated":False,"reason_code":"insufficient_entry_timing_labels",
+            "train_samples":len(timing_train),"test_samples":len(timing_test)}
     result["heads"]=metrics
-    result["validated_heads"]=[name for name,item in metrics.items() if item.get("validated")]
-    result["status"]="validated" if result["validated_heads"] else "no_head_beats_baseline"
-    result["all_heads_validated"]=len(result["validated_heads"])==4
+    result["validated_heads"]=[name for name in required_heads
+                               if bool((metrics.get(name) or {}).get("validated"))]
+    result["head_status"]={}
+    for name in required_heads:
+        item=metrics.get(name) or {}
+        passed=bool(item.get("validated"))
+        result["head_status"][name]={"status":"validated" if passed else "not_validated",
+            "validated":passed,"reason_code":item.get("reason_code") or (
+                "validated_against_walk_forward_baseline" if passed else "did_not_beat_walk_forward_baseline"),
+            "samples":item.get("samples",item.get("test_samples",0))}
+    result["all_heads_validated"]=len(result["validated_heads"])==len(required_heads)
+    result["status"]=("validated" if result["all_heads_validated"] else
+                      ("partially_validated" if result["validated_heads"] else "not_validated"))
     return result
 
 
