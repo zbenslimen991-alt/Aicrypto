@@ -6,6 +6,7 @@ from aicrypto.advanced_research import (
     diversification_advisory,
     execution_realism_audit,
     regime_expert_report,
+    level_and_entry_research,
 )
 
 
@@ -67,6 +68,26 @@ class AdvancedResearchTests(unittest.TestCase):
         self.assertAlmostEqual(report["average_execution_cost_pct"], 0.0045)
         self.assertEqual(report["exit_outcomes"]["TAKE_PROFIT"]["trades"], 1)
         self.assertEqual(rows, before)
+
+    def test_missing_auxiliary_heads_are_unavailable_not_low_uncertainty(self):
+        result = candidate_uncertainty_report([
+            {"symbol": "AAA-USDT", "timeframe": "1H", "model_probability": 0.8,
+             "multi_head_diagnostics": {}}
+        ])
+        self.assertEqual(result["candidates"][0]["uncertainty"], "unavailable")
+        self.assertEqual(result["uncertainty_counts"]["unavailable"], 1)
+
+    def test_entry_exit_research_reports_label_readiness_without_inventing_path_order(self):
+        rows = [{"max_favorable_pct": 0.04, "max_adverse_pct": 0.01,
+                 "entry_timing_label_version": 1, "best_entry_pullback_pct": 0.005,
+                 "entry_timing_observed_bars": 12}]
+        result = level_and_entry_research(rows, {
+            "levels": {"samples": 100}, "entry_timing": {"samples": 80},
+            "walk_forward_validation": {"heads": {"entry_timing": {"validated": True}}}
+        })
+        self.assertEqual(result["valid_smart_entry_labels"], 1)
+        self.assertFalse(result["exit_path_ordering_available"])
+        self.assertEqual(result["existing_entry_timing_head_samples"], 80)
 
     def test_regime_expert_needs_chronological_holdout(self):
         rows = []
