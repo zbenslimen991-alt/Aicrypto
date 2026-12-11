@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 
-from aicrypto.decision_policy import train_decision_policy, select_strategy, predict_levels, predict_decision_heads
+from aicrypto.decision_policy import (train_decision_policy, select_strategy, predict_levels,\n    predict_decision_heads, decision_policy_readiness, evaluate_decision_heads)
 from aicrypto.paper import create_signal, update_signal
 
 
@@ -72,7 +72,77 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
         self.assertGreaterEqual(validation["tune_to_test_gap_ms"],4*60*60*1000)
         self.assertIn("expected_return",validation["heads"])
         self.assertIn("downside_risk",validation["heads"])
+        self.assertIn("entry_timing",validation["heads"])
         self.assertEqual(validation["gap_hours"],4)
+        self.assertIn("threshold",validation["heads"]["profitability"])
+        self.assertIn("risk_limit_pct",validation["heads"]["downside_risk"])
+
+    def _fully_validated_policy(self):
+        names=("profitability","expected_return","downside_risk","entry_timing")
+        return {
+            "heads": {
+                "profitability":{"model":"present"},
+                "expected_return":{"model":"present"},
+                "downside_risk":{"model":"present"},
+            },
+            "entry_timing":{"model":"present"},
+            "head_status":{name:{"status":"trained"} for name in names},
+            "walk_forward_validation":{
+                "status":"validated","heads":{
+                    "profitability":{"validated":True,"threshold":0.60},
+                    "expected_return":{"validated":True},
+                    "downside_risk":{"validated":True,"risk_limit_pct":0.025},
+                    "entry_timing":{"validated":True},
+                }
+            }
+        }
+
+    def test_all_four_heads_are_mandatory_and_approve_together(self):
+        policy=self._fully_validated_policy()
+        diagnostics={"profit_probability":0.72,"expected_net_return":0.008,
+                     "predicted_adverse_pct":0.018,"predicted_pullback_pct":0.012}
+        readiness=decision_policy_readiness(policy)
+        self.assertTrue(readiness["ready"],readiness)
+        decision=evaluate_decision_heads(diagnostics,policy)
+        self.assertTrue(decision["accepted"],decision)
+        self.assertEqual(decision["failed_heads"],[])
+
+    def test_missing_or_unvalidated_head_fails_closed(self):
+        policy=self._fully_validated_policy()
+        del policy["entry_timing"]
+        readiness=decision_policy_readiness(policy)
+        self.assertFalse(readiness["ready"])
+        decision=evaluate_decision_heads(
+            {"profit_probability":0.9,"expected_net_return":0.02,
+             "predicted_adverse_pct":0.01,"predicted_pullback_pct":0.01},policy
+        )
+        self.assertFalse(decision["accepted"])
+        self.assertEqual(decision["reason"],"mandatory_heads_not_ready")
+
+    def test_each_head_can_veto_a_champion_candidate(self):
+        policy=self._fully_validated_policy()
+        base={"profit_probability":0.72,"expected_net_return":0.008,
+              "predicted_adverse_pct":0.018,"predicted_pullback_pct":0.012}
+        cases=[
+            ("profitability",{"profit_probability":0.59}),
+            ("expected_return",{"expected_net_return":-0.001}),
+            ("downside_risk",{"predicted_adverse_pct":0.026}),
+            ("entry_timing",{"predicted_pullback_pct":0.041}),
+        ]
+        for name,override in cases:
+            with self.subTest(head=name):
+                decision=evaluate_decision_heads({**base,**override},policy)
+                self.assertFalse(decision["accepted"])
+                self.assertIn(name,decision["failed_heads"])
+
+    def test_missing_head_prediction_fails_closed(self):
+        policy=self._fully_validated_policy()
+        diagnostics={"profit_probability":0.72,"expected_net_return":0.008,
+                     "predicted_adverse_pct":0.018}
+        decision=evaluate_decision_heads(diagnostics,policy)
+        self.assertFalse(decision["accepted"])
+        self.assertEqual(decision["reason"],"mandatory_head_prediction_missing")
+        self.assertIn("entry_timing",decision["missing_predictions"])
 
     def test_multi_head_models_wait_for_sufficient_closed_samples(self):
         policy=train_decision_policy(self.make_samples(10))
