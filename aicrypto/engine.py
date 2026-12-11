@@ -1485,22 +1485,35 @@ def run_cycle(state):
     }
     # Existing signals were advanced before Champion selection and market scoring.
     # Keep the complete closed-signal history; SQLite is the durable canonical store.
-    # Separate supervised heads: expected strategy return + future price excursions.
-    policy_input_size=len(feature_names)
-    current_policy=state.get("decision_policy") or {}
-    if (closed or not current_policy or current_policy.get("input_size") != policy_input_size
-            or current_policy.get("feature_schema_hash") != feature_schema_hash):
-        state["decision_policy"]=train_decision_policy(
-            state["closed_samples"], expected_features=policy_input_size,
-            expected_schema_hash=feature_schema_hash
-        )
-        state["decision_policy"]["trained_at"]=datetime.now(timezone.utc).isoformat()
-
-    # Prepare the complete closed-signal history once and share it with discovery
-    # and genetic validation. Historical samples are never discarded.
+    # Migrate the complete canonical history before any feature-dependent learner.
+    # This preserves every original row while giving current-schema consumers a
+    # consistent feature vector; incompatible rows remain in canonical storage.
     all_mutation_samples=[row for row in state.get("closed_samples",[]) if isinstance(row,dict)]
     compatible_closed_samples,schema_migration_failures=_migrate_samples_to_schema(
         all_mutation_samples,feature_schemas,feature_names,feature_schema_hash)
+    schema_migration_report={
+        "source_samples":len(all_mutation_samples),
+        "compatible_samples":len(compatible_closed_samples),
+        "incompatible_samples":schema_migration_failures,
+        "current_schema_samples":sum(1 for row in all_mutation_samples
+                                     if row.get("feature_schema_hash")==feature_schema_hash),
+        "migrated_samples":max(0,len(compatible_closed_samples)-sum(
+            1 for row in all_mutation_samples if row.get("feature_schema_hash")==feature_schema_hash))
+    }
+
+    # Separate supervised heads: expected strategy return + future price excursions.
+    # Train from the migrated full history, never from a recent-only slice.
+    policy_input_size=len(feature_names)
+    current_policy=state.get("decision_policy") or {}
+    if (closed or not current_policy or current_policy.get("input_size") != policy_input_size
+            or current_policy.get("feature_schema_hash") != feature_schema_hash
+            or current_policy.get("schema_incompatible_samples",0)>0):
+        state["decision_policy"]=train_decision_policy(
+            compatible_closed_samples, expected_features=policy_input_size,
+            expected_schema_hash=feature_schema_hash
+        )
+        state["decision_policy"]["trained_at"]=datetime.now(timezone.utc).isoformat()
+        state["decision_policy"]["schema_migration"]=dict(schema_migration_report)
 
     # Deep Pattern Discovery uses every closed sample, but runs in batches instead
     # of repeating an expensive full-history search after every single closure.
@@ -1521,11 +1534,19 @@ def run_cycle(state):
         profiler.mark("sample_schema_migration")
         # Pattern gates refer to registry IDs, so remove the inserted news block and
         # keep the exact registry order for this discovery-only view.
-        registry_feature_names=[registry[i].get("id",f"feature_{i}") for i in range(len(registry))]
+        # The live vector is core + news + evolved + market-context. Discovery
+        # consumes only registry features, in exactly core/evolved order.
+        registry_feature_order=list(core_indices)+list(evolved_indices)
+        registry_feature_names=[registry[i].get("id",f"feature_{i}") for i in registry_feature_order]
+        core_end=len(core_indices)
+        evolved_end=core_end+len(news_features)+len(evolved_indices)
         for sample in pattern_samples:
-            x=np.asarray(sample.get("x",[]),dtype=np.float32)
-            sample["x"]=np.concatenate((x[:len(core_indices)],
-                x[len(core_indices)+len(news_features):])).tolist()
+            x=np.asarray(sample.get("x",[]),dtype=np.float32).reshape(-1)
+            if len(x)!=len(feature_names):
+                sample["x"]=[]
+                continue
+            sample["x"]=np.concatenate((x[:core_end],
+                x[core_end+len(news_features):evolved_end])).tolist()
         state["pattern_discovery"]=discover_feature_interactions(
             pattern_samples, registry_feature_names,
             max_features=18, min_total_samples=120,
@@ -1672,9 +1693,16 @@ def run_cycle(state):
         expected_schema_hash=feature_schema_hash
     )
     state["ai_intelligence"]["model_drift"]=model_drift(
-        state.get("closed_samples",[]),[{"id":name} for name in feature_names],
+        compatible_closed_samples,[{"id":name} for name in feature_names],
         expected_schema_hash=feature_schema_hash
     )
+    state["ai_intelligence"]["model_drift"].update({
+        "schema_migration_source_samples":schema_migration_report["source_samples"],
+        "schema_migration_compatible_samples":schema_migration_report["compatible_samples"],
+        "schema_migration_incompatible_samples":schema_migration_report["incompatible_samples"],
+        "schema_migration_migrated_samples":schema_migration_report["migrated_samples"],
+        "schema_excluded_samples":schema_migration_report["incompatible_samples"]
+    })
     # Research-only AI improvements: never feeds the Champion live-entry gate.
     state["ai_intelligence"]["advanced_research"]=build_advanced_research(
         state.get("closed_samples",[]),
