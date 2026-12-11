@@ -49,7 +49,8 @@ def _restore_model_checkpoint(input_size, checkpoints, learning_rate=.0002):
         ";".join(errors) if errors else "no_usable_checkpoint"
     )
 
-from .decision_policy import (train_decision_policy,select_strategy,predict_levels,predict_decision_heads,\n                                decision_policy_readiness,evaluate_decision_heads)
+from .decision_policy import (train_decision_policy,select_strategy,predict_levels,predict_decision_heads,
+                                decision_policy_readiness,evaluate_decision_heads)
 from .pattern_discovery import discover_feature_interactions
 from .adaptive_learning import (build_adaptive_learning,build_entry_learning,
                                 entry_learning_adjustment,strategy_learning_adjustment)
