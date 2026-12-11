@@ -360,7 +360,10 @@ def counterfactual_opportunity_shortlist(candidates, open_symbols=None, selected
     """
     blocked = set(open_symbols or ())
     blocked.update(str(row.get("symbol")) for row in (selected or []) if row.get("symbol"))
-    ranked = sorted((row for row in (candidates or []) if isinstance(row, dict)),
+    ranked = sorted((row for row in (candidates or [])
+                     if isinstance(row, dict)
+                     and row.get("decision_source") == "validated_champion_model"
+                     and not row.get("_shadow_only")),
                     key=lambda row: float(row.get("score") or 0.0), reverse=True)
     result = []
     seen = set()
