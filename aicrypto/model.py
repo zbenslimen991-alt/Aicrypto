@@ -156,8 +156,8 @@ class DeepSignalModel:
         except (KeyError,TypeError,ValueError,OverflowError):
             return False
 
-    def train_closed_samples(self, samples, epochs=1):
-        """Train only on supplied closed-signal samples; preserve scaler history across cycles."""
+    def train_closed_samples(self, samples, epochs=1, sample_weights=None):
+        """Train on every valid closed sample with optional bounded, normalized importance weights."""
         valid = []
         for sample in samples:
             try:
@@ -172,6 +172,14 @@ class DeepSignalModel:
                     "rejected": len(samples) - len(valid)}
         xs = np.asarray([item[0] for item in valid], dtype=np.float32)
         ys = np.asarray([[item[1]] for item in valid], dtype=np.float32)
+        if sample_weights is None:
+            weights = np.ones(len(valid), dtype=np.float32)
+        else:
+            supplied = np.asarray(sample_weights, dtype=np.float32).reshape(-1)
+            if len(supplied) != len(valid) or not np.isfinite(supplied).all() or np.any(supplied <= 0):
+                raise ValueError("sample_weights_must_be_finite_positive_and_match_valid_samples")
+            weights = np.clip(supplied, 0.25, 4.0)
+            weights = weights / max(float(weights.mean()), 1e-8)
         self._update_scaler(xs)
         xs = self._normalize(xs)
         trained = 0
@@ -186,7 +194,10 @@ class DeepSignalModel:
                     acts.append(a)
                 z = a @ self.w[-1] + self.b[-1]
                 pred = 1 / (1 + np.exp(-np.clip(z, -30, 30)))
-                delta = pred - ys[i:i + 1]
+                # Weighted binary cross-entropy: retain every positive/negative
+                # observation while correcting class imbalance without letting a
+                # small minority class dominate the gradient.
+                delta = (pred - ys[i:i + 1]) * weights[i]
                 gw = [None] * len(self.w)
                 gb = [None] * len(self.b)
                 gw[-1] = acts[-1].T @ delta
