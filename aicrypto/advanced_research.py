@@ -349,3 +349,31 @@ def build_advanced_research(samples, watchlist=None, correlations=None,
             "promotion_requires_existing_independent_validation": True
         }
     }
+
+
+def counterfactual_opportunity_shortlist(candidates, open_symbols=None, selected=None,
+                                         top_n=10, limit=5):
+    """Select a bounded shadow cohort from Champion-approved ranks below live top-N.
+
+    These opportunities are observational only: callers must keep their ledger
+    separate from live open-symbol and pending-entry guards.
+    """
+    blocked = set(open_symbols or ())
+    blocked.update(str(row.get("symbol")) for row in (selected or []) if row.get("symbol"))
+    ranked = sorted((row for row in (candidates or []) if isinstance(row, dict)),
+                    key=lambda row: float(row.get("score") or 0.0), reverse=True)
+    result = []
+    seen = set()
+    for rank, row in enumerate(ranked, start=1):
+        if rank <= max(0, int(top_n)):
+            continue
+        if row.get("decision_source") != "validated_champion_model" or row.get("_shadow_only"):
+            continue
+        symbol = str(row.get("symbol") or "")
+        if not symbol or symbol in blocked or symbol in seen:
+            continue
+        seen.add(symbol)
+        result.append({**row, "_counterfactual_rank": rank})
+        if len(result) >= max(0, int(limit)):
+            break
+    return result
