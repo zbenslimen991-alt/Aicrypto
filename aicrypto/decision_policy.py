@@ -220,19 +220,23 @@ def _walk_forward_validation(rows, min_train=40, min_test=10, gap_ms=4*60*60*100
         # that label; otherwise the first global 60% can contain zero eligible
         # examples and the head can never validate despite thousands of samples.
         eligible=[]
-        for item in ordered:
+        for row,x,net_return in rows:
             try:
-                value=float(item[0][key])
-                if (np.isfinite(value) and value>=0
-                        and (extra_check is None or extra_check(item[0]))):
-                    eligible.append(item)
+                entry=int(row.get("entry_ts") or 0)
+                closed=int(row.get("closed_ts") or 0)
+                value=float(row[key])
+                if (entry>0 and closed>=entry and np.isfinite(value) and value>=0
+                        and (extra_check is None or extra_check(row))):
+                    eligible.append((row,x,net_return,entry,closed))
             except (KeyError,TypeError,ValueError,OverflowError):
                 continue
-        if len(eligible)<min_train+min_test+5:
+        eligible.sort(key=lambda item:(item[3],str(item[0].get("signal_id",""))))
+        min_head_train,min_head_test,gap_ms=40,10,4*60*60*1000
+        if len(eligible)<min_head_train+min_head_test+5:
             return [],[],[]
         count=len(eligible)
-        head_train_end=max(min_train,int(count*.60))
-        head_tune_end=min(max(head_train_end+5,int(count*.80)),count-min_test)
+        head_train_end=max(min_head_train,int(count*.60))
+        head_tune_end=min(max(head_train_end+5,int(count*.80)),count-min_head_test)
         train_raw=eligible[:head_train_end]
         tune_raw=eligible[head_train_end:head_tune_end]
         test_raw=eligible[head_tune_end:]
