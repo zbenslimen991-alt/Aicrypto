@@ -83,6 +83,25 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
         self.assertIn(validation["heads"]["entry_timing"]["selected_algorithm"],
                       ("hist_gradient_boosting","random_forest","extra_trees"))
 
+    def test_sparse_recent_entry_timing_labels_get_their_own_purged_split(self):
+        samples=self.make_samples(100)
+        # Simulate a label introduced late: the earliest half of the history has
+        # no observed 12-bar entry-timing outcome.
+        for row in samples[:100]:
+            row.pop("best_entry_pullback_pct",None)
+            row["entry_timing_label_version"]=0
+            row["entry_timing_observed_bars"]=0
+        policy=train_decision_policy(samples)
+        timing=(policy["walk_forward_validation"]["heads"]["entry_timing"])
+        self.assertGreater(timing.get("train_samples",0),0,timing)
+        self.assertGreater(timing.get("tune_samples",0),0,timing)
+        self.assertGreater(timing.get("test_samples",0),0,timing)
+        self.assertIn(timing.get("selected_algorithm"),
+                      ("hist_gradient_boosting","random_forest","extra_trees"))
+        self.assertGreaterEqual(
+            policy["walk_forward_validation"].get("gap_hours",0),4
+        )
+
     def _fully_validated_policy(self):
         names=("profitability","expected_return","downside_risk","entry_timing")
         return {

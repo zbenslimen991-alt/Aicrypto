@@ -24,6 +24,17 @@ class FeatureTests(unittest.TestCase):
         self.assertTrue(all(x["origin"] in {"elite_recombination","genetic_exploration"} for x in candidates))
         self.assertTrue(all(x["generation"]==7 for x in candidates))
 
+    def test_mutation_archive_combinations_are_not_retested(self):
+        registry=build_registry(3000)
+        previous={"id":"old-rejected","status":"rejected","base":"rsi",
+                  "other":"momentum","operation":"mul","window":14,"transform":"raw",
+                  "walk_forward":{"average_return":-0.01,"profit_factor":0.4}}
+        candidates=mutate_candidates(registry,30,generation=99,parents=[previous],stagnation=35)
+        signatures={(row["base"],row["other"],row["operation"],row["window"],row["transform"])
+                    for row in candidates}
+        self.assertNotIn(("rsi","momentum","mul",14,"raw"),signatures)
+        self.assertTrue(all(row["stagnation_at_generation"]==35 for row in candidates))
+
     def test_expanded_candle_patterns_are_registered_without_duplicates(self):
         registry=ensure_pattern_features(build_registry(3000))
         names={x.get("pattern") for x in registry if x.get("kind")=="candle_pattern"}

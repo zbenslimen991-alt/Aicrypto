@@ -213,9 +213,47 @@ def _walk_forward_validation(rows, min_train=40, min_test=10, gap_ms=4*60*60*100
 
     timing_check=lambda row:(int(row.get("entry_timing_label_version",0))==1
                              and int(row.get("entry_timing_observed_bars",0))>=12)
-    timing_train=_target_pairs(train,"best_entry_pullback_pct",timing_check)
-    timing_tune=_target_pairs(tune,"best_entry_pullback_pct",timing_check)
-    timing_test=_target_pairs(test,"best_entry_pullback_pct",timing_check)
+
+    def _purged_target_partitions(key, extra_check=None):
+        # Some supervised labels (especially entry timing) were introduced after
+        # the original signal history. Partition only rows that actually carry
+        # that label; otherwise the first global 60% can contain zero eligible
+        # examples and the head can never validate despite thousands of samples.
+        eligible=[]
+        for item in ordered:
+            try:
+                value=float(item[0][key])
+                if (np.isfinite(value) and value>=0
+                        and (extra_check is None or extra_check(item[0]))):
+                    eligible.append(item)
+            except (KeyError,TypeError,ValueError,OverflowError):
+                continue
+        if len(eligible)<min_train+min_test+5:
+            return [],[],[]
+        count=len(eligible)
+        head_train_end=max(min_train,int(count*.60))
+        head_tune_end=min(max(head_train_end+5,int(count*.80)),count-min_test)
+        train_raw=eligible[:head_train_end]
+        tune_raw=eligible[head_train_end:head_tune_end]
+        test_raw=eligible[head_tune_end:]
+        if not tune_raw or not test_raw:
+            return [],[],[]
+        tune_start=min(item[3] for item in tune_raw)
+        head_train=[item for item in train_raw if item[4]<=tune_start-gap_ms]
+        test_start=min(item[3] for item in test_raw)
+        head_tune=[item for item in tune_raw if item[4]<=test_start-gap_ms]
+        return (
+            [(item[0],item[1],item[2]) for item in head_train],
+            [(item[0],item[1],item[2]) for item in head_tune],
+            [(item[0],item[1],item[2]) for item in test_raw]
+        )
+
+    timing_train_rows,timing_tune_rows,timing_test_rows=_purged_target_partitions(
+        "best_entry_pullback_pct",timing_check
+    )
+    timing_train=_target_pairs(timing_train_rows,"best_entry_pullback_pct",timing_check)
+    timing_tune=_target_pairs(timing_tune_rows,"best_entry_pullback_pct",timing_check)
+    timing_test=_target_pairs(timing_test_rows,"best_entry_pullback_pct",timing_check)
     metrics["entry_timing"]=_evaluate_regression_head(
         "entry_timing",timing_train,timing_tune,timing_test,109,"median")
 
@@ -358,7 +396,7 @@ def train_decision_policy(samples, expected_features=None, expected_schema_hash=
         head_status["entry_timing"]={"status":"trained","samples":entry_timing["samples"],
                                      "horizon_minutes":60,"label_version":1}
     return {"version":5,"training_method":"per_head_tune_selected_estimators",
-            "validation_method":"purged_chronological_60_20_20",
+            "validation_method":"purged_chronological_60_20_20_per_head_eligible_cohort",
             "walk_forward_validation":walk_forward,
             "input_size":(len(rows[0][1]) if rows else expected_features),
             "input_samples":len(source_samples),"trained_samples":len(rows),

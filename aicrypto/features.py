@@ -149,7 +149,16 @@ def mutate_candidates(registry,batch_size=50,generation=0,parents=None,stagnatio
     seen={(s.get("base"),s.get("other"),s.get("operation"),int(s.get("window",0)),s.get("transform")) for s in registry}
     pool=[]
     for parent in parents or []:
-        if not isinstance(parent,dict) or parent.get("base") not in BASES or parent.get("other") not in BASES:
+        if not isinstance(parent,dict):
+            continue
+        try:
+            # A rejected candidate is useful evidence for ranking and diagnostics,
+            # but its exact feature recipe must not be regenerated indefinitely.
+            seen.add((parent.get("base"),parent.get("other"),parent.get("operation"),
+                      int(parent.get("window",0)),parent.get("transform")))
+        except (TypeError,ValueError,OverflowError):
+            pass
+        if parent.get("base") not in BASES or parent.get("other") not in BASES:
             continue
         if parent.get("status") not in {"validated_candidate","rejected"}:
             continue
@@ -169,7 +178,7 @@ def mutate_candidates(registry,batch_size=50,generation=0,parents=None,stagnatio
         if (index > 0 and rng.random()<explore_ratio) or not elite:
             base=rng.choice(BASES);other=rng.choice([v for v in BASES if v!=base])
             window=rng.choice(WINDOWS);op=rng.choice(ops);transform=rng.choice(transforms)
-            origin="adaptive_exploration" if stagnation>=5 else "genetic_exploration"
+            origin="breakthrough_exploration" if stagnation>=30 else ("adaptive_exploration" if stagnation>=5 else "genetic_exploration")
         else:
             parent=rng.choice(elite[:max(1,min(len(elite),12 if stagnation<10 else 30))])
             base=str(parent["base"]);other=str(parent["other"])
