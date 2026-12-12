@@ -966,14 +966,14 @@ def run_cycle(state):
         for row in state["pending_entries"]:
             item=dict(row)
             item.update({"status":"CANCELLED",
-                         "cancel_reason":"mandatory_decision_heads_not_ready",
+                         "cancel_reason":"minimum_validated_decision_heads_not_met",
                          "cancel_detail":pending_head_readiness.get("missing_requirements",[]),
                          "expired_ts":pending_now})
             cancelled.append(item)
         if cancelled:
             state["pending_entry_history"]=(state["pending_entry_history"]+cancelled)[-500:]
             state["pending_entries"]=[]
-            log.warning("MANDATORY_HEAD_GUARD cancelled_pending=%s missing=%s",
+            log.warning("VALIDATED_HEAD_GUARD cancelled_pending=%s missing=%s",
                         len(cancelled),pending_head_readiness.get("missing_requirements"))
     # Cooldown freezes pending entries without cancelling or modifying them.
     # OPEN signals still receive normal TP/SL/trailing/time-exit management above.
@@ -1261,7 +1261,7 @@ def run_cycle(state):
                                           "reason":(
                                               "champion_performance_degraded"
                                               if champion_ready and entry_tier is not None and performance_monitor.get("pause_new_entries")
-                                              else "all_four_heads_approved_and_champion_threshold_met"
+                                              else "validated_heads_approved_and_champion_threshold_met"
                                               if champion_ready and entry_tier is not None
                                               else head_gate.get("reason") if champion_ready and not head_gate.get("accepted")
                                               else "champion_unavailable_no_entry" if not champion_ready
@@ -1448,7 +1448,7 @@ def run_cycle(state):
         "entry_execution":"wait_for_smart_zone_touch",
         "pending_entries":len(state.get("pending_entries",[])),
         "ranking":"quality_adjusted_score_desc_top_10_no_backfill",
-        "live_entry_gate":"champion_threshold_and_all_four_walk_forward_validated_heads",
+        "live_entry_gate":"champion_threshold_and_at_least_two_walk_forward_validated_heads",
         "mandatory_decision_heads":decision_policy_readiness(state.get("decision_policy",{})),
         "entries_paused":bool(entries_paused),
         "pause_reason":"champion_24h_cooldown" if entries_paused else None
@@ -1733,9 +1733,16 @@ def run_cycle(state):
         "entry_timing_horizon_minutes":((state.get("decision_policy") or {}).get("entry_timing") or {}).get("horizon_minutes",60),
         "training_data":state.get("decision_policy_training_data",{}),
         "live_entry_gate":"champion_threshold_and_all_four_walk_forward_validated_heads",
-        "multi_head_role":"all_four_heads_are_mandatory_live_entry_vetoes",
+        "multi_head_role":"each_validated_head_is_a_veto; minimum_two_validated_heads_required",
         "mandatory_heads_required":["profitability","expected_return","downside_risk","entry_timing"],
+        "minimum_validated_heads":2,
         "mandatory_heads_readiness":decision_policy_readiness(state.get("decision_policy",{})),
+        "head_validation_diagnostics":{
+            name:dict(((state.get("decision_policy") or {}).get("walk_forward_validation") or {}).get("heads",{}).get(name) or {},
+                      status=(((state.get("decision_policy") or {}).get("walk_forward_validation") or {}).get("head_status",{}).get(name) or {}).get("status"),
+                      reason_code=(((state.get("decision_policy") or {}).get("walk_forward_validation") or {}).get("head_status",{}).get(name) or {}).get("reason_code"))
+            for name in ("profitability","expected_return","downside_risk","entry_timing")
+        },
         "walk_forward_validation":(state.get("decision_policy") or {}).get("walk_forward_validation",{}),
         "schema_migration":(state.get("decision_policy") or {}).get("schema_migration",{}),
         "level_model_samples":((state.get("decision_policy") or {}).get("levels") or {}).get("samples",0),

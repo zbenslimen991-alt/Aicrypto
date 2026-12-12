@@ -132,9 +132,24 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
         self.assertTrue(decision["accepted"],decision)
         self.assertEqual(decision["failed_heads"],[])
 
-    def test_missing_or_unvalidated_head_fails_closed(self):
+    def test_two_validated_heads_are_sufficient_and_only_they_are_vetoes(self):
         policy=self._fully_validated_policy()
-        del policy["entry_timing"]
+        validation=policy["walk_forward_validation"]["heads"]
+        validation["profitability"]["validated"]=False
+        validation["expected_return"]["validated"]=False
+        diagnostics={"profit_probability":0.01,"expected_net_return":-0.02,
+                     "predicted_adverse_pct":0.018,"predicted_pullback_pct":0.012}
+        readiness=decision_policy_readiness(policy)
+        self.assertTrue(readiness["ready"],readiness)
+        self.assertEqual(set(readiness["validated_heads"]),{"downside_risk","entry_timing"})
+        decision=evaluate_decision_heads(diagnostics,policy)
+        self.assertTrue(decision["accepted"],decision)
+        self.assertEqual(set(decision["active_heads"]),{"downside_risk","entry_timing"})
+
+    def test_fewer_than_two_validated_heads_fails_closed(self):
+        policy=self._fully_validated_policy()
+        policy["walk_forward_validation"]["heads"]["entry_timing"]["validated"]=False
+        policy["entry_timing"]={}
         readiness=decision_policy_readiness(policy)
         self.assertFalse(readiness["ready"])
         decision=evaluate_decision_heads(
@@ -142,7 +157,7 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
              "predicted_adverse_pct":0.01,"predicted_pullback_pct":0.01},policy
         )
         self.assertFalse(decision["accepted"])
-        self.assertEqual(decision["reason"],"mandatory_heads_not_ready")
+        self.assertEqual(decision["reason"],"minimum_validated_heads_not_met")
 
     def test_each_head_can_veto_a_champion_candidate(self):
         policy=self._fully_validated_policy()

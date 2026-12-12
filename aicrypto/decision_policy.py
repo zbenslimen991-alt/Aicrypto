@@ -442,13 +442,14 @@ def select_strategy(candidates, features, policy, samples, timeframe, regime):
     return names[0],"regime_fallback",None
 
 
-def decision_policy_readiness(policy):
-    """Fail closed unless all four heads are trained and walk-forward validated."""
+def decision_policy_readiness(policy, min_validated_heads=2):
+    """Require at least two trained heads independently validated on walk-forward Test."""
     policy=policy if isinstance(policy,dict) else {}
     validation=policy.get("walk_forward_validation") or {}
     metrics=validation.get("heads") or {}
     head_status=policy.get("head_status") or {}
     required=("profitability","expected_return","downside_risk","entry_timing")
+    available=[]
     missing=[]
     for name in required:
         trained=(head_status.get(name) or {}).get("status")=="trained"
@@ -456,76 +457,99 @@ def decision_policy_readiness(policy):
         model_present=(bool((policy.get("entry_timing") or {}).get("model"))
                        if name=="entry_timing" else
                        bool(((policy.get("heads") or {}).get(name) or {}).get("model")))
-        if not trained:
-            missing.append(name+":not_trained")
-        elif not model_present:
-            missing.append(name+":model_missing")
-        elif not validated:
-            missing.append(name+":not_walk_forward_validated")
-    risk_limit=(metrics.get("downside_risk") or {}).get("risk_limit_pct")
-    threshold=(metrics.get("profitability") or {}).get("threshold")
-    try:
-        if risk_limit is None or not np.isfinite(float(risk_limit)):
-            missing.append("downside_risk:limit_unavailable")
-    except (TypeError,ValueError,OverflowError):
-        missing.append("downside_risk:limit_unavailable")
-    try:
-        if threshold is None or not np.isfinite(float(threshold)):
-            missing.append("profitability:threshold_unavailable")
-    except (TypeError,ValueError,OverflowError):
-        missing.append("profitability:threshold_unavailable")
-    return {"ready":not missing,"required_heads":list(required),
-            "validated_heads":[name for name in required
-                               if (metrics.get(name) or {}).get("validated")],
-            "missing_requirements":missing,
-            "validation_status":validation.get("status","not_validated")}
+        if trained and model_present and validated:
+            available.append(name)
+        else:
+            reasons=[]
+            if not trained:
+                reasons.append("not_trained")
+            if not model_present:
+                reasons.append("model_missing")
+            if not validated:
+                reasons.append((metrics.get(name) or {}).get("reason_code")
+                               or "not_walk_forward_validated")
+            missing.append({"head":name,"reasons":reasons})
+    # A head-specific control value is mandatory only when that head is active.
+    if "profitability" in available:
+        threshold=(metrics.get("profitability") or {}).get("threshold")
+        try:
+            if threshold is None or not np.isfinite(float(threshold)):
+                available.remove("profitability")
+                missing.append({"head":"profitability","reasons":["threshold_unavailable"]})
+        except (TypeError,ValueError,OverflowError):
+            available.remove("profitability")
+            missing.append({"head":"profitability","reasons":["threshold_unavailable"]})
+    if "downside_risk" in available:
+        risk_limit=(metrics.get("downside_risk") or {}).get("risk_limit_pct")
+        try:
+            if risk_limit is None or not np.isfinite(float(risk_limit)):
+                available.remove("downside_risk")
+                missing.append({"head":"downside_risk","reasons":["limit_unavailable"]})
+        except (TypeError,ValueError,OverflowError):
+            available.remove("downside_risk")
+            missing.append({"head":"downside_risk","reasons":["limit_unavailable"]})
+    minimum=max(2,int(min_validated_heads))
+    ready=len(available)>=minimum
+    return {"ready":ready,"minimum_validated_heads":minimum,
+            "required_heads":list(required),"validated_heads":available,
+            "validated_head_count":len(available),"missing_heads":missing,
+            "missing_requirements":[f"{item['head']}:{reason}"
+                for item in missing for reason in item["reasons"]],
+            "validation_status":validation.get("status","not_validated"),
+            "reason_code":"minimum_validated_heads_met" if ready else "fewer_than_two_validated_heads"}
 
 
 def evaluate_decision_heads(diagnostics, policy):
-    """Mandatory live-entry gate: all four independently validated heads must approve."""
+    """Every validated head is a veto; at least two validated heads are required."""
     readiness=decision_policy_readiness(policy)
     result={"accepted":False,"reason":"mandatory_heads_unavailable",
             "readiness":readiness,"checks":{}}
     if not readiness["ready"]:
-        result["reason"]="mandatory_heads_not_ready"
+        result["reason"]="minimum_validated_heads_not_met"
         return result
     diagnostics=diagnostics if isinstance(diagnostics,dict) else {}
+    validation=(policy.get("walk_forward_validation") or {}).get("heads") or {}
     values={
         "profitability":diagnostics.get("profit_probability"),
         "expected_return":diagnostics.get("expected_net_return"),
         "downside_risk":diagnostics.get("predicted_adverse_pct"),
         "entry_timing":diagnostics.get("predicted_pullback_pct")
     }
-    if any(value is None for value in values.values()):
-        result["reason"]="mandatory_head_prediction_missing"
-        result["missing_predictions"]=[name for name,value in values.items() if value is None]
+    active=readiness["validated_heads"]
+    missing=[name for name in active if values.get(name) is None]
+    if missing:
+        result["reason"]="validated_head_prediction_missing"
+        result["missing_predictions"]=missing
         return result
     try:
-        values={name:float(value) for name,value in values.items()}
+        values={name:float(values[name]) for name in active}
     except (TypeError,ValueError,OverflowError):
-        result["reason"]="mandatory_head_prediction_invalid"
+        result["reason"]="validated_head_prediction_invalid"
         return result
     if not np.isfinite(list(values.values())).all():
-        result["reason"]="mandatory_head_prediction_non_finite"
+        result["reason"]="validated_head_prediction_non_finite"
         return result
-    validation=(policy.get("walk_forward_validation") or {}).get("heads") or {}
-    probability_threshold=float(validation["profitability"]["threshold"])
-    risk_limit=float(validation["downside_risk"]["risk_limit_pct"])
-    checks={
-        "profitability":{"value":values["profitability"],"threshold":probability_threshold,
-                         "passed":values["profitability"]>=probability_threshold},
-        "expected_return":{"value":values["expected_return"],"minimum_net_return":0.0,
-                           "passed":values["expected_return"]>0.0},
-        "downside_risk":{"value":values["downside_risk"],"maximum_adverse_pct":risk_limit,
-                         "passed":values["downside_risk"]<=risk_limit},
-        "entry_timing":{"predicted_pullback_pct":values["entry_timing"],
-                        "passed":0.0<=values["entry_timing"]<=0.04}
-    }
+    checks={}
+    if "profitability" in active:
+        threshold=float(validation["profitability"]["threshold"])
+        checks["profitability"]={"value":values["profitability"],"threshold":threshold,
+                                 "passed":values["profitability"]>=threshold}
+    if "expected_return" in active:
+        checks["expected_return"]={"value":values["expected_return"],"minimum_net_return":0.0,
+                                   "passed":values["expected_return"]>0.0}
+    if "downside_risk" in active:
+        risk_limit=float(validation["downside_risk"]["risk_limit_pct"])
+        checks["downside_risk"]={"value":values["downside_risk"],
+                                 "maximum_adverse_pct":risk_limit,
+                                 "passed":values["downside_risk"]<=risk_limit}
+    if "entry_timing" in active:
+        checks["entry_timing"]={"predicted_pullback_pct":values["entry_timing"],
+                                "passed":0.0<=values["entry_timing"]<=0.04}
     failed=[name for name,item in checks.items() if not item["passed"]]
-    result.update({"accepted":not failed,"reason":"all_four_heads_approved" if not failed else
-                   "mandatory_head_rejected","failed_heads":failed,"checks":checks})
+    result.update({"accepted":not failed,
+        "reason":"validated_heads_approved" if not failed else "validated_head_rejected",
+        "active_heads":active,"failed_heads":failed,"checks":checks})
     return result
-
 
 def predict_decision_heads(features, policy):
     """Return predictions from all four supervised decision heads."""
