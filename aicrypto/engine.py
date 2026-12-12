@@ -1369,6 +1369,14 @@ def run_cycle(state):
     # Freeze the top 10 ranked candidates first. Skip open/duplicate assets afterward;
     # never backfill from rank 51+, whether or not a Champion is active.
     champion_active=bool(state.get("champion_status",{}).get("active"))
+    # Cooldown blocks only new signal selection; training continues below.
+    pending_now=int(datetime.now(timezone.utc).timestamp()*1000)
+    if entries_paused:
+        selected_candidates=[]
+        selection_budget={"paused":True,"reason":"champion_24h_cooldown"}
+    else:
+        selected_candidates,selection_budget=_select_pre_champion_candidates(
+            pending_signal_candidates,open_symbols,limit=10)
     selected_rank_by_key={(row.get("symbol"),row.get("timeframe")):row.get("_selection_rank")
                           for row in selected_candidates}
     probability_order=sorted(quality_watchlist,key=lambda row:float(row.get("raw_score",0.0)),reverse=True)
@@ -1383,14 +1391,6 @@ def run_cycle(state):
             probability_rank_by_key[key]-selected_rank_by_key[key]
             if key in probability_rank_by_key and key in selected_rank_by_key else None
         )
-    # Cooldown blocks only new signal selection; training continues below.
-    pending_now=int(datetime.now(timezone.utc).timestamp()*1000)
-    if entries_paused:
-        selected_candidates=[]
-        selection_budget={"paused":True,"reason":"champion_24h_cooldown"}
-    else:
-        selected_candidates,selection_budget=_select_pre_champion_candidates(
-            pending_signal_candidates,open_symbols,limit=10)
     for candidate in selected_candidates:
         symbol=candidate["symbol"]
         if symbol in open_symbols:
