@@ -102,6 +102,31 @@ def _migrate_samples_to_schema(samples, feature_schemas, feature_names, expected
     return migrated,incompatible
 
 
+def _build_decision_policy_training_cohort(live_samples, shadow_samples, feature_schemas,
+                                             feature_names, expected_hash):
+    """Build a deduplicated, schema-compatible cohort from live and shadow outcomes.
+
+    Shadow rows are observed against real subsequent market candles, so they can
+    teach/validate challenger decision heads. They remain tagged as shadow and are
+    never added to the live Champion performance monitor.
+    """
+    combined, duplicates = _combine_training_samples(live_samples, shadow_samples)
+    compatible, incompatible = _migrate_samples_to_schema(
+        combined, feature_schemas, feature_names, expected_hash
+    )
+    return compatible, {
+        "live_samples": len(live_samples or []),
+        "shadow_samples": len(shadow_samples or []),
+        "combined_unique_samples": len(combined),
+        "compatible_samples": len(compatible),
+        "schema_incompatible_samples": incompatible,
+        "duplicate_samples": duplicates,
+        "sample_sources": ["live", "shadow"],
+        "shadow_used_for_training_only": True,
+        "shadow_excluded_from_live_performance": True,
+    }
+
+
 def _project_pattern_discovery_samples(samples, core_indices, evolved_indices,
                                        news_feature_count, feature_names, registry):
     """Project canonical vectors to registry order, excluding news and market context."""
@@ -1605,22 +1630,42 @@ def run_cycle(state):
             1 for row in all_mutation_samples if row.get("feature_schema_hash")==feature_schema_hash))
     }
 
-    # Separate supervised heads: expected strategy return + future price excursions.
-    # Train from the migrated full history, never from a recent-only slice.
+    # Decision heads must keep learning while live entries are paused. Use the
+    # independent shadow ledger as additional labelled market outcomes; keep source
+    # tags and never feed these rows into the live Champion performance monitor.
     policy_input_size=len(feature_names)
     current_policy=state.get("decision_policy") or {}
-    policy_sample_delta=len(compatible_closed_samples)-int(current_policy.get("input_samples",0) or 0)
-    if (not current_policy or int(current_policy.get("version",0) or 0)<5
+    policy_training_samples,policy_training_data=_build_decision_policy_training_cohort(
+        state.get("closed_samples",[]),state.get("shadow_closed_samples",[]),
+        feature_schemas,feature_names,feature_schema_hash
+    )
+    policy_sample_delta=len(policy_training_samples)-int(current_policy.get("input_samples",0) or 0)
+    policy_training_data.update({
+        "previous_policy_input_samples":int(current_policy.get("input_samples",0) or 0),
+        "new_samples_since_policy_training":policy_sample_delta,
+        "training_due":bool(
+            not current_policy or int(current_policy.get("version",0) or 0)<5
             or current_policy.get("input_size") != policy_input_size
             or current_policy.get("feature_schema_hash") != feature_schema_hash
             or current_policy.get("schema_incompatible_samples",0)>0
-            or policy_sample_delta>=10 or policy_sample_delta<0):
+            or policy_sample_delta>=10 or policy_sample_delta<0
+        )
+    })
+    state["decision_policy_training_data"]=policy_training_data
+    if policy_training_data["training_due"]:
         state["decision_policy"]=train_decision_policy(
-            compatible_closed_samples, expected_features=policy_input_size,
+            policy_training_samples, expected_features=policy_input_size,
             expected_schema_hash=feature_schema_hash
         )
         state["decision_policy"]["trained_at"]=datetime.now(timezone.utc).isoformat()
-        state["decision_policy"]["schema_migration"]=dict(schema_migration_report)
+        state["decision_policy"]["schema_migration"]={
+            **dict(schema_migration_report),
+            "policy_training_live_samples":policy_training_data["live_samples"],
+            "policy_training_shadow_samples":policy_training_data["shadow_samples"],
+            "policy_training_compatible_samples":policy_training_data["compatible_samples"],
+            "policy_training_schema_incompatible_samples":policy_training_data["schema_incompatible_samples"]
+        }
+        state["decision_policy"]["training_data_sources"]=["live","shadow"]
 
     # Deep Pattern Discovery uses every closed sample, but runs in batches instead
     # of repeating an expensive full-history search after every single closure.
@@ -1849,6 +1894,7 @@ def run_cycle(state):
         "entry_timing_head_samples":((state.get("decision_policy") or {}).get("entry_timing") or {}).get("samples",0),
         "entry_timing_validation":(((state.get("decision_policy") or {}).get("walk_forward_validation") or {}).get("heads") or {}).get("entry_timing",{}),
         "entry_timing_horizon_minutes":((state.get("decision_policy") or {}).get("entry_timing") or {}).get("horizon_minutes",60),
+        "training_data":state.get("decision_policy_training_data",{}),
         "live_entry_gate":"champion_threshold_and_all_four_walk_forward_validated_heads",
         "multi_head_role":"all_four_heads_are_mandatory_live_entry_vetoes",
         "mandatory_heads_required":["profitability","expected_return","downside_risk","entry_timing"],

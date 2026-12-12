@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches, _make_pending_entry, _advance_pending_entries, _mutation_rejection_summary, _combine_training_samples, _build_recovery_status, _migrate_samples_to_schema, _project_pattern_discovery_samples
+from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches, _make_pending_entry, _advance_pending_entries, _mutation_rejection_summary, _combine_training_samples, _build_recovery_status, _migrate_samples_to_schema, _build_decision_policy_training_cohort, _project_pattern_discovery_samples
 from aicrypto.paper import create_signal, update_signal, _net_return_at_price
 from aicrypto.model import DeepSignalModel
 
@@ -624,6 +624,29 @@ class AdaptiveRecoveryTests(unittest.TestCase):
         self.assertEqual([row["signal_id"] for row in combined],["shadow-1","live-1"])
         self.assertEqual([row["sample_source"] for row in combined],["shadow","live"])
         self.assertEqual(duplicates,1)
+        self.assertNotIn("sample_source",live[0])
+        self.assertNotIn("sample_source",shadow[0])
+
+    def test_decision_policy_cohort_learns_from_shadow_while_live_entries_are_paused(self):
+        live=[{"signal_id":"live-1","entry_ts":1,"closed_ts":2,"net_return":0.01,
+               "feature_schema_hash":"schema","x":[0.1]}]
+        shadow=[
+            {"signal_id":"shadow-1","entry_ts":3,"closed_ts":4,"net_return":-0.01,
+             "feature_schema_hash":"schema","x":[0.2]},
+            {"signal_id":"live-1","entry_ts":1,"closed_ts":2,"net_return":0.01,
+             "feature_schema_hash":"schema","x":[0.1]},
+        ]
+        cohort,report=_build_decision_policy_training_cohort(
+            live,shadow,{"schema":["feature_a"]},["feature_a"],"schema"
+        )
+        self.assertEqual(len(cohort),2)
+        self.assertEqual([row["sample_source"] for row in cohort],["live","shadow"])
+        self.assertEqual(report["live_samples"],1)
+        self.assertEqual(report["shadow_samples"],2)
+        self.assertEqual(report["combined_unique_samples"],2)
+        self.assertEqual(report["duplicate_samples"],1)
+        self.assertTrue(report["shadow_used_for_training_only"])
+        self.assertTrue(report["shadow_excluded_from_live_performance"])
         self.assertNotIn("sample_source",live[0])
         self.assertNotIn("sample_source",shadow[0])
 
