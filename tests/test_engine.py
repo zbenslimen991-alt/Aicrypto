@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches, _make_pending_entry, _advance_pending_entries, _mutation_rejection_summary, _combine_training_samples, _build_recovery_status, _migrate_samples_to_schema, _build_decision_policy_training_cohort, _project_pattern_discovery_samples
+from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches, _make_pending_entry, _advance_pending_entries, _mutation_rejection_summary, _combine_training_samples, _migrate_samples_to_schema, _build_decision_policy_training_cohort, _update_champion_evaluation, _project_pattern_discovery_samples
 from aicrypto.paper import create_signal, update_signal, _net_return_at_price
 from aicrypto.model import DeepSignalModel
 
@@ -615,84 +615,55 @@ class SmartEntryPendingTests(unittest.TestCase):
 
 
 
-class AdaptiveRecoveryTests(unittest.TestCase):
-    def test_shadow_and_live_samples_are_combined_without_mutating_sources(self):
-        live=[{"signal_id":"live-1","entry_ts":2,"closed_ts":5,"label":1,"x":[1]}]
-        shadow=[{"signal_id":"shadow-1","entry_ts":1,"closed_ts":4,"label":0,"x":[0]},
-                {"signal_id":"live-1","entry_ts":2,"closed_ts":5,"label":1,"x":[1]}]
-        combined,duplicates=_combine_training_samples(live,shadow)
-        self.assertEqual([row["signal_id"] for row in combined],["shadow-1","live-1"])
-        self.assertEqual([row["sample_source"] for row in combined],["shadow","live"])
-        self.assertEqual(duplicates,1)
-        self.assertNotIn("sample_source",live[0])
-        self.assertNotIn("sample_source",shadow[0])
-
-    def test_decision_policy_cohort_learns_from_shadow_while_live_entries_are_paused(self):
+class RealOnlyLearningAndCooldownTests(unittest.TestCase):
+    def test_training_cohort_uses_real_closed_samples_only(self):
         live=[{"signal_id":"live-1","entry_ts":1,"closed_ts":2,"net_return":0.01,
                "feature_schema_hash":"schema","x":[0.1]}]
-        shadow=[
-            {"signal_id":"shadow-1","entry_ts":3,"closed_ts":4,"net_return":-0.01,
-             "feature_schema_hash":"schema","x":[0.2]},
-            {"signal_id":"live-1","entry_ts":1,"closed_ts":2,"net_return":0.01,
-             "feature_schema_hash":"schema","x":[0.1]},
-        ]
         cohort,report=_build_decision_policy_training_cohort(
-            live,shadow,{"schema":["feature_a"]},["feature_a"],"schema"
-        )
-        self.assertEqual(len(cohort),2)
-        self.assertEqual([row["sample_source"] for row in cohort],["live","shadow"])
+            live,{"schema":["feature_a"]},["feature_a"],"schema")
+        self.assertEqual([row["signal_id"] for row in cohort],["live-1"])
         self.assertEqual(report["live_samples"],1)
-        self.assertEqual(report["shadow_samples"],2)
-        self.assertEqual(report["combined_unique_samples"],2)
-        self.assertEqual(report["duplicate_samples"],1)
-        self.assertTrue(report["shadow_used_for_training_only"])
-        self.assertTrue(report["shadow_excluded_from_live_performance"])
-        self.assertNotIn("sample_source",live[0])
-        self.assertNotIn("sample_source",shadow[0])
+        self.assertEqual(report["sample_sources"],["live"])
+        self.assertFalse(report["shadow_used_for_training"])
+        self.assertEqual(len(_combine_training_samples(live)[0]),1)
 
-    def test_legacy_samples_without_ids_are_preserved_and_deduplicated(self):
-        legacy={"symbol":"BTC-USDT","timeframe":"5m","entry_ts":"bad-ts","closed_ts":20,
-                "label":1,"net_return":0.01,"x":[0.1,0.2]}
-        combined,duplicates=_combine_training_samples([legacy],[dict(legacy)])
-        self.assertEqual(len(combined),1)
-        self.assertEqual(duplicates,1)
-        self.assertEqual(combined[0]["sample_source"],"live")
+    def test_active_champion_is_evaluated_only_after_100_new_real_closes(self):
+        rows=[{"status":"CLOSED","decision_source":"validated_champion_model",
+               "model_id":"champion-a","net_return":-0.01,"closed_ts":i+1}
+              for i in range(99)]
+        state={"model_artifact":{"model_id":"champion-a"},"signals":rows}
+        first=_update_champion_evaluation(state,1_000_000)
+        self.assertFalse(first["paused"])
+        self.assertEqual(first["closes_until_evaluation"],1)
+        state["signals"].append({"status":"CLOSED","decision_source":"validated_champion_model",
+            "model_id":"champion-a","net_return":-0.01,"closed_ts":100})
+        evaluated=_update_champion_evaluation(state,1_000_001)
+        self.assertEqual(evaluated["last_evaluated_count"],100)
+        self.assertEqual(evaluated["last_evaluation"]["batch_size"],100)
+        self.assertTrue(evaluated["paused"])
+        self.assertEqual(evaluated["cooldown_until"],1_000_001+24*60*60*1000)
 
-    def test_degraded_champion_enters_shadow_validation_without_granting_live_authority(self):
-        report=_build_recovery_status(
-            {"pause_new_entries":True},
-            [{"status":"OPEN"},{"status":"CLOSED"}],
-            [{"status":"PENDING_ENTRY"}],
-            [{"signal_id":"s1"}],
-            {"status":"training_due","training_due":True,"closed_samples_seen":120}
-        )
-        self.assertEqual(report["mode"],"shadow_validation")
-        self.assertTrue(report["live_entries_paused"])
-        self.assertEqual(report["live_entry_authority"],"champion_only")
-        self.assertEqual(report["shadow_open_signals"],1)
-        self.assertEqual(report["shadow_pending_entries"],1)
-        self.assertEqual(report["shadow_closed_samples"],1)
-        self.assertTrue(report["training_due"])
-        self.assertTrue(report["shadow_is_not_live_performance"])
+    def test_cooldown_expiry_starts_a_fresh_100_close_batch(self):
+        rows=[{"status":"CLOSED","decision_source":"validated_champion_model",
+               "model_id":"champion-a","net_return":-0.01,"closed_ts":i+1}
+              for i in range(100)]
+        state={"model_artifact":{"model_id":"champion-a"},"signals":rows}
+        first=_update_champion_evaluation(state,1_000_000)
+        self.assertTrue(first["paused"])
+        resumed=_update_champion_evaluation(state,1_000_000+24*60*60*1000)
+        self.assertFalse(resumed["paused"])
+        self.assertEqual(resumed["last_evaluated_count"],100)
+        self.assertEqual(resumed["closes_until_evaluation"],100)
 
-    def test_healthy_champion_returns_to_normal_monitoring(self):
-        report=_build_recovery_status(
-            {"pause_new_entries":False},[],[],[],
-            {"status":"champion_active_waiting_for_batch","training_due":False}
-        )
-        self.assertEqual(report["mode"],"normal_monitoring")
-        self.assertFalse(report["live_entries_paused"])
-
-    def test_unavailable_champion_keeps_shadow_recovery_active(self):
-        report=_build_recovery_status(
-            {"pause_new_entries":False},[],[{"status":"PENDING_ENTRY"}],[],
-            {"status":"training_due","training_due":True},champion_available=False
-        )
-        self.assertEqual(report["mode"],"shadow_validation")
-        self.assertTrue(report["live_entries_paused"])
-        self.assertFalse(report["champion_available"])
-        self.assertEqual(report["recovery_reason"],"champion_unavailable")
-        self.assertEqual(report["resume_rule"],"only_after_a_new_validated_champion_is_activated")
+    def test_new_champion_immediately_clears_old_champion_cooldown(self):
+        state={"model_artifact":{"model_id":"champion-b"},"signals":[],
+               "champion_evaluation":{"model_id":"champion-a","last_evaluated_count":100,
+                   "cooldown_until":9_999_999_999,"paused":True}}
+        promoted=_update_champion_evaluation(state,2_000_000)
+        self.assertFalse(promoted["paused"])
+        self.assertEqual(promoted["model_id"],"champion-b")
+        self.assertIsNone(promoted["cooldown_until"])
+        self.assertEqual(promoted["closes_until_evaluation"],100)
 
 
 class LearningSchemaRegressionTests(unittest.TestCase):

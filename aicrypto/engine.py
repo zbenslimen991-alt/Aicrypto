@@ -57,7 +57,7 @@ from .adaptive_learning import (build_adaptive_learning,build_entry_learning,
 from .strategy_lab import backtest_pattern_strategies
 from .intelligence import (validate_mutations,build_ai_intelligence,market_correlations,market_regime,
                             market_memory,signal_quality,portfolio_risk_monitor,outcome_learning_insights,model_drift)
-from .advanced_research import build_advanced_research, counterfactual_opportunity_shortlist
+from .advanced_research import build_advanced_research
 
 log=logging.getLogger(__name__)
 
@@ -102,30 +102,15 @@ def _migrate_samples_to_schema(samples, feature_schemas, feature_names, expected
     return migrated,incompatible
 
 
-def _build_decision_policy_training_cohort(live_samples, shadow_samples, feature_schemas,
+def _build_decision_policy_training_cohort(live_samples, feature_schemas,
                                              feature_names, expected_hash):
-    """Build a deduplicated, schema-compatible cohort from live and shadow outcomes.
-
-    Shadow rows are observed against real subsequent market candles, so they can
-    teach/validate challenger decision heads. They remain tagged as shadow and are
-    never added to the live Champion performance monitor.
-    """
-    combined, duplicates = _combine_training_samples(live_samples, shadow_samples)
+    """Use only real closed-signal outcomes for decision-head learning."""
     compatible, incompatible = _migrate_samples_to_schema(
-        combined, feature_schemas, feature_names, expected_hash
+        live_samples, feature_schemas, feature_names, expected_hash
     )
-    return compatible, {
-        "live_samples": len(live_samples or []),
-        "shadow_samples": len(shadow_samples or []),
-        "combined_unique_samples": len(combined),
-        "compatible_samples": len(compatible),
-        "schema_incompatible_samples": incompatible,
-        "duplicate_samples": duplicates,
-        "sample_sources": ["live", "shadow"],
-        "shadow_used_for_training_only": True,
-        "shadow_excluded_from_live_performance": True,
-    }
-
+    return compatible, {"live_samples":len(live_samples or []),
+        "compatible_samples":len(compatible),"schema_incompatible_samples":incompatible,
+        "sample_sources":["live"],"shadow_used_for_training":False}
 
 def _project_pattern_discovery_samples(samples, core_indices, evolved_indices,
                                        news_feature_count, feature_names, registry):
@@ -581,66 +566,70 @@ def _migrate_legacy_champion_schema(artifact, feature_names, feature_schema_hash
     }
 
 
-def _combine_training_samples(real_samples, shadow_samples):
-    """Combine actual and shadow closed outcomes without mutating either source."""
-    combined=[]
-    seen=set()
-    duplicates=0
-    for source,rows in (("live",real_samples),("shadow",shadow_samples)):
-        for original in rows or []:
-            if not isinstance(original,dict):
-                continue
-            row=dict(original)
-            sid=str(row.get("signal_id") or "")
-            if not sid:
-                # Legacy rows without IDs remain eligible; derive a stable dedupe key
-                # from their immutable training payload instead of discarding them.
-                identity="|".join((str(row.get("symbol") or ""),str(row.get("timeframe") or ""),
-                    str(row.get("entry_ts") or ""),str(row.get("closed_ts") or ""),
-                    str(row.get("label")),str(row.get("net_return")),repr(row.get("x"))))
-                sid="legacy:"+hashlib.sha256(identity.encode("utf-8")).hexdigest()
-            if sid in seen:
-                duplicates+=1
-                continue
-            seen.add(sid)
-            row.setdefault("sample_source",source)
-            combined.append(row)
-    def _sort_timestamp(row,key):
+def _combine_training_samples(real_samples):
+    """Return every real closed outcome, chronologically, without truncation."""
+    rows=[dict(row) for row in (real_samples or []) if isinstance(row,dict)]
+    def _ts(row,key):
         try:return int(row.get(key) or 0)
         except (TypeError,ValueError,OverflowError):return 0
-    combined.sort(key=lambda row:(_sort_timestamp(row,"entry_ts"),_sort_timestamp(row,"closed_ts"),str(row.get("signal_id") or "")))
-    return combined,duplicates
+    rows.sort(key=lambda row:(_ts(row,"entry_ts"),_ts(row,"closed_ts"),str(row.get("signal_id") or "")))
+    return rows,0
 
 
-def _build_recovery_status(monitor, shadow_signals, shadow_pending, shadow_samples, training_status, champion_available=True):
-    """Expose the independent shadow/retraining loop without granting it live authority.
+def _champion_closed_cohort(signals, champion_id):
+    rows=[row for row in (signals or []) if isinstance(row,dict)
+          and row.get("status")=="CLOSED"
+          and row.get("decision_source")=="validated_champion_model"
+          and row.get("model_id")==champion_id and row.get("net_return") is not None]
+    rows.sort(key=lambda row:int(row.get("closed_ts") or row.get("created_ts") or 0))
+    return rows
 
-    Shadow outcomes are learning evidence only; Champion remains the sole live-entry
-    authority and promotion still passes through the normal chronological tournament.
-    """
-    degraded=bool((monitor or {}).get("pause_new_entries"))
-    champion_available=bool(champion_available)
-    paused=bool(degraded or not champion_available)
-    open_count=sum(1 for row in shadow_signals or [] if row.get("status")=="OPEN")
-    pending_count=sum(1 for row in shadow_pending or [] if row.get("status","PENDING_ENTRY")=="PENDING_ENTRY")
-    return {
-        "mode":"shadow_validation" if paused else "normal_monitoring",
-        "live_entries_paused":paused,
-        "champion_available":champion_available,
-        "recovery_reason":"performance_degradation" if degraded else ("champion_unavailable" if not champion_available else "healthy"),
-        "live_entry_authority":"champion_only",
-        "shadow_open_signals":open_count,
-        "shadow_pending_entries":pending_count,
-        "shadow_closed_samples":len(shadow_samples or []),
-        "training_samples_live_and_shadow":int((training_status or {}).get("closed_samples_seen",0)),
-        "training_status":(training_status or {}).get("status","unknown"),
-        "training_due":bool((training_status or {}).get("training_due")),
-        "challenger_models":["gbm","nn","ens"],
-        "promotion_rule":"forward_test_passed_and_beats_incumbent_on_same_window",
-        "resume_rule":"only_after_a_new_validated_champion_is_activated",
-        "shadow_is_not_live_performance":True,
-        "existing_live_signals_continue_to_be_managed":True
-    }
+
+def _update_champion_evaluation(state, now_ms, batch_size=100, cooldown_hours=24):
+    """Evaluate exact batches of 100 new real closes from the active Champion."""
+    artifact=state.get("model_artifact") if isinstance(state.get("model_artifact"),dict) else {}
+    champion_id=artifact.get("model_id")
+    cohort=_champion_closed_cohort(state.get("signals",[]),champion_id) if champion_id else []
+    previous=state.get("champion_evaluation") if isinstance(state.get("champion_evaluation"),dict) else {}
+    if previous.get("model_id")!=champion_id:
+        previous={"model_id":champion_id,"last_evaluated_count":len(cohort),
+                  "status":"waiting_for_100_new_closes","last_evaluation":None,"cooldown_until":None}
+    baseline=max(0,int(previous.get("last_evaluated_count",len(cohort)) or 0))
+    cooldown_until=int(previous.get("cooldown_until") or 0)
+    if cooldown_until and now_ms>=cooldown_until:
+        cooldown_until=0
+        baseline=len(cohort)
+        previous.update({"last_evaluated_count":baseline,"status":"resumed_after_24h","cooldown_until":None})
+    result=previous.get("last_evaluation")
+    if champion_id and len(cohort)-baseline>=int(batch_size) and not cooldown_until:
+        batch=cohort[baseline:baseline+int(batch_size)]
+        result=build_champion_performance_monitor(
+            batch,champion_id,
+            baseline=(state.get("model_champion") or {}).get("test") or
+                     (state.get("model_training") or {}).get("test") or {},
+            rolling_window=int(batch_size),minimum_global_trades=40,minimum_segment_trades=15)
+        baseline+=int(batch_size)
+        cooldown_until=now_ms+int(cooldown_hours)*3600000 if result.get("pause_new_entries") else 0
+        result={**result,"batch_size":len(batch),"batch_start_index":baseline-len(batch),
+                "batch_end_index":baseline,
+                "evaluated_at":datetime.fromtimestamp(now_ms/1000,timezone.utc).isoformat()}
+        previous.update({"last_evaluation":result,"last_evaluation_at":result["evaluated_at"]})
+        log.warning("CHAMPION_BATCH_EVALUATION model=%s trades=%s degraded=%s cooldown_until=%s",
+                    champion_id,len(batch),bool(result.get("pause_new_entries")),cooldown_until or None)
+    if cooldown_until: status="paused_24h_performance_degraded"
+    elif previous.get("status")=="resumed_after_24h": status="waiting_for_100_new_closes"
+    elif result and result.get("status") in ("healthy","monitoring"): status="healthy_continue"
+    else: status=previous.get("status","waiting_for_100_new_closes")
+    evaluation={**previous,"model_id":champion_id,"last_evaluated_count":baseline,
+        "new_closes_since_evaluation":max(0,len(cohort)-baseline),
+        "closes_until_evaluation":max(0,int(batch_size)-(len(cohort)-baseline)),
+        "batch_size":int(batch_size),"cooldown_until":cooldown_until or None,
+        "paused":bool(cooldown_until and now_ms<cooldown_until),"status":status,"last_evaluation":result}
+    state["champion_evaluation"]=evaluation
+    state["champion_performance_monitor"]=result or {
+        "status":"waiting_for_100_new_closes","pause_new_entries":False,
+        "cohort_trades":len(cohort),"champion_model_id":champion_id,"rolling":{"trades":0},"reasons":[]}
+    return evaluation
 
 
 def _training_schedule(prior_training, closed_count, has_champion=False, needs_report_refresh=False):
@@ -959,45 +948,14 @@ def run_cycle(state):
     closed=_advance_signals_on_5m(state["signals"],market,cfg,tickers=tickers,now_ms=int(datetime.now(timezone.utc).timestamp()*1000))
     state.setdefault("closed_samples",[]).extend(closed)
 
-    # Shadow observations are persisted independently from live signals and SQLite.
-    # Their outcomes can train candidates, but are never counted as live performance.
-    state.setdefault("shadow_signals",[])
-    state.setdefault("shadow_pending_entries",[])
-    state.setdefault("shadow_pending_history",[])
-    state.setdefault("shadow_closed_samples",[])
-    # A separate counterfactual ledger observes Champion-approved opportunities
-    # ranked below the live top ten. It never participates in live duplicate guards.
-    state.setdefault("counterfactual_signals",[])
-    state.setdefault("counterfactual_pending_entries",[])
-    state.setdefault("counterfactual_pending_history",[])
-    shadow_closed=_advance_signals_on_5m(
-        state["shadow_signals"],market,cfg,tickers=tickers,
-        now_ms=int(datetime.now(timezone.utc).timestamp()*1000)
-    )
-    known_shadow_ids={str(row.get("signal_id")) for row in state["shadow_closed_samples"]
-                      if isinstance(row,dict) and row.get("signal_id")}
-    for sample in shadow_closed:
-        sample["sample_source"]="shadow"
-        if str(sample.get("signal_id")) not in known_shadow_ids:
-            state["shadow_closed_samples"].append(sample)
-            known_shadow_ids.add(str(sample.get("signal_id")))
-    counterfactual_closed=_advance_signals_on_5m(
-        state["counterfactual_signals"],market,cfg,tickers=tickers,
-        now_ms=int(datetime.now(timezone.utc).timestamp()*1000)
-    )
-    for sample in counterfactual_closed:
-        sample["sample_source"]="counterfactual_shadow"
-    if counterfactual_closed:
-        log.info("COUNTERFACTUAL_OUTCOMES_CLOSED count=%s",len(counterfactual_closed))
-    if shadow_closed or counterfactual_closed:
-        known_shadow_ids={str(row.get("signal_id")) for row in state["shadow_closed_samples"]
-                          if isinstance(row,dict) and row.get("signal_id")}
-        for sample in shadow_closed+counterfactual_closed:
-            sample.setdefault("sample_source","shadow")
-            sid=str(sample.get("signal_id") or "")
-            if not sid or sid not in known_shadow_ids:
-                state["shadow_closed_samples"].append(sample)
-                if sid: known_shadow_ids.add(sid)
+    # Drop legacy Shadow-only runtime keys; real signals and closed samples are untouched.
+    for legacy_key in ("shadow_signals","shadow_pending_entries","shadow_pending_history",
+        "shadow_closed_samples","counterfactual_signals","counterfactual_pending_entries",
+        "counterfactual_pending_history","recovery_engine","recovery_training_data"):
+        state.pop(legacy_key,None)
+    pending_now=int(datetime.now(timezone.utc).timestamp()*1000)
+    champion_evaluation=_update_champion_evaluation(state,pending_now)
+    entries_paused=bool(champion_evaluation.get("paused"))
 
     # Pending entries survive Action restarts in runtime.json. Their 48h timer is
     # separate from the 48h holding period, which starts only after actual entry.
@@ -1007,7 +965,7 @@ def run_cycle(state):
     # A pending order is still a live entry: cancel it unless every mandatory
     # decision head remains trained and independently walk-forward validated.
     pending_head_readiness=decision_policy_readiness(state.get("decision_policy",{}))
-    if not pending_head_readiness.get("ready"):
+    if not entries_paused and not pending_head_readiness.get("ready"):
         cancelled=[]
         for row in state["pending_entries"]:
             item=dict(row)
@@ -1021,57 +979,21 @@ def run_cycle(state):
             state["pending_entries"]=[]
             log.warning("MANDATORY_HEAD_GUARD cancelled_pending=%s missing=%s",
                         len(cancelled),pending_head_readiness.get("missing_requirements"))
-    pending_left,pending_activated,pending_expired=_advance_pending_entries(
-        state["pending_entries"],market,tickers,pending_now,cfg,
-        active_model_id=(state.get("model_artifact") or {}).get("model_id"),
-        champion_active=bool((state.get("champion_status") or {}).get("active"))
-    )
-    state["pending_entries"]=pending_left
-    state["pending_entry_history"]=(state["pending_entry_history"]+pending_expired)[-200:]
-    if pending_activated:
-        state["signals"].extend(pending_activated)
-        log.info("SMART_ENTRY_ACTIVATED count=%s symbols=%s",
-                 len(pending_activated),",".join(x["symbol"] for x in pending_activated))
-    if pending_expired:
-        log.info("SMART_ENTRY_EXPIRED count=%s",len(pending_expired))
-
-    shadow_left,shadow_activated,shadow_expired=_advance_pending_entries(
-        state["shadow_pending_entries"],market,tickers,pending_now,cfg,
-        active_model_id=None,champion_active=True,require_champion=False
-    )
-    state["shadow_pending_entries"]=shadow_left
-    if shadow_activated:
-        for signal in shadow_activated:
-            signal["signal_type"]="SHADOW"
-            signal["decision_source"]="shadow_validation"
-            signal["sample_source"]="shadow"
-        state["shadow_signals"].extend(shadow_activated)
-    if shadow_expired:
-        state["shadow_pending_history"]=(state["shadow_pending_history"]+[
-            {**row,"status":"EXPIRED","cancel_reason":row.get("cancel_reason") or "shadow_entry_expired"}
-            for row in shadow_expired
-        ])[-500:]
-    if shadow_activated or shadow_expired:
-        log.info("SHADOW_ENTRY_UPDATE activated=%s expired=%s pending=%s",
-                 len(shadow_activated),len(shadow_expired),len(shadow_left))
-
-    cf_left,cf_activated,cf_expired=_advance_pending_entries(
-        state["counterfactual_pending_entries"],market,tickers,pending_now,cfg,
-        active_model_id=None,champion_active=True,require_champion=False
-    )
-    state["counterfactual_pending_entries"]=cf_left
-    for signal in cf_activated:
-        signal["signal_type"]="SHADOW"
-        signal["decision_source"]="counterfactual_shadow"
-        signal["sample_source"]="counterfactual_shadow"
-        signal["counterfactual_shadow"]=True
-    if cf_activated:
-        state["counterfactual_signals"].extend(cf_activated)
-    if cf_expired:
-        state["counterfactual_pending_history"]=(state["counterfactual_pending_history"]+[
-            {**row,"status":"EXPIRED","cancel_reason":row.get("cancel_reason") or "counterfactual_entry_expired"}
-            for row in cf_expired
-        ])[-500:]
+    # Cooldown freezes pending entries without cancelling or modifying them.
+    # OPEN signals still receive normal TP/SL/trailing/time-exit management above.
+    if not entries_paused:
+        pending_left,pending_activated,pending_expired=_advance_pending_entries(
+            state["pending_entries"],market,tickers,pending_now,cfg,
+            active_model_id=(state.get("model_artifact") or {}).get("model_id"),
+            champion_active=bool((state.get("champion_status") or {}).get("active")))
+        state["pending_entries"]=pending_left
+        state["pending_entry_history"]=(state["pending_entry_history"]+pending_expired)[-200:]
+        if pending_activated:
+            state["signals"].extend(pending_activated)
+            log.info("SMART_ENTRY_ACTIVATED count=%s symbols=%s",
+                     len(pending_activated),",".join(x["symbol"] for x in pending_activated))
+        if pending_expired:
+            log.info("SMART_ENTRY_EXPIRED count=%s",len(pending_expired))
 
     # Run a chronological model tournament after new closed signals arrive.
     # The newest 20% remains untouched until the final test report is produced.
@@ -1089,18 +1011,15 @@ def run_cycle(state):
     # Train once on first initialization, then only after each 10 newly closed signals.
     # A rejected candidate never replaces the current Champion; it is retried after
     # the next batch of 10 closed signals.
-    training_samples,training_sample_duplicates=_combine_training_samples(
-        state.get("closed_samples",[]),state.get("shadow_closed_samples",[])
-    )
+    training_samples,training_sample_duplicates=_combine_training_samples(state.get("closed_samples",[]))
     closed_samples_seen = len(training_samples)
-    state["recovery_training_data"]={
-        "live_samples":len(state.get("closed_samples",[])),
-        "shadow_samples":len(state.get("shadow_closed_samples",[])),
-        "combined_samples":closed_samples_seen,
-        "duplicate_or_invalid_source_rows":training_sample_duplicates
-    }
-    last_training_closed_count = int(prior_training.get(
-        "closed_samples_seen", prior_training.get("samples", 0)) or 0)
+    # Previous versions included Shadow rows in this counter; reset once to real-only.
+    if "real_closed_samples_seen" not in prior_training and state.get("model_artifact"):
+        prior_training={**prior_training,"closed_samples_seen":closed_samples_seen,
+                        "real_closed_samples_seen":closed_samples_seen}
+    else:
+        prior_training={**prior_training,"closed_samples_seen":int(
+            prior_training.get("real_closed_samples_seen",prior_training.get("closed_samples_seen",0)) or 0)}
     training_schedule = _training_schedule(
         prior_training, closed_samples_seen,
         has_champion=bool(state.get("model_artifact") and model_connected),
@@ -1158,6 +1077,7 @@ def run_cycle(state):
             "feature_count": len(feature_names),
             "feature_schema_hash": feature_schema_hash,
             "closed_samples_seen": closed_samples_seen,
+            "real_closed_samples_seen": closed_samples_seen,
             "first_champion_attempted": bool(
                 prior_training.get("first_champion_attempted", False)
                 or not training_schedule["has_champion"]
@@ -1199,6 +1119,16 @@ def run_cycle(state):
                 log.info("CHAMPION_ACTIVATED model=%s model_id=%s threshold=%.8f accepted_at=%s",
                     artifact.get("selected_model"),artifact.get("model_id"),
                     float(artifact.get("threshold")),artifact.get("accepted_at"))
+                # A newly approved superior Champion immediately overrides the cooldown.
+                champion_evaluation={"model_id":artifact.get("model_id"),"last_evaluated_count":0,
+                    "new_closes_since_evaluation":0,"closes_until_evaluation":100,"batch_size":100,
+                    "cooldown_until":None,"paused":False,
+                    "status":"new_champion_activated_waiting_for_100_new_closes","last_evaluation":None}
+                state["champion_evaluation"]=champion_evaluation
+                state["champion_performance_monitor"]={"status":"new_champion_activated",
+                    "pause_new_entries":False,"champion_model_id":artifact.get("model_id"),
+                    "cohort_trades":0,"rolling":{"trades":0},"reasons":[]}
+                entries_paused=False
             else:
                 report={**report,"accepted":False,"reason":"champion_checkpoint_load_failed",
                         "reason_detail":"اجتاز المرشح الاختبارات لكن تعذر تحميل أوزانه؛ تم الاحتفاظ بالـ Champion السابق. السبب: "+str(candidate_inference_error or candidate_checkpoint_error or candidate_checkpoint_source or "unknown")}
@@ -1225,32 +1155,12 @@ def run_cycle(state):
             report.get("reason"), report.get("reason_detail")
         )
 
-    champion_id=(state.get("model_artifact") or {}).get("model_id")
-    champion_test_baseline=(state.get("model_champion") or {}).get("test") or (state.get("model_training") or {}).get("test") or {}
-    performance_monitor=build_champion_performance_monitor(
-        state.get("signals",[]),champion_id,baseline=champion_test_baseline,
-        rolling_window=100,minimum_global_trades=40,minimum_segment_trades=15
-    )
-    state["champion_performance_monitor"]=performance_monitor
-    if performance_monitor.get("pause_new_entries"):
-        # Do not allow unfilled pending entries to become new trades after a
-        # degradation alert. Already-open signals remain under normal exit control.
-        cancelled=[]
-        for pending in state.get("pending_entries",[]):
-            item=dict(pending)
-            item.update({"status":"CANCELLED","cancel_reason":"champion_performance_degraded",
-                         "expired_ts":int(datetime.now(timezone.utc).timestamp()*1000)})
-            cancelled.append(item)
-        if cancelled:
-            state["pending_entry_history"]=(state.get("pending_entry_history",[])+cancelled)[-200:]
-            state["pending_entries"]=[]
-            log.warning("CHAMPION_PERFORMANCE_GUARD cancelled_pending_entries=%s",len(cancelled))
-    if performance_monitor.get("pause_new_entries"):
-        log.error("CHAMPION_PERFORMANCE_GUARD paused=true reasons=%s rolling=%s",
-                  performance_monitor.get("reasons"),performance_monitor.get("rolling"))
+    performance_monitor=state.get("champion_performance_monitor",{})
+    if champion_evaluation.get("paused"):
+        log.error("CHAMPION_PERFORMANCE_GUARD paused=true cooldown_until=%s reasons=%s",
+                  champion_evaluation.get("cooldown_until"),performance_monitor.get("reasons"))
     else:
-        log.info("CHAMPION_PERFORMANCE_GUARD paused=false status=%s rolling=%s",
-                 performance_monitor.get("status"),performance_monitor.get("rolling"))
+        log.info("CHAMPION_PERFORMANCE_GUARD paused=false status=%s",performance_monitor.get("status"))
 
     closed=[];quality_watchlist=[];pending_signal_candidates=[]
     # Learn from the complete canonical closed-signal history; no extra storage or truncation.
@@ -1261,7 +1171,6 @@ def run_cycle(state):
     entry_learning_report=build_entry_learning(adaptive_history)
     # Enforce one active signal per asset, regardless of timeframe.
     open_symbols=_open_signal_symbols(state["signals"],state.get("pending_entries",[]))
-    open_symbols |= _open_signal_symbols(state["shadow_signals"],state.get("shadow_pending_entries",[]))
     for symbol,frames in market.items():
         for tf,candles in frames.items():
             if len(candles)<30:continue
@@ -1371,12 +1280,7 @@ def run_cycle(state):
                                       "market_regime":current_regime.get("regime","unknown"),
                                       "quality":quality})
             active=sum(x["status"]=="OPEN" for x in state["signals"])
-            shadow_observer_candidate=(
-                not champion_ready
-                and quality.get("decision")=="pass"
-                and technical_score>=float(cfg.min_signal_score)
-            )
-            if (champion_ready and entry_tier is not None) or shadow_observer_candidate:
+            if champion_ready and entry_tier is not None and not entries_paused:
                 entry_patterns=detect_entry_patterns(candles,cfg.pattern_window)
                 candidate_strategies=sorted({str(pat.get("name")) for pat in entry_patterns if pat.get("name")})
                 trade_plan=_build_model_trade_plan(
@@ -1402,8 +1306,7 @@ def run_cycle(state):
                     # approved the candidate; it cannot alter probability or threshold.
                     entry_score_multiplier=float(entry_adjustment.get("score_multiplier",1.0))
                     strategy_score_multiplier=float(strategy_adjustment.get("score_multiplier",1.0))
-                    candidate_score=(float(score)*entry_score_multiplier*strategy_score_multiplier
-                        if champion_ready else float(technical_score))
+                    candidate_score=float(score)*entry_score_multiplier*strategy_score_multiplier
                     ranking_breakdown={
                         "champion_probability":model_probability if champion_ready else None,
                         "champion_threshold":model_threshold if champion_ready else None,
@@ -1424,11 +1327,10 @@ def run_cycle(state):
                     candidate_ranking={**ranking_diagnostics,
                         "entry_learning":entry_adjustment,
                         "strategy_learning":strategy_adjustment}
-                    shadow_only=not champion_ready
-                    candidate_model_id=artifact.get("model_id") if champion_ready else None
-                    candidate_probability=float(model_probability) if champion_ready else float(technical_score)
-                    candidate_threshold=float(model_threshold) if champion_ready else float(cfg.min_signal_score)
-                    candidate_source="validated_champion_model" if champion_ready else "shadow_observer_technical"
+                    candidate_model_id=artifact.get("model_id")
+                    candidate_probability=float(model_probability)
+                    candidate_threshold=float(model_threshold)
+                    candidate_source="validated_champion_model"
                     ticker=tickers.get(symbol) or {}
                     try:
                         live_price=float(ticker.get("last") or 0.0)
@@ -1446,15 +1348,14 @@ def run_cycle(state):
                         "decision_probability":candidate_probability,
                         "model_probability":candidate_probability,
                         "model_id":candidate_model_id,
-                        "model_version":(artifact.get("model_version") or artifact.get("selected_model")) if champion_ready else "shadow_observer",
+                        "model_version":artifact.get("model_version") or artifact.get("selected_model"),
                         "champion_accepted_at":artifact.get("accepted_at") or (state.get("model_champion") or {}).get("accepted_at"),
                         "baseline_technical_score":float(technical_score),
-                        "model_threshold":candidate_threshold,"entry_tier":entry_tier or "SHADOW",
+                        "model_threshold":candidate_threshold,"entry_tier":entry_tier,
                         "decision_source":candidate_source,"quality":quality,
-                        "_shadow_only":shadow_only,
                         "decision_explanation":{
                             "accepted":True,
-                            "reason":"all_four_heads_approved_and_champion_threshold_met" if champion_ready else "shadow_observer_technical_candidate",
+                            "reason":"all_four_heads_approved_and_champion_threshold_met",
                             "probability":candidate_probability,"threshold":candidate_threshold,
                             "source":candidate_source,
                             "mandatory_head_gate":head_gate
@@ -1471,9 +1372,6 @@ def run_cycle(state):
     # Freeze the top 10 ranked candidates first. Skip open/duplicate assets afterward;
     # never backfill from rank 51+, whether or not a Champion is active.
     champion_active=bool(state.get("champion_status",{}).get("active"))
-    selected_candidates,selection_budget=_select_pre_champion_candidates(
-        pending_signal_candidates,open_symbols,limit=10
-    )
     selected_rank_by_key={(row.get("symbol"),row.get("timeframe")):row.get("_selection_rank")
                           for row in selected_candidates}
     probability_order=sorted(quality_watchlist,key=lambda row:float(row.get("raw_score",0.0)),reverse=True)
@@ -1488,41 +1386,14 @@ def run_cycle(state):
             probability_rank_by_key[key]-selected_rank_by_key[key]
             if key in probability_rank_by_key and key in selected_rank_by_key else None
         )
-    # Observe a small, independent cohort just below the live top ten. These
-    # shadow entries are excluded from live duplicate guards and live performance.
-    counterfactual_blocked_symbols=set(open_symbols)
-    counterfactual_blocked_symbols |= _open_signal_symbols(
-        state["counterfactual_signals"],state["counterfactual_pending_entries"]
-    )
-    counterfactual_candidates=counterfactual_opportunity_shortlist(
-        pending_signal_candidates,counterfactual_blocked_symbols,selected_candidates,top_n=10,limit=5
-    ) if champion_active else []
-    # Use a fresh timestamp after model inference/training, close to the actual
-    # decision and ticker snapshot used to create each pending entry.
+    # Cooldown blocks only new signal selection; training continues below.
     pending_now=int(datetime.now(timezone.utc).timestamp()*1000)
-    shadow_mode=bool(performance_monitor.get("pause_new_entries") or not champion_active)
-    for candidate in counterfactual_candidates:
-        pending=_make_pending_entry(candidate,pending_now)
-        pending["counterfactual_shadow"]=True
-        live=float(candidate.get("entry_price") or 0.0)
-        low=float(pending["entry_zone_low"]); high=float(pending["entry_zone_high"])
-        if low<=live<=high:
-            signal=_activate_pending_entry(pending,live,pending_now,cfg)
-            signal.update({"signal_type":"SHADOW","decision_source":"counterfactual_shadow",
-                           "sample_source":"counterfactual_shadow","counterfactual_shadow":True,
-                           "shadow_origin_model_id":candidate.get("model_id")})
-            state["counterfactual_signals"].append(signal)
-        else:
-            state["counterfactual_pending_entries"].append(pending)
-    if counterfactual_candidates:
-        log.info("COUNTERFACTUAL_SHADOW_SELECTION selected=%s pending=%s open=%s live_authority=none",
-                 len(counterfactual_candidates),len(state["counterfactual_pending_entries"]),
-                 sum(1 for row in state["counterfactual_signals"] if row.get("status")=="OPEN"))
-    # Closed counterfactual signals have already been converted to durable learning
-    # samples above; retain only active positions here so a 48h hold is never truncated.
-    state["counterfactual_signals"]=[
-        row for row in state["counterfactual_signals"] if row.get("status")=="OPEN"
-    ]
+    if entries_paused:
+        selected_candidates=[]
+        selection_budget={"paused":True,"reason":"champion_24h_cooldown"}
+    else:
+        selected_candidates,selection_budget=_select_pre_champion_candidates(
+            pending_signal_candidates,open_symbols,limit=10)
     for candidate in selected_candidates:
         symbol=candidate["symbol"]
         if symbol in open_symbols:
@@ -1532,22 +1403,7 @@ def run_cycle(state):
         pending=_make_pending_entry(candidate,pending_now)
         live=float(candidate.get("entry_price") or 0.0)
         low=float(plan["entry_zone_low"]); high=float(plan["entry_zone_high"])
-        if shadow_mode or candidate.get("_shadow_only"):
-            pending["shadow_validation"]=True
-            if low<=live<=high:
-                signal=_activate_pending_entry(pending,live,pending_now,cfg)
-                signal["signal_type"]="SHADOW"
-                signal["decision_source"]="shadow_validation"
-                signal["sample_source"]="shadow"
-                signal["shadow_origin_model_id"]=candidate.get("model_id")
-                state["shadow_signals"].append(signal)
-                log.info("SHADOW_ENTRY_IMMEDIATE symbol=%s price=%s zone=[%s,%s]",
-                         symbol,live,low,high)
-            else:
-                state["shadow_pending_entries"].append(pending)
-                log.info("SHADOW_ENTRY_PENDING symbol=%s price=%s zone=[%s,%s] expires_at=%s",
-                         symbol,live,low,high,pending["expires_at"])
-            open_symbols.add(symbol)
+        if entries_paused:
             continue
         if low<=live<=high:
             signal=_activate_pending_entry(pending,live,pending_now,cfg)
@@ -1581,23 +1437,9 @@ def run_cycle(state):
             log.info("SMART_ENTRY_PENDING symbol=%s price=%s zone=[%s,%s] expires_at=%s",
                      symbol,live,low,high,pending["expires_at"])
         open_symbols.add(symbol)
-    state["recovery_engine"]=_build_recovery_status(
-        performance_monitor,state["shadow_signals"],state["shadow_pending_entries"],
-        state["shadow_closed_samples"],state.get("model_training_status",{}),
-        champion_available=champion_active
-    )
-    state["recovery_engine"].update({
-        "last_shadow_outcomes_closed":len(shadow_closed),
-        "last_training_attempt_at":(state.get("model_training") or {}).get("trained_at"),
-        "last_promotion_at":(state.get("model_champion") or {}).get("accepted_at"),
-        "active_champion_model_id":(state.get("model_artifact") or {}).get("model_id"),
-        "counterfactual_shadow_open":sum(1 for row in state.get("counterfactual_signals",[]) if row.get("status")=="OPEN"),
-        "counterfactual_shadow_pending":sum(1 for row in state.get("counterfactual_pending_entries",[]) if row.get("status","PENDING_ENTRY")=="PENDING_ENTRY"),
-        "counterfactual_closed_total":sum(1 for row in state.get("shadow_closed_samples",[]) if row.get("sample_source")=="counterfactual_shadow"),
-        "counterfactual_candidates_this_cycle":len(counterfactual_candidates),
-        "counterfactual_live_authority":"none",
-        "counterfactual_live_duplicate_guard":"excluded"
-    })
+    state["champion_evaluation"]=champion_evaluation
+    state["champion_evaluation"]["paused"]=bool(entries_paused)
+    state["champion_evaluation"]["active_model_id"]=(state.get("model_artifact") or {}).get("model_id")
     state["pre_champion_signal_selection"]={
         "enabled":True,"champion_required":True,
         "champion_active":champion_active,"no_champion_action":"no_new_signals",
@@ -1610,7 +1452,9 @@ def run_cycle(state):
         "pending_entries":len(state.get("pending_entries",[])),
         "ranking":"quality_adjusted_score_desc_top_10_no_backfill",
         "live_entry_gate":"champion_threshold_and_all_four_walk_forward_validated_heads",
-        "mandatory_decision_heads":decision_policy_readiness(state.get("decision_policy",{}))
+        "mandatory_decision_heads":decision_policy_readiness(state.get("decision_policy",{})),
+        "entries_paused":bool(entries_paused),
+        "pause_reason":"champion_24h_cooldown" if entries_paused else None
     }
     # Existing signals were advanced before Champion selection and market scoring.
     # Keep the complete closed-signal history; SQLite is the durable canonical store.
@@ -1636,8 +1480,7 @@ def run_cycle(state):
     policy_input_size=len(feature_names)
     current_policy=state.get("decision_policy") or {}
     policy_training_samples,policy_training_data=_build_decision_policy_training_cohort(
-        state.get("closed_samples",[]),state.get("shadow_closed_samples",[]),
-        feature_schemas,feature_names,feature_schema_hash
+        state.get("closed_samples",[]),feature_schemas,feature_names,feature_schema_hash
     )
     policy_sample_delta=len(policy_training_samples)-int(current_policy.get("input_samples",0) or 0)
     policy_training_data.update({
@@ -1661,11 +1504,11 @@ def run_cycle(state):
         state["decision_policy"]["schema_migration"]={
             **dict(schema_migration_report),
             "policy_training_live_samples":policy_training_data["live_samples"],
-            "policy_training_shadow_samples":policy_training_data["shadow_samples"],
+            "policy_training_shadow_samples":0,
             "policy_training_compatible_samples":policy_training_data["compatible_samples"],
             "policy_training_schema_incompatible_samples":policy_training_data["schema_incompatible_samples"]
         }
-        state["decision_policy"]["training_data_sources"]=["live","shadow"]
+        state["decision_policy"]["training_data_sources"]=["live"]
 
     # Deep Pattern Discovery uses every closed sample, but runs in batches instead
     # of repeating an expensive full-history search after every single closure.
