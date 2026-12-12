@@ -181,7 +181,7 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
                      "predicted_adverse_pct":0.018}
         decision=evaluate_decision_heads(diagnostics,policy)
         self.assertFalse(decision["accepted"])
-        self.assertEqual(decision["reason"],"mandatory_head_prediction_missing")
+        self.assertEqual(decision["reason"],"validated_head_prediction_missing")
         self.assertIn("entry_timing",decision["missing_predictions"])
 
     def test_multi_head_models_wait_for_sufficient_closed_samples(self):
