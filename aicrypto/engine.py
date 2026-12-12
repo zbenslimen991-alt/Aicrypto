@@ -1124,6 +1124,7 @@ def run_cycle(state):
                 state["champion_performance_monitor"]={"status":"new_champion_activated",
                     "pause_new_entries":False,"champion_model_id":artifact.get("model_id"),
                     "cohort_trades":0,"rolling":{"trades":0},"reasons":[]}
+                performance_monitor=state["champion_performance_monitor"]
                 entries_paused=False
             else:
                 report={**report,"accepted":False,"reason":"champion_checkpoint_load_failed",
