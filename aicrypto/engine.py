@@ -110,7 +110,7 @@ def _build_decision_policy_training_cohort(live_samples, feature_schemas,
     )
     return compatible, {"live_samples":len(live_samples or []),
         "compatible_samples":len(compatible),"schema_incompatible_samples":incompatible,
-        "sample_sources":["live"],"shadow_used_for_training":False}
+        "sample_sources":["live"]}
 
 def _project_pattern_discovery_samples(samples, core_indices, evolved_indices,
                                        news_feature_count, feature_names, registry):
@@ -297,11 +297,7 @@ def _activate_pending_entry(pending, execution_price, execution_ts, cfg):
 
 
 def _advance_pending_entries(pending_entries, market, tickers, now_ms, cfg, active_model_id=None, champion_active=True, require_champion=True):
-    """Activate zone touches, retain untouched opportunities, and expire stale intents.
-
-    Shadow observations are deliberately independent of Champion availability;
-    this flag must remain false for the isolated shadow ledger only.
-    """
+    """Activate eligible pending live entries when Champion authority is available."""
     remaining=[]; activated=[]; expired=[]
     for pending in pending_entries or []:
         if pending.get("status","PENDING_ENTRY")!="PENDING_ENTRY":
@@ -1474,9 +1470,7 @@ def run_cycle(state):
             1 for row in all_mutation_samples if row.get("feature_schema_hash")==feature_schema_hash))
     }
 
-    # Decision heads must keep learning while live entries are paused. Use the
-    # independent shadow ledger as additional labelled market outcomes; keep source
-    # tags and never feed these rows into the live Champion performance monitor.
+    # Decision heads keep learning during the cooldown from real closed signals only.
     policy_input_size=len(feature_names)
     current_policy=state.get("decision_policy") or {}
     policy_training_samples,policy_training_data=_build_decision_policy_training_cohort(
@@ -1504,7 +1498,6 @@ def run_cycle(state):
         state["decision_policy"]["schema_migration"]={
             **dict(schema_migration_report),
             "policy_training_live_samples":policy_training_data["live_samples"],
-            "policy_training_shadow_samples":0,
             "policy_training_compatible_samples":policy_training_data["compatible_samples"],
             "policy_training_schema_incompatible_samples":policy_training_data["schema_incompatible_samples"]
         }
