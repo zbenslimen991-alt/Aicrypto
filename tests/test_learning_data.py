@@ -1,3 +1,5 @@
+import random
+import string
 import tempfile
 import unittest
 from pathlib import Path
@@ -120,15 +122,17 @@ class ChunkedStateTests(unittest.TestCase):
         from aicrypto.state import load_state, save_state
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "runtime.json"
-            state = {"signals": [{"id": str(i), "payload": "x" * 80} for i in range(30)],
-                     "equity": 123.45}
+            rng = random.Random(17)
+            state = {"signals": [{"id": str(i), "payload": "".join(
+                         rng.choice(string.ascii_letters + string.digits) for _ in range(80)
+                     )} for i in range(30)], "equity": 123.45}
             with patch("aicrypto.state.MAX_STATE_FILE_BYTES", 1024):
                 save_state(path, state)
                 parts = sorted(Path(tmp).glob("runtime.json.*.part[0-9][0-9][0-9][0-9]"))
                 self.assertGreater(len(parts), 1)
                 self.assertTrue(all(part.stat().st_size <= 1024 for part in parts))
                 manifest = json.loads(path.read_text(encoding="utf-8"))
-                self.assertEqual(manifest["__storage_format__"], "aicrypto_chunked_json_v1")
+                self.assertEqual(manifest["__storage_format__"], "aicrypto_chunked_json_v2")
                 self.assertEqual(load_state(path), state)
 
     def test_small_state_removes_obsolete_chunks(self):

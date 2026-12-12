@@ -181,8 +181,8 @@ def _walk_forward_validation(rows, min_train=40, min_test=10, gap_ms=4*60*60*100
         baseline_mae=float(mean_absolute_error(ey,np.full(len(ey),baseline_value)))
         return {"mae":mae,"baseline_mae":baseline_mae,"tune_mae":tune_mae,
                 "selected_algorithm":algorithm,"validated":bool(mae<baseline_mae),
-                "samples":len(test_pairs),"tune_samples":len(tune_pairs),
-                "train_samples":len(train_pairs)}
+                "samples":len(test_pairs),"test_samples":len(test_pairs),
+                "tune_samples":len(tune_pairs),"train_samples":len(train_pairs)}
 
     return_train=[(item[1],item[2]) for item in train]
     return_tune=[(item[1],item[2]) for item in tune]
