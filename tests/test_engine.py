@@ -631,7 +631,8 @@ class RealOnlyLearningAndCooldownTests(unittest.TestCase):
         rows=[{"status":"CLOSED","decision_source":"validated_champion_model",
                "model_id":"champion-a","net_return":-0.01,"closed_ts":i+1}
               for i in range(99)]
-        state={"model_artifact":{"model_id":"champion-a"},"signals":rows}
+        state={"model_artifact":{"model_id":"champion-a"},"signals":rows,
+               "champion_evaluation":{"model_id":"champion-a","last_evaluated_count":0}}
         first=_update_champion_evaluation(state,1_000_000)
         self.assertFalse(first["paused"])
         self.assertEqual(first["closes_until_evaluation"],1)
@@ -647,7 +648,8 @@ class RealOnlyLearningAndCooldownTests(unittest.TestCase):
         rows=[{"status":"CLOSED","decision_source":"validated_champion_model",
                "model_id":"champion-a","net_return":-0.01,"closed_ts":i+1}
               for i in range(100)]
-        state={"model_artifact":{"model_id":"champion-a"},"signals":rows}
+        state={"model_artifact":{"model_id":"champion-a"},"signals":rows,
+               "champion_evaluation":{"model_id":"champion-a","last_evaluated_count":0}}
         first=_update_champion_evaluation(state,1_000_000)
         self.assertTrue(first["paused"])
         resumed=_update_champion_evaluation(state,1_000_000+24*60*60*1000)
