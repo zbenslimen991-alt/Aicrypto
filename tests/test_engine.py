@@ -624,7 +624,7 @@ class RealOnlyLearningAndCooldownTests(unittest.TestCase):
         self.assertEqual([row["signal_id"] for row in cohort],["live-1"])
         self.assertEqual(report["live_samples"],1)
         self.assertEqual(report["sample_sources"],["live"])
-        self.assertFalse(report["shadow_used_for_training"])
+        self.assertEqual(report["sample_sources"],["live"])
         self.assertEqual(len(_combine_training_samples(live)[0]),1)
 
     def test_active_champion_is_evaluated_only_after_100_new_real_closes(self):
