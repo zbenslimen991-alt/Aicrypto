@@ -150,6 +150,8 @@ class SupervisedDecisionPolicyTests(unittest.TestCase):
         policy=self._fully_validated_policy()
         policy["walk_forward_validation"]["heads"]["entry_timing"]["validated"]=False
         policy["entry_timing"]={}
+        policy["walk_forward_validation"]["heads"]["expected_return"]["validated"]=False
+        policy["walk_forward_validation"]["heads"]["profitability"]["validated"]=False
         readiness=decision_policy_readiness(policy)
         self.assertFalse(readiness["ready"])
         decision=evaluate_decision_heads(
