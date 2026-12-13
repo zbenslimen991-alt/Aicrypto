@@ -571,6 +571,23 @@ def _combine_training_samples(real_samples):
     rows.sort(key=lambda row:(_ts(row,"entry_ts"),_ts(row,"closed_ts"),str(row.get("signal_id") or "")))
     return rows,0
 
+def _count_closed_signals(closed_history, newly_closed=None):
+    """Count unique real CLOSED signals, independent of feature-vector availability."""
+    seen=set()
+    for row in list(closed_history or []) + list(newly_closed or []):
+        if not isinstance(row,dict):
+            continue
+        sid=row.get("signal_id") or row.get("id")
+        if sid:
+            seen.add(str(sid))
+            continue
+        symbol=str(row.get("symbol") or "")
+        timeframe=str(row.get("timeframe") or "")
+        created=row.get("entry_ts") or row.get("created_ts") or 0
+        if symbol and timeframe and created:
+            seen.add(f"legacy:{symbol}:{timeframe}:{created}")
+    return len(seen)
+
 
 def _champion_closed_cohort(signals, champion_id):
     rows=[row for row in (signals or []) if isinstance(row,dict)
@@ -629,15 +646,20 @@ def _update_champion_evaluation(state, now_ms, batch_size=100, cooldown_hours=24
 
 
 def _training_schedule(prior_training, closed_count, has_champion=False, needs_report_refresh=False):
-    """Make the first Champion attempt observable and retry rejected candidates every 10 closes."""
+    """Schedule on every unique CLOSED signal, never on feature-valid sample count."""
     prior_training = prior_training if isinstance(prior_training, dict) else {}
     try:
-        last_count = int(prior_training.get("closed_samples_seen", prior_training.get("samples", 0)) or 0)
+        last_count = int(prior_training.get(
+            "real_closed_signals_seen",
+            prior_training.get("closed_signals_seen",
+                prior_training.get("closed_samples_seen", prior_training.get("samples", 0)))
+        ) or 0)
     except (TypeError, ValueError, OverflowError):
         last_count = 0
-    delta = max(0, int(closed_count) - last_count)
+    current_count=max(0,int(closed_count))
+    delta = max(0, current_count - last_count)
     first_attempt_missing = (
-        int(closed_count) > 0 and not has_champion
+        current_count > 0 and not has_champion
         and not bool(prior_training.get("first_champion_attempted", False))
     )
     if needs_report_refresh:
@@ -649,7 +671,7 @@ def _training_schedule(prior_training, closed_count, has_champion=False, needs_r
     else:
         reason = "waiting_for_new_closed_signals"
     due = bool(needs_report_refresh or first_attempt_missing or delta >= 10)
-    if int(closed_count) <= 0 and not has_champion:
+    if current_count <= 0 and not has_champion:
         status = "waiting_for_first_closed_signal"
     elif due:
         status = "training_due"
@@ -659,9 +681,9 @@ def _training_schedule(prior_training, closed_count, has_champion=False, needs_r
         status = "waiting_for_10_new_closed_signals"
     return {
         "training_due": due, "status": status, "reason": reason,
-        "closed_samples_seen": int(closed_count),
-        "last_training_closed_count": last_count,
-        "new_closed_since_last_training": delta,
+        "closed_signals_seen": current_count,
+        "last_training_closed_signal_count": last_count,
+        "new_closed_signals_since_last_training": delta,
         "new_signals_until_retry": max(0, 10 - delta),
         "has_champion": bool(has_champion),
     }
@@ -1008,31 +1030,50 @@ def run_cycle(state):
     # A rejected candidate never replaces the current Champion; it is retried after
     # the next batch of 10 closed signals.
     training_samples,training_sample_duplicates=_combine_training_samples(state.get("closed_samples",[]))
+    # Feature-valid samples are the model's training input; every CLOSED signal,
+    # including legacy rows without features, drives the 10-close schedule.
     closed_samples_seen = len(training_samples)
-    # Previous versions included Shadow rows in this counter; reset once to real-only.
-    if "real_closed_samples_seen" not in prior_training and state.get("model_artifact"):
-        prior_training={**prior_training,"closed_samples_seen":closed_samples_seen,
-                        "real_closed_samples_seen":closed_samples_seen}
+    closed_signal_count = _count_closed_signals(state.get("closed_history",[]),closed)
+    # Migrate the former feature-sample baseline once. Active Champions establish
+    # a clean all-closed baseline; rejected candidates retain their prior baseline.
+    if "real_closed_signals_seen" not in prior_training:
+        if state.get("model_artifact") and model_connected:
+            legacy_baseline=closed_signal_count
+        else:
+            legacy_baseline=prior_training.get("real_closed_samples_seen",
+                prior_training.get("closed_samples_seen",prior_training.get("samples",0)))
+        prior_training={**prior_training,"closed_signals_seen":int(legacy_baseline or 0),
+            "real_closed_signals_seen":int(legacy_baseline or 0)}
     else:
-        prior_training={**prior_training,"closed_samples_seen":int(
-            prior_training.get("real_closed_samples_seen",prior_training.get("closed_samples_seen",0)) or 0)}
+        prior_training={**prior_training,
+            "closed_signals_seen":int(prior_training.get("real_closed_signals_seen",0) or 0)}
     training_schedule = _training_schedule(
-        prior_training, closed_samples_seen,
+        prior_training, closed_signal_count,
         has_champion=bool(state.get("model_artifact") and model_connected),
         needs_report_refresh=needs_training_report_refresh
     )
+    training_schedule.update({
+        "trainable_samples_available":closed_samples_seen,
+        "closed_signals_without_training_features":max(0,closed_signal_count-closed_samples_seen)
+    })
     state["model_training_status"] = {
         **training_schedule,
         "last_attempt_at": prior_training.get("trained_at"),
         "last_reason": prior_training.get("reason"),
         "last_reason_detail": prior_training.get("reason_detail")
     }
+    log.info(
+        "MODEL_TRAINING_SCHEDULE due=%s status=%s reason=%s closed_signals=%s trainable_samples=%s previous_closed=%s new_closed=%s until_retry=%s",
+        training_schedule["training_due"],training_schedule["status"],training_schedule["reason"],
+        closed_signal_count,closed_samples_seen,training_schedule["last_training_closed_signal_count"],
+        training_schedule["new_closed_signals_since_last_training"],training_schedule["new_signals_until_retry"]
+    )
     if training_schedule["training_due"]:
         log.info(
-            "MODEL_TRAINING_START status=%s reason=%s closed=%s previous=%s new_closed=%s",
+            "MODEL_TRAINING_START status=%s reason=%s closed_signals=%s trainable_samples=%s previous_closed=%s new_closed=%s",
             training_schedule["status"], training_schedule["reason"],
-            closed_samples_seen, training_schedule["last_training_closed_count"],
-            training_schedule["new_closed_since_last_training"]
+            closed_signal_count,closed_samples_seen,training_schedule["last_training_closed_signal_count"],
+            training_schedule["new_closed_signals_since_last_training"]
         )
         architecture_candidate=_next_genetic_architecture(state,cfg)
         state["genetic_architecture_candidate"]=architecture_candidate
@@ -1073,6 +1114,8 @@ def run_cycle(state):
             "feature_count": len(feature_names),
             "feature_schema_hash": feature_schema_hash,
             "closed_samples_seen": closed_samples_seen,
+            "closed_signals_seen": closed_signal_count,
+            "real_closed_signals_seen": closed_signal_count,
             "real_closed_samples_seen": closed_samples_seen,
             "first_champion_attempted": bool(
                 prior_training.get("first_champion_attempted", False)
@@ -1140,6 +1183,8 @@ def run_cycle(state):
             "last_attempt_at": training_stamp,
             "last_reason": report.get("reason"),
             "last_reason_detail": report.get("reason_detail"),
+            "closed_signals_seen": closed_signal_count,
+            "trainable_samples_available": closed_samples_seen,
             "new_signals_until_retry": 10
         }
         log.info(

@@ -230,7 +230,8 @@ def export_dashboard(db_path, output_path, state):
           "feature_schema_hash":(state.get("model_artifact") or {}).get("feature_schema_hash"),
           "test":(state.get("model_champion") or {}).get("test") or (state.get("model_artifact") or {}).get("validation_metrics",{})
         },
-        "closed_learning_samples":samples,"min_samples_for_training":None,
+        "closed_learning_samples":samples,"closed_signals_total":closed_count,
+        "trainable_learning_samples":samples,"min_samples_for_training":None,
         "training_ready":bool((state.get("model_training") or {}).get("samples",0)),
         "training_status":state.get("model_training_status",{}),
         "active_features":active_features,

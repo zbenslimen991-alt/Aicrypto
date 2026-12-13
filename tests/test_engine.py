@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches, _make_pending_entry, _advance_pending_entries, _mutation_rejection_summary, _combine_training_samples, _migrate_samples_to_schema, _build_decision_policy_training_cohort, _update_champion_evaluation, _project_pattern_discovery_samples
+from aicrypto.engine import _open_signal_symbols, _select_pre_champion_candidates, _quality_entry_tier, _model_entry_tier, _baseline_entry_tier, _build_model_trade_plan, _advance_signals_on_5m, _training_schedule, _count_closed_signals, _migrate_legacy_champion_schema, _restore_model_checkpoint, _champion_connection_status, _champion_identity_matches, _make_pending_entry, _advance_pending_entries, _mutation_rejection_summary, _combine_training_samples, _migrate_samples_to_schema, _build_decision_policy_training_cohort, _update_champion_evaluation, _project_pattern_discovery_samples
 from aicrypto.paper import create_signal, update_signal, _net_return_at_price
 from aicrypto.model import DeepSignalModel
 
@@ -152,6 +152,27 @@ class TrainingScheduleTests(unittest.TestCase):
         self.assertFalse(result["training_due"])
         result = _training_schedule(previous, 110, has_champion=True)
         self.assertTrue(result["training_due"])
+
+    def test_ten_closed_signals_trigger_training_independent_of_feature_sample_count(self):
+        previous = {"real_closed_signals_seen": 100, "closed_samples_seen": 94,
+                    "first_champion_attempted": True}
+        result = _training_schedule(previous, 110, has_champion=True)
+        self.assertTrue(result["training_due"])
+        self.assertEqual(result["new_closed_signals_since_last_training"], 10)
+        self.assertEqual(result["new_signals_until_retry"], 0)
+
+    def test_new_closed_signal_counter_takes_precedence_over_legacy_sample_counter(self):
+        previous = {"real_closed_signals_seen": 100, "closed_samples_seen": 108,
+                    "first_champion_attempted": True}
+        result = _training_schedule(previous, 109, has_champion=True)
+        self.assertFalse(result["training_due"])
+        self.assertEqual(result["last_training_closed_signal_count"], 100)
+        self.assertTrue(_training_schedule(previous, 110, has_champion=True)["training_due"])
+
+    def test_closed_signal_count_deduplicates_history_and_current_cycle_closes(self):
+        history=[{"signal_id":"a"},{"signal_id":"b"},{"signal_id":"c"}]
+        just_closed=[{"id":"c"},{"id":"d"}]
+        self.assertEqual(_count_closed_signals(history,just_closed),4)
 
     def test_no_samples_waits_for_first_closed_signal(self):
         result = _training_schedule({}, 0, has_champion=False)
