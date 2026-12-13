@@ -208,7 +208,7 @@ def export_dashboard(db_path, output_path, state):
       "pending_entry_history":[{k:x.get(k) for k in ("id","symbol","timeframe","created_ts","expired_ts","status","cancel_reason","entry_zone_low","entry_zone_high","model_probability")} for x in state.get("pending_entry_history",[])[-30:] if isinstance(x,dict)],
       "closed_signals":[_signal_summary(x,closed=True) for x in closed[:100]],
       # Keep the chart history complete while the detailed table stays compact.
-      "closed_performance":[[round(_safe_float(x.get("net_return")),6)] for x in reversed(closed) if x.get("net_return") is not None],
+      "closed_performance":[[round(_safe_float(x.get("net_return")),6),(int(x.get("closed_ts")) if isinstance(x.get("closed_ts"),(int,float)) else _timestamp_ms(x.get("closed_ts"))) ] for x in reversed(closed) if x.get("net_return") is not None],
       "champion_performance":champion_performance,
       "champion_performance_monitor":state.get("champion_performance_monitor",{}),
       "champion_evaluation":state.get("champion_evaluation",{}),
