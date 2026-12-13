@@ -1047,6 +1047,16 @@ def run_cycle(state):
     else:
         prior_training={**prior_training,
             "closed_signals_seen":int(prior_training.get("real_closed_signals_seen",0) or 0)}
+    # Persist the one-time migration immediately. Without this write, an existing
+    # Champion with a legacy training record would re-baseline to the current
+    # closed-signal total on every cycle, keeping the 10-close delta permanently
+    # at zero and preventing retraining.
+    if "real_closed_signals_seen" not in state.get("model_training", {}):
+        state["model_training"] = {
+            **prior_training,
+            "real_closed_signals_seen": int(prior_training.get("real_closed_signals_seen", 0) or 0),
+            "closed_signals_seen": int(prior_training.get("real_closed_signals_seen", 0) or 0),
+        }
     training_schedule = _training_schedule(
         prior_training, closed_signal_count,
         has_champion=bool(state.get("model_artifact") and model_connected),
