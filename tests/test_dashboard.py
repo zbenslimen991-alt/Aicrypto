@@ -41,6 +41,25 @@ class DashboardTests(unittest.TestCase):
             self.assertLessEqual(len(data["ai_intelligence"]["signal_quality_watchlist"]),30)
             self.assertLessEqual(len(data["ai_evolution"]["history"]),30)
 
+
+    def test_export_never_fails_for_oversized_optional_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); db=root/"signals.sqlite"; out=root/"docs"/"data.json"
+            initialize(db)
+            state={
+                "stats":{"cycles":7},"features":[],"patterns":[],
+                "ai_intelligence":{"huge_diagnostics":[
+                    {"blob":"z"*5000,"nested":[{"v":"q"*1000} for _ in range(20)]}
+                    for _ in range(80)]},
+                "ai_history":[{"notes":"y"*12000} for _ in range(500)],
+                "mutation_rejection_archive":[{"reason":"x"*4000} for _ in range(500)]
+            }
+            data=export_dashboard(db,out,state)
+            self.assertLess(len(out.read_bytes()),1024*1024)
+            self.assertEqual(data["overview"]["cycles"],7)
+            self.assertIn("open_signals",data)
+            self.assertIn("ai_health",data)
+
     def test_export_contains_open_and_latest_closed_signals(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); db=root/"signals.sqlite"; out=root/"docs"/"data.json"
