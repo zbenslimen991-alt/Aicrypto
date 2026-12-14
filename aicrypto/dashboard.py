@@ -284,11 +284,48 @@ def export_dashboard(db_path, output_path, state):
     # Keep a safety margin below the requested 1 MiB cap.
     payload=_compact_public(payload,array_limit=30,string_limit=500)
     encoded=json.dumps(_json_safe(payload),ensure_ascii=False,separators=(",",":"),allow_nan=False)
-    if len(encoded.encode("utf-8"))>950*1024:
-        payload=_compact_public(payload,array_limit=12,string_limit=240,max_depth=6)
-        encoded=json.dumps(_json_safe(payload),ensure_ascii=False,separators=(",",":"),allow_nan=False)
+    # Progressively compact optional dashboard diagnostics. SQLite history is
+    # canonical and untouched; only the public snapshot is bounded.
+    def _encode():
+        return json.dumps(_json_safe(payload),ensure_ascii=False,separators=(",",":"),allow_nan=False)
+    if len(encoded.encode("utf-8"))>900*1024:
+        payload=_compact_public(payload,array_limit=8,string_limit=180,max_depth=5)
+        encoded=_encode()
+    if len(encoded.encode("utf-8"))>900*1024:
+        payload["closed_performance"]=payload.get("closed_performance",[])[-3000:]
+        for section in ("ai_evolution","ai_intelligence","champion_performance_monitor",
+                        "champion_evaluation","news_stats","upcoming_economic_events"):
+            value=payload.get(section)
+            if isinstance(value,dict):
+                payload[section]=_compact_public(value,array_limit=4,string_limit=100,max_depth=4)
+            elif isinstance(value,list): payload[section]=value[-10:]
+        payload["news"]=payload.get("news",[])[:8]
+        payload["economic_events"]=payload.get("economic_events",[])[:8]
+        encoded=_encode()
+    if len(encoded.encode("utf-8"))>900*1024:
+        payload["closed_performance"]=payload.get("closed_performance",[])[-1000:]
+        evolution=payload.get("ai_evolution")
+        if isinstance(evolution,dict):
+            for key in ("history","mutation_archive","mutation_history","mutation_rejections",
+                        "mutation_candidates","patterns"):
+                if isinstance(evolution.get(key),list): evolution[key]=evolution[key][-5:]
+        intelligence=payload.get("ai_intelligence")
+        if isinstance(intelligence,dict):
+            keep=("decision_policy","model_drift","risk_monitor","market_regime",
+                  "genetic_evolution","champion_status","mutation_validation")
+            payload["ai_intelligence"]={k:intelligence[k] for k in keep if k in intelligence}
+        encoded=_encode()
     if len(encoded.encode("utf-8"))>1024*1024:
-        raise ValueError("Dashboard data.json exceeds the 1 MiB limit after compaction: "
+        payload["closed_performance"]=payload.get("closed_performance",[])[-250:]
+        payload["ai_intelligence"]={}
+        payload["ai_evolution"]={k:v for k,v in payload.get("ai_evolution",{}).items()
+                                 if k in ("cycles","closed_samples","features","active_features")}
+        for key in ("news","economic_events","upcoming_economic_events","news_stats",
+                    "champion_performance_monitor","champion_evaluation"):
+            payload[key]=[] if isinstance(payload.get(key),list) else {}
+        encoded=_encode()
+    if len(encoded.encode("utf-8"))>1024*1024:
+        raise ValueError("Core dashboard snapshot exceeds 1 MiB after safe compaction: "
                          f"{len(encoded.encode('utf-8'))} bytes")
     p=Path(output_path);p.parent.mkdir(parents=True,exist_ok=True)
     tmp=p.with_suffix(".tmp")
