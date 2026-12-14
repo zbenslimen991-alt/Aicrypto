@@ -42,8 +42,13 @@ def main():
     counts=get_signal_counts(db_path)
     state.setdefault("stats",{}).update({"db_open_signals":counts.get("OPEN",0),"db_closed_signals":counts.get("CLOSED",0)})
     save_state(path,state)
-    dashboard=export_dashboard(db_path,Path("docs")/"data.json",state)
-    logging.info("Dashboard JSON updated: %s",dashboard.get("generated_at"))
+    try:
+        dashboard=export_dashboard(db_path,Path("docs")/"data.json",state)
+        logging.info("Dashboard JSON updated: %s",dashboard.get("generated_at"))
+    except Exception:
+        # Dashboard publication is secondary to scanning, monitoring and learning.
+        # Keep the last valid snapshot and allow the next bounded cycle to run.
+        logging.exception("Dashboard export failed; preserving previous valid data.json")
     logging.info("SQLite signal counts: %s",counts)
 
 if __name__=="__main__":main()
